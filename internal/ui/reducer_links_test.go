@@ -101,6 +101,31 @@ func TestOpenLink_UnknownChannel_OpensBrowser(t *testing.T) {
 	}
 }
 
+// A DM permalink can name a conversation the sidebar and cache do not
+// know (a Grid-shared DM). Open it by ID rather than sending the user
+// to a browser that cannot show it.
+func TestOpenLink_UnknownDM_OpensByID(t *testing.T) {
+	app, opened := linkTestApp(t)
+	url := "https://myteam.slack.com/archives/D0FAKE12345/p1779284733270139"
+	_, cmd := app.Update(OpenLinkMsg{URL: url})
+	msgs := drainCmd(cmd)
+	var sel *ChannelSelectedMsg
+	for _, m := range msgs {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			sel = &cs
+		}
+	}
+	if sel == nil {
+		t.Fatalf("no ChannelSelectedMsg in %#v", msgs)
+	}
+	if sel.ID != "D0FAKE12345" || sel.Name != "D0FAKE12345" || sel.Type != "dm" || sel.TeamID != "T1" {
+		t.Errorf("ChannelSelectedMsg = %+v, want the ID as its fallback name", sel)
+	}
+	if *opened != "" {
+		t.Errorf("browser opened %q", *opened)
+	}
+}
+
 func TestOpenLink_OtherChannel_DispatchesChannelSelected(t *testing.T) {
 	app, opened := linkTestApp(t)
 	app.activeChannelID = "CELSEWHERE"

@@ -118,7 +118,11 @@ var reduceLinks reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		})
 		return nil, true
 	}
-	return a.routeLink(m.URL), true
+	// A clicked Slack permalink may belong to another connected
+	// workspace (a shared DM shows links with the workspace that owns
+	// them). Reuse the paste path so the workspace switch happens
+	// before the in-app jump; non-Slack links still go to the browser.
+	return a.openFinderPermalink(m.URL), true
 }
 
 // maxDisplayBudget caps how many cells of a link target the prompt shows.
@@ -207,14 +211,34 @@ func (a *App) routeLink(rawURL string) tea.Cmd {
 	if !ok || !a.permalinkBelongsToActiveWorkspace(pl) {
 		return a.browserOpener(rawURL)
 	}
-	cmd, ok := a.applyLocation(Location{
+	loc := Location{
 		TeamID:    ids.TeamID(a.activeTeamID),
 		ChannelID: pl.ChannelID,
 		MessageTS: pl.MessageTS,
 		ThreadTS:  pl.ThreadTS,
-	}, false)
+	}
+	cmd, ok := a.applyLocation(loc, false)
 	if ok {
 		return cmd
+	}
+	// A DM or group DM can be absent from the sidebar and cache (a
+	// Grid-shared conversation) while the permalink target is still
+	// readable. Its ID prefix says which kind it is, so open it by ID
+	// and let the fetch fill the messages.
+	id := string(pl.ChannelID)
+	if id != "" && (id[0] == 'D' || id[0] == 'G') {
+		chType := "dm"
+		if id[0] == 'G' {
+			chType = "group_dm"
+		}
+		a.pendingLinkNav = &pendingLinkNav{Location: loc}
+		team := a.activeTeamID
+		return func() tea.Msg {
+			// The conversation may not be in the name map (a
+			// Grid-shared DM); show its ID rather than an empty header
+			// until the fetched messages arrive.
+			return ChannelSelectedMsg{ID: id, Name: id, Type: chType, TeamID: team}
+		}
 	}
 	return a.browserOpener(rawURL)
 }
