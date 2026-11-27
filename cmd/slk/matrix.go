@@ -170,6 +170,7 @@ func runMatrix() error {
 	// Before the first Apply: every Apply reads it, theme switches too.
 	styles.SetTransparentBackground(cfg.Appearance.TransparentBackground)
 	styles.Apply(cfg.Appearance.Theme, cfg.Theme)
+	imgpkg.SetEncodeBackground(styles.ThemeBackground())
 	styles.ApplyCompact(cfg.Appearance.Compact)
 	// The date-token clock follows timestamp_format, like message stamps.
 	messages.SetDateTokenTimeLayout(cfg.Appearance.TimestampFormat)

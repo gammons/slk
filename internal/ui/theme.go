@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/ui/styles"
 	"github.com/gammons/slk/internal/ui/themeswitcher"
 )
@@ -46,6 +47,10 @@ type pendingThemeSave struct {
 func (a *App) applyTheme(name string) {
 	a.themeName = name
 	styles.Apply(name, a.themeOverrides)
+	imgpkg.SetEncodeBackground(styles.ThemeBackground())
+	// An open preview's memo holds bytes composited against the old
+	// background; drop them so the next View re-encodes against this one.
+	a.preview.InvalidateMemo()
 	a.invalidateAllWinModelCaches()
 	a.threadPanel.InvalidateCache()
 	a.sidebar.InvalidateCache()
