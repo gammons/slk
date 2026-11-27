@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -687,6 +688,13 @@ type App struct {
 	// walks) records its target here via applyLocation.
 	pendingLinkNav *pendingLinkNav
 
+	// linkSeq numbers in-app link jumps. A jump's result (a channel
+	// selection after a server lookup, say) carries the number it was
+	// started with; a result whose number is no longer current is a
+	// delayed answer for a jump the user has since replaced, and is
+	// dropped instead of overriding the newer destination.
+	linkSeq uint64
+
 	// pendingFinderPermalink is an archive link chosen in the channel
 	// finder whose workspace is not the one on screen. Nil when
 	// nothing is waiting. takeFinderPermalink navigates once that
@@ -696,6 +704,12 @@ type App struct {
 	// cleared request; zero is never a live seq.
 	pendingFinderPermalink *pendingFinderPermalink
 	finderPermalinkSeq     uint64
+	// finderSwitchGen stamps each pending cross-workspace switch. The
+	// switch command reads it before running: a newer jump that clears
+	// the request first makes the switch a no-op, instead of landing
+	// later and taking the user away from that newer jump. Atomic
+	// because the command runs off the Update goroutine.
+	finderSwitchGen atomic.Uint64
 
 	// slackLinkInput is the Open Slack link dialog's single line.
 	// slackLinkError is the inline validation message; empty hides it.

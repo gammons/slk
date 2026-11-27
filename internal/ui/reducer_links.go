@@ -15,6 +15,7 @@
 package ui
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -118,7 +119,11 @@ var reduceLinks reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		})
 		return nil, true
 	}
-	return a.routeLink(m.URL), true
+	// A clicked Slack permalink may belong to another connected
+	// workspace (a shared DM shows links with the workspace that owns
+	// them). Reuse the paste path so the workspace switch happens
+	// before the in-app jump; non-Slack links still go to the browser.
+	return a.openFinderPermalink(m.URL), true
 }
 
 // maxDisplayBudget caps how many cells of a link target the prompt shows.
@@ -203,20 +208,67 @@ func opensWithoutConfirm(rawURL string) bool {
 
 // routeLink decides between in-app navigation and the browser.
 func (a *App) routeLink(rawURL string) tea.Cmd {
+	// A local jump supersedes any paste still waiting for another
+	// workspace's switch; that switch's late result must not navigate
+	// its older link over this one. Every local jump path reaches here
+	// or applyLocation, including a forwarded permalink's Enter.
+	a.clearFinderPermalink()
 	pl, ok := slackurl.Parse(rawURL)
 	if !ok || !a.permalinkBelongsToActiveWorkspace(pl) {
 		return a.browserOpener(rawURL)
 	}
-	cmd, ok := a.applyLocation(Location{
+	loc := Location{
 		TeamID:    ids.TeamID(a.activeTeamID),
 		ChannelID: pl.ChannelID,
 		MessageTS: pl.MessageTS,
 		ThreadTS:  pl.ThreadTS,
-	}, false)
+	}
+	cmd, ok := a.applyLocation(loc, false)
 	if ok {
 		return cmd
 	}
+	// A DM or group DM can be absent from the sidebar and cache (a
+	// Grid-shared conversation) while the permalink target is still
+	// readable. A D ID is a DM; a G ID is either a group DM or a private
+	// channel, which the ID alone does not tell apart, so ask the server
+	// for the kind before labelling the conversation. The fetch fills
+	// the messages either way.
+	id := string(pl.ChannelID)
+	if id != "" && (id[0] == 'D' || id[0] == 'G') {
+		seq := a.linkSeq
+		a.pendingLinkNav = &pendingLinkNav{Location: loc}
+		team := a.activeTeamID
+		channels := a.channels
+		return func() tea.Msg {
+			chType := unknownConversationType(id)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if info, err := channels.Info(ctx, ids.TeamID(team), ids.ChannelID(id)); err == nil && info.Type != "" {
+				chType = info.Type
+			}
+			// The conversation may not be in the name map (a
+			// Grid-shared DM); show its ID rather than an empty header
+			// until the fetched messages arrive. LinkSeq lets the
+			// receiver drop this answer if a newer jump replaced it
+			// while the server was asked; the target lets it re-arm the
+			// navigation if an unrelated channel load cleared it.
+			return ChannelSelectedMsg{
+				ID: id, Name: id, Type: chType, TeamID: team, LinkSeq: seq,
+				LinkMessageTS: string(loc.MessageTS), LinkThreadTS: string(loc.ThreadTS),
+			}
+		}
+	}
 	return a.browserOpener(rawURL)
+}
+
+// unknownConversationType is the kind an unknown conversation ID falls
+// back to when the server cannot say: D is a DM, G may be a group DM or
+// a private channel.
+func unknownConversationType(id string) string {
+	if id != "" && id[0] == 'G' {
+		return "group_dm"
+	}
+	return "dm"
 }
 
 // applyLocation is the single applier every in-app jump flows through
@@ -246,6 +298,11 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 	if a.compose.Uploading() || a.threadCompose.Uploading() {
 		return toastWithClear(a, "Upload in progress", 2*time.Second), true
 	}
+	// A new jump supersedes any delayed result from an older one.
+	a.linkSeq++
+	// It also supersedes a paste still waiting for another workspace's
+	// switch.
+	a.clearFinderPermalink()
 	name, chType, found := a.channels.Lookup(loc.ChannelID)
 	if !found {
 		return nil, false

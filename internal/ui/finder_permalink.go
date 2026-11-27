@@ -37,12 +37,17 @@ type finderPermalinkDroppedMsg struct {
 // active. An unknown workspace, or a channel routeLink cannot
 // resolve, opens in the browser.
 func (a *App) openFinderPermalink(rawURL string) tea.Cmd {
-	if a.compose.Uploading() || a.threadCompose.Uploading() {
-		return toastWithClear(a, "Upload in progress", 2*time.Second)
-	}
 	rawURL = strings.TrimSpace(rawURL)
+	// A new jump supersedes a paste still waiting for another
+	// workspace's switch, and any delayed result from an older jump:
+	// when that switch lands it must not navigate the older link over
+	// this one.
+	a.clearFinderPermalink()
+	a.linkSeq++
 	pl, ok := slackurl.Parse(rawURL)
 	if !ok {
+		// A plain web link still opens in the browser during an upload:
+		// the upload only forbids in-app navigation.
 		return a.browserOpener(rawURL)
 	}
 	teamID, ok := a.teamForPermalink(pl)
@@ -55,11 +60,21 @@ func (a *App) openFinderPermalink(rawURL string) tea.Cmd {
 	if a.workspaceSvc == nil {
 		return a.browserOpener(rawURL)
 	}
+	// Switching workspaces mid-upload is not safe.
+	if a.compose.Uploading() || a.threadCompose.Uploading() {
+		return toastWithClear(a, "Upload in progress", 2*time.Second)
+	}
 	a.finderPermalinkSeq++
 	seq := a.finderPermalinkSeq
 	a.pendingFinderPermalink = &pendingFinderPermalink{url: rawURL, teamID: teamID, seq: seq}
+	gen := a.finderSwitchGen.Add(1)
 	switchCmd := a.switchWorkspace(teamID)
 	return func() tea.Msg {
+		if a.finderSwitchGen.Load() != gen {
+			// A newer jump invalidated this switch before it ran; it
+			// must not take the user away from that jump.
+			return nil
+		}
 		var msg tea.Msg
 		if switchCmd != nil {
 			msg = switchCmd()
@@ -128,4 +143,8 @@ func (a *App) takeFinderPermalink(teamID string, seq uint64) (tea.Cmd, bool) {
 
 func (a *App) clearFinderPermalink() {
 	a.pendingFinderPermalink = nil
+	// Invalidate any switch command built for the cleared request, so
+	// if it has not run yet it does not switch the user away from the
+	// jump that replaced it.
+	a.finderSwitchGen.Add(1)
 }

@@ -388,6 +388,132 @@ func TestFinderPermalink_StaleSwitchKeepsNewerLink(t *testing.T) {
 	}
 }
 
+// A local link opened while another workspace's switch is in flight
+// supersedes that paste: the switch may still land, but it must not
+// navigate its older link over the newer jump.
+func TestFinderPermalink_LocalJumpCancelsPendingSwitch(t *testing.T) {
+	app, _ := finderPermalinkApp(t)
+	app.workspaceDomains["T2"] = "beta"
+	app.setChannelLookupFuncForTest(func(id ids.ChannelID) (string, string, bool) {
+		switch id {
+		case "CTWOLINK":
+			return "from-beta", "channel", true
+		case "C054JFCBN69":
+			return "general", "channel", true
+		default:
+			return "", "", false
+		}
+	})
+	app.SetWorkspaceService(core.NewWorkspaceService(func(teamID string) core.Msg {
+		return WorkspaceSwitchedMsg{
+			TeamID: teamID,
+			Domain: "beta",
+			Channels: []sidebar.ChannelItem{
+				{ID: "CTWOONLY", Name: "only-beta", Type: "channel"},
+			},
+		}
+	}))
+
+	pasteSlackLink(t, app, "https://beta.slack.com/archives/CTWOLINK/p1111111111111111")
+	_, cmd := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	sw, ok := drainCmd(cmd)[0].(WorkspaceSwitchedMsg)
+	if !ok {
+		t.Fatalf("enter did not start the T2 switch")
+	}
+
+	// A local link starts a newer jump while that switch is in flight.
+	app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/C054JFCBN69/p1779284733270139"})
+	if app.pendingFinderPermalink != nil {
+		t.Fatalf("local jump left the older switch pending: %+v", app.pendingFinderPermalink)
+	}
+
+	_, cmd = app.Update(sw)
+	for _, m := range drainCmd(cmd) {
+		if cs, ok := m.(ChannelSelectedMsg); ok && cs.ID == "CTWOLINK" {
+			t.Fatalf("the superseded switch navigated its older link: %+v", cs)
+		}
+	}
+}
+
+// A local jump that reaches routeLink directly (Enter on a forwarded
+// permalink) must also invalidate a cross-workspace paste waiting on
+// its switch, so the switch's late result cannot open the older link
+// over the newer jump.
+func TestRouteLink_LocalJumpCancelsPendingSwitch(t *testing.T) {
+	app, _ := finderPermalinkApp(t)
+	app.workspaceDomains["T2"] = "beta"
+	app.setChannelLookupFuncForTest(func(id ids.ChannelID) (string, string, bool) {
+		switch id {
+		case "CTWOLINK":
+			return "from-beta", "channel", true
+		case "C054JFCBN69":
+			return "general", "channel", true
+		default:
+			return "", "", false
+		}
+	})
+	app.SetWorkspaceService(core.NewWorkspaceService(func(teamID string) core.Msg {
+		return WorkspaceSwitchedMsg{
+			TeamID: teamID,
+			Domain: "beta",
+			Channels: []sidebar.ChannelItem{
+				{ID: "CTWOONLY", Name: "only-beta", Type: "channel"},
+			},
+		}
+	}))
+
+	pasteSlackLink(t, app, "https://beta.slack.com/archives/CTWOLINK/p1111111111111111")
+	_, cmd := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	sw, ok := drainCmd(cmd)[0].(WorkspaceSwitchedMsg)
+	if !ok {
+		t.Fatalf("enter did not start the T2 switch")
+	}
+
+	// A newer local jump, the way Enter on a forwarded permalink makes
+	// one, while the switch is still in flight.
+	drainCmd(app.routeLink("https://myteam.slack.com/archives/C054JFCBN69/p1779284733270139"))
+	if app.pendingFinderPermalink != nil {
+		t.Fatalf("local jump left the older switch pending: %+v", app.pendingFinderPermalink)
+	}
+
+	_, cmd = app.Update(sw)
+	for _, m := range drainCmd(cmd) {
+		if cs, ok := m.(ChannelSelectedMsg); ok && cs.ID == "CTWOLINK" {
+			t.Fatalf("the superseded switch navigated its older link: %+v", cs)
+		}
+	}
+}
+
+// A switch command that has not run yet is a no-op once a newer jump
+// invalidates it: clicking local after remote wins even when the switch
+// result is delivered last.
+func TestFinderPermalink_SupersededSwitchDoesNotRun(t *testing.T) {
+	app, _ := finderPermalinkApp(t)
+	app.workspaceDomains["T2"] = "beta"
+	switched := false
+	app.SetWorkspaceService(core.NewWorkspaceService(func(teamID string) core.Msg {
+		switched = true
+		return WorkspaceSwitchedMsg{TeamID: teamID}
+	}))
+
+	_, switchCmd := app.Update(OpenLinkMsg{URL: "https://beta.slack.com/archives/CTWOLINK/p1111111111111111"})
+	if switchCmd == nil {
+		t.Fatal("remote click produced no switch command")
+	}
+
+	// The local jump starts before the queued switch runs.
+	drainCmd(app.routeLink("https://myteam.slack.com/archives/C054JFCBN69/p1779284733270139"))
+	if app.pendingFinderPermalink != nil {
+		t.Fatalf("local jump left the older switch pending: %+v", app.pendingFinderPermalink)
+	}
+	if msg := switchCmd(); msg != nil {
+		t.Fatalf("superseded switch still produced %#v", msg)
+	}
+	if switched {
+		t.Fatal("superseded switch still switched workspaces")
+	}
+}
+
 func TestFinderPermalink_UnknownChannelOpensBrowser(t *testing.T) {
 	app, opened := finderPermalinkApp(t)
 	var switched bool
