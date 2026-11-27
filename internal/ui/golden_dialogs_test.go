@@ -412,6 +412,24 @@ func dialogGoldens() []dialogGolden {
 				a.SetMode(ModeNewMessage)
 			},
 		},
+		{
+			name: "dialog_find_dm", want: "Find a DM", shown: newMsgShown,
+			open: func(t *testing.T, a *App) {
+				presence := []string{"active", "away", "dnd", ""}
+				users := make([]newmessagepicker.User, 0, 8)
+				for i, n := range numbered("User", 8) {
+					users = append(users, newmessagepicker.User{
+						ID: fmt.Sprintf("U%02d", i+1), DisplayName: n,
+						Username: fmt.Sprintf("user%02d", i+1),
+						Presence: presence[i%len(presence)],
+					})
+				}
+				a.newMessagePicker.SetUsers(users)
+				a.newMessagePicker.SetFinder(true)
+				a.newMessagePicker.Open()
+				a.SetMode(ModeNewMessage)
+			},
+		},
 		{name: "dialog_help", want: "Keybindings", shown: helpShown, open: openHelp},
 		{
 			name: "dialog_help_search_no_match", want: "No matching keybindings", shown: helpShown,
