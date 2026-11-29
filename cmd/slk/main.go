@@ -1657,10 +1657,12 @@ func run() error {
 				defer cancel()
 				return pressAttachmentAction(ctx, wctx.Client, channelID, messageTS, attachmentID, callbackID, serviceID, action, ephemeral)
 			},
-			PressBlockAction: func(channelID ids.ChannelID, messageTS ids.MessageTS, serviceID, blockID string, action blocks.ActionElement) error {
-				wctx := router.Active()
+			PressBlockAction: func(teamID string, channelID ids.ChannelID, messageTS ids.MessageTS, serviceID, blockID string, action blocks.ActionElement) error {
+				// The workspace the button was chosen in: the user may
+				// have switched since.
+				wctx := router.ByID(teamID)
 				if wctx == nil || wctx.Client == nil {
-					return errors.New("no active workspace")
+					return fmt.Errorf("pressing %s: workspace %q is unavailable", action.Label, teamID)
 				}
 				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()

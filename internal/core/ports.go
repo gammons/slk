@@ -57,9 +57,9 @@ type InteractionService interface {
 		attachmentID int, callbackID, serviceID string, action blocks.LegacyAction, ephemeral bool) error
 
 	// PressBlockAction presses a Block Kit button on a message
-	// (blocks.actions). serviceID is the posting app's bot ID. The app
-	// usually answers by editing the message.
-	PressBlockAction(channelID ids.ChannelID, messageTS ids.MessageTS, serviceID, blockID string, action blocks.ActionElement) error
+	// (blocks.actions) in workspace teamID. serviceID is the posting app's
+	// bot ID. The app usually answers by editing the message.
+	PressBlockAction(teamID string, channelID ids.ChannelID, messageTS ids.MessageTS, serviceID, blockID string, action blocks.ActionElement) error
 }
 
 // CommandService runs Slack slash commands and exposes the workspace's

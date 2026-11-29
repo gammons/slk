@@ -15,8 +15,8 @@ import (
 )
 
 type blockPress struct {
-	channel, ts, serviceID, blockID string
-	action                          blocks.ActionElement
+	team, channel, ts, serviceID, blockID string
+	action                                blocks.ActionElement
 }
 
 // cardRow is a card's section and its row of buttons, the second asking
@@ -49,8 +49,8 @@ func blockButtonApp(t *testing.T, msg messages.MessageItem) (*App, *[]blockPress
 	a := newTestApp(t, withSize(120, 40), withActiveChannel("C1"), withMessages(msg))
 	presses := &[]blockPress{}
 	a.SetInteractionService(core.NewInteractionService(core.InteractionServiceFuncs{
-		PressBlockAction: func(ch ids.ChannelID, ts ids.MessageTS, svc, blockID string, act blocks.ActionElement) error {
-			*presses = append(*presses, blockPress{string(ch), string(ts), svc, blockID, act})
+		PressBlockAction: func(team string, ch ids.ChannelID, ts ids.MessageTS, svc, blockID string, act blocks.ActionElement) error {
+			*presses = append(*presses, blockPress{team, string(ch), string(ts), svc, blockID, act})
 			return nil
 		},
 	}))
@@ -268,5 +268,83 @@ func TestClickPressesBlockKitButtonInThread(t *testing.T) {
 				t.Errorf("press = %+v, want card2's Verify on %s in C9", p, tc.wantTS)
 			}
 		})
+	}
+}
+
+// The press goes to the workspace the button was chosen in, even when
+// the user switches before the background call runs.
+func TestBlockKitPressKeepsChosenWorkspace(t *testing.T) {
+	msg := botCard("B01", "card")
+	a, presses := blockButtonApp(t, msg)
+	a.activeTeamID = "T1"
+	cmd := a.pressButtonAt(actionPromptRef{channelID: "C1", ts: msg.TS}, msg, messages.ButtonIndex(msg, "card1", "verify"))
+	a.activeTeamID = "T2"
+	cmd()
+	if len(*presses) != 1 || (*presses)[0].team != "T1" {
+		t.Errorf("presses = %+v, want one in T1", *presses)
+	}
+}
+
+// A link button with a confirmation asks first, and its OK opens the
+// link rather than pressing.
+func TestLinkButtonConfirmsBeforeOpening(t *testing.T) {
+	a, presses := blockButtonApp(t, botCard("B01", "card"))
+	ba := messages.ButtonAction{BlockID: "x", Block: &blocks.ActionElement{Kind: "button", Label: "Docs",
+		URL: "https://example.com/docs", Confirm: &blocks.ActionConfirm{Title: "Leave?"}}}
+	action, then := a.buttonPress(actionPromptRef{channelID: "C1", ts: "2.000000"}, ba, "B01", nil)
+	if action != nil || then == nil || then.Title != "Leave?" {
+		t.Fatalf("want the confirmation first, got action=%v then=%+v", action != nil, then)
+	}
+	if m, ok := then.Buttons[1].Action().(OpenLinkMsg); !ok || m.URL != "https://example.com/docs" {
+		t.Errorf("OK = %#v, want OpenLinkMsg for the docs URL", then.Buttons[1].Action())
+	}
+	if len(*presses) != 0 {
+		t.Errorf("presses = %+v, want none", *presses)
+	}
+}
+
+// A click on a confirming button while typing hands the user back to
+// the composer when the confirmation closes.
+func TestClickConfirmKeepsTyping(t *testing.T) {
+	msg := botCard("B01", "card")
+	a, _ := blockButtonApp(t, msg)
+	a.beginInsertMode(false)
+	a.pressButtonAt(actionPromptRef{channelID: "C1", ts: msg.TS}, msg, messages.ButtonIndex(msg, "card1", "close"))
+	if a.mode != ModeConfirm {
+		t.Fatalf("mode = %v, want the confirmation", a.mode)
+	}
+	pressKey(t, a, keyPress('1')) // Keep
+	if a.mode != ModeInsert {
+		t.Errorf("mode = %v after dismissing, want insert", a.mode)
+	}
+}
+
+// An edit that changes the buttons closes the dialog, which would
+// otherwise send a button the card no longer has; one that leaves them
+// alone keeps it open.
+func TestEditClosesDialogWhenButtonsChange(t *testing.T) {
+	msg := botCard("B01", "card")
+	a, presses := blockButtonApp(t, msg)
+	pressKey(t, a, keyPress('b'))
+
+	same := botCard("B01", "card")
+	same.Text = "open cards (unfurled)"
+	a.Update(NewMessageMsg{ChannelID: "C1", Message: same, Changed: true})
+	if a.mode != ModeConfirm {
+		t.Fatal("an edit that keeps the buttons should keep the dialog")
+	}
+
+	changed := botCard("B01", "card")
+	changed.Blocks[1] = blocks.ActionsBlock{BlockID: "card1", Elements: []blocks.ActionElement{
+		{Kind: "button", Label: "Reopen", ActionID: "reopen"}}}
+	_, cmd := a.Update(NewMessageMsg{ChannelID: "C1", Message: changed, Changed: true})
+	if a.mode == ModeConfirm {
+		t.Fatal("an edit that changes the buttons should close the dialog")
+	}
+	if got := toastText(drainBatch(cmd)); got != "The buttons changed: press b again" {
+		t.Errorf("toast = %q", got)
+	}
+	if len(*presses) != 0 {
+		t.Errorf("presses = %+v, want none", *presses)
 	}
 }
