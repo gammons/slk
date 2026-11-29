@@ -6,28 +6,33 @@
 package ui
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	bubblesansi "github.com/gammons/slk/internal/bubbles/ansi"
 	"github.com/gammons/slk/internal/bubbles/confirmprompt"
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/messages"
 )
 
-// actionPromptRef identifies an ephemeral message with buttons.
+// actionPromptRef identifies a message with buttons.
 type actionPromptRef struct {
 	channelID, ts, threadTS string
 }
 
 func (r actionPromptRef) key() string { return r.channelID + "/" + r.ts }
 
-// actionPressedMsg reports a button press; err is nil on success, when
-// Slack answers by deleting the ephemeral over the WebSocket.
+// actionPressedMsg reports a button press; err is nil on success. Slack
+// answers an ephemeral's press by deleting it over the WebSocket; a Block
+// Kit press (block set) gets whatever the app does, often an edit, so it
+// is acknowledged with a toast.
 type actionPressedMsg struct {
 	label string
+	block bool
 	err   error
 }
 
@@ -82,12 +87,6 @@ func (a *App) openActionPrompt(ref actionPromptRef) bool {
 	if !ok || !messages.HasButtonActions(msg) {
 		return false
 	}
-	fromInsert := a.mode == ModeInsert
-	fromThread := fromInsert && a.focusedPanel == PanelThread && a.threadVisible
-	if fromInsert {
-		a.compose.Blur()
-		a.threadCompose.Blur()
-	}
 	kept := a.actionQueue[:0]
 	for _, r := range a.actionQueue {
 		if r.key() != ref.key() {
@@ -96,12 +95,25 @@ func (a *App) openActionPrompt(ref actionPromptRef) bool {
 	}
 	a.actionQueue = kept
 	delete(a.promptToasted, ref.key())
+	a.showActionPrompt(ref, a.actionChoice(ref, msg))
+	return true
+}
+
+// showActionPrompt puts c on screen for ref's message. It remembers
+// whether the user was typing, and in which composer, so closing the
+// dialog hands them back there.
+func (a *App) showActionPrompt(ref actionPromptRef, c confirmprompt.Choice) {
+	fromInsert := a.mode == ModeInsert
+	fromThread := fromInsert && a.focusedPanel == PanelThread && a.threadVisible
+	if fromInsert {
+		a.compose.Blur()
+		a.threadCompose.Blur()
+	}
 	a.prepareConfirmPrompt()
-	a.confirmPrompt.OpenChoice(a.actionChoice(ref, msg))
+	a.confirmPrompt.OpenChoice(c)
 	a.shownPrompt = &ref
 	a.shownPromptInsert, a.shownPromptThread = fromInsert, fromThread
 	a.SetMode(ModeConfirm)
-	return true
 }
 
 // clearShownPrompt forgets the action dialog on screen, and where to put
@@ -122,34 +134,125 @@ func (a *App) resetActionPrompts() {
 	a.promptToasted = nil
 }
 
-// actionChoice is the dialog for msg: its sender, its text, one button per
-// legacy button with number keys 1-9, nothing highlighted, and unbound keys
-// ignored.
+// actionChoice is the dialog for msg: its sender, one button per button
+// with number keys 1-9, nothing highlighted, and unbound keys ignored.
+// When the buttons come in rows under several cards (a Block Kit message
+// with more than one actions block), it first asks which card, labelled
+// with the card's first line, and then shows that card's buttons.
 func (a *App) actionChoice(ref actionPromptRef, msg messages.MessageItem) confirmprompt.Choice {
-	choice := &confirmprompt.Choice{Title: msg.UserName, Body: a.actionBody(msg), Default: -1}
-	for i, ba := range messages.ButtonActions(msg) {
-		b := confirmprompt.Button{Label: ba.Action.Text}
+	all := messages.ButtonActions(msg)
+	groups := buttonGroups(all)
+	if len(groups) < 2 {
+		body := a.actionBody(msg)
+		if len(all) > 0 && all[0].Block != nil {
+			body = a.flatten(all[0].Card)
+		}
+		return *a.buttonChoice(ref, msg, msg.UserName, body, all)
+	}
+	cards := &confirmprompt.Choice{Title: msg.UserName, Default: -1}
+	for i, g := range groups {
+		card := a.flatten(g[0].Card)
+		label := firstLine(card)
+		if label == "" {
+			label = g[0].Label()
+		}
+		b := confirmprompt.Button{Label: bubblesansi.Truncate(label, 60), Then: a.buttonChoice(ref, msg, msg.UserName, card, g)}
 		if i < 9 {
 			b.Keys = key.NewBinding(key.WithKeys(strconv.Itoa(i + 1)))
 		}
-		switch {
-		case ba.Action.URL != "":
-			url := ba.Action.URL
-			b.Action = func() tea.Msg { return OpenLinkMsg{URL: url} }
-		case ba.Action.Confirm != nil:
-			b.Then = a.actionConfirmChoice(ref, ba, msg.BotID, choice)
-		default:
-			b.Action = a.pressAction(ref, ba, msg.BotID)
+		cards.Buttons = append(cards.Buttons, b)
+	}
+	return *cards
+}
+
+// buttonGroups splits buttons into consecutive runs from the same actions
+// block. Legacy buttons form one group.
+func buttonGroups(all []messages.ButtonAction) [][]messages.ButtonAction {
+	var out [][]messages.ButtonAction
+	for i, ba := range all {
+		if i > 0 && ba.BlockID == all[i-1].BlockID {
+			out[len(out)-1] = append(out[len(out)-1], ba)
+			continue
 		}
+		out = append(out, []messages.ButtonAction{ba})
+	}
+	return out
+}
+
+// buttonChoice is a dialog with one button per entry of btns.
+func (a *App) buttonChoice(ref actionPromptRef, msg messages.MessageItem, title, body string, btns []messages.ButtonAction) *confirmprompt.Choice {
+	choice := &confirmprompt.Choice{Title: title, Body: body, Default: -1}
+	for i, ba := range btns {
+		b := confirmprompt.Button{Label: ba.Label()}
+		if i < 9 {
+			b.Keys = key.NewBinding(key.WithKeys(strconv.Itoa(i + 1)))
+		}
+		b.Action, b.Then = a.buttonPress(ref, ba, msg.BotID, choice)
 		choice.Buttons = append(choice.Buttons, b)
 	}
-	return *choice
+	return choice
+}
+
+// buttonPress is what pressing ba does: ask Slack's confirmation first
+// when it has one (dismissing returns to back), else buttonAction.
+func (a *App) buttonPress(ref actionPromptRef, ba messages.ButtonAction, serviceID string, back *confirmprompt.Choice) (func() tea.Msg, *confirmprompt.Choice) {
+	if ba.Confirm() != nil {
+		return nil, a.actionConfirmChoice(ref, ba, serviceID, back)
+	}
+	return a.buttonAction(ref, ba, serviceID), nil
+}
+
+// buttonAction is ba once any confirmation is accepted: a URL button
+// opens its link, any other button presses.
+func (a *App) buttonAction(ref actionPromptRef, ba messages.ButtonAction, serviceID string) func() tea.Msg {
+	if url := ba.URL(); url != "" {
+		return func() tea.Msg { return OpenLinkMsg{URL: url} }
+	}
+	return a.pressAction(ref, ba, serviceID)
+}
+
+// pressButtonAt is a click on the idx-th of ButtonActions(msg): it acts
+// like choosing that button in the dialog, so a button that asks for
+// confirmation opens just that step.
+func (a *App) pressButtonAt(ref actionPromptRef, msg messages.MessageItem, idx int) tea.Cmd {
+	all := messages.ButtonActions(msg)
+	if idx < 0 || idx >= len(all) {
+		return nil
+	}
+	action, then := a.buttonPress(ref, all[idx], msg.BotID, nil)
+	if then == nil {
+		return action
+	}
+	a.showActionPrompt(ref, *then)
+	return nil
+}
+
+// flatten renders mrkdwn as plain text, names resolved.
+func (a *App) flatten(mrkdwn string) string {
+	if mrkdwn == "" {
+		return ""
+	}
+	user := func(id string) (string, bool) {
+		n, ok := a.userNames[id]
+		return n, ok && n != ""
+	}
+	return messages.FlattenMrkdwn(mrkdwn, user, nil)
+}
+
+// firstLine is s's first line without the emphasis wrapping it whole: a
+// card's title line is usually all bold.
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.Trim(s, "*_ ")
 }
 
 // actionConfirmChoice is Slack's confirmation step for ba. Its dismiss
-// button returns to back; its OK button presses.
+// button returns to back; its OK button does buttonAction.
 func (a *App) actionConfirmChoice(ref actionPromptRef, ba messages.ButtonAction, serviceID string, back *confirmprompt.Choice) *confirmprompt.Choice {
-	c := ba.Action.Confirm
+	c := ba.Confirm()
 	title, dismiss, ok := c.Title, c.DismissText, c.OKText
 	if title == "" {
 		title = "Are you sure?"
@@ -166,7 +269,7 @@ func (a *App) actionConfirmChoice(ref actionPromptRef, ba messages.ButtonAction,
 		Default: -1,
 		Buttons: []confirmprompt.Button{
 			{Label: dismiss, Keys: key.NewBinding(key.WithKeys("1")), Then: back},
-			{Label: ok, Keys: key.NewBinding(key.WithKeys("2")), Action: a.pressAction(ref, ba, serviceID)},
+			{Label: ok, Keys: key.NewBinding(key.WithKeys("2")), Action: a.buttonAction(ref, ba, serviceID)},
 		},
 	}
 }
@@ -193,6 +296,13 @@ func (a *App) actionBody(msg messages.MessageItem) string {
 // service, off the UI goroutine, and report the result.
 func (a *App) pressAction(ref actionPromptRef, ba messages.ButtonAction, serviceID string) func() tea.Msg {
 	svc := a.interactions
+	if blk := ba.Block; blk != nil {
+		team := a.activeTeamID // read now: the press runs after a possible workspace switch
+		return func() tea.Msg {
+			err := svc.PressBlockAction(team, ids.ChannelID(ref.channelID), ids.MessageTS(ref.ts), serviceID, ba.BlockID, *blk)
+			return actionPressedMsg{label: blk.Label, block: true, err: err}
+		}
+	}
 	att, act := ba.Attachment, ba.Action
 	return func() tea.Msg {
 		err := svc.PressAttachmentAction(ids.ChannelID(ref.channelID), ids.MessageTS(ref.ts),
@@ -279,6 +389,24 @@ func (a *App) dropActionPrompt(channelID, ts string) tea.Cmd {
 	return nil
 }
 
+// closeChangedActionPrompt closes the action dialog when an edit to its
+// message changes the buttons, which the dialog captured when it opened:
+// it would otherwise send a button the card no longer has. An edit that
+// leaves the buttons alone (an unfurl, say) keeps it. Call it before the
+// edit is applied.
+func (a *App) closeChangedActionPrompt(channelID string, edited messages.MessageItem) tea.Cmd {
+	s := a.shownPrompt
+	if s == nil || s.channelID != channelID || s.ts != edited.TS || a.mode != ModeConfirm {
+		return nil
+	}
+	if old, ok := a.findActionMessage(*s); ok &&
+		reflect.DeepEqual(messages.ButtonActions(old), messages.ButtonActions(edited)) {
+		return nil
+	}
+	a.confirmPrompt.Close()
+	return tea.Batch(a.afterConfirmPrompt(nil), toastCmd("The buttons changed: press b again"))
+}
+
 // closeOffscreenActionPrompt closes the action dialog if its message is no
 // longer shown, as after a channel switch: a dialog never outlives its
 // message being on screen.
@@ -316,11 +444,11 @@ func (a *App) selectedMessageInFocus() (messages.MessageItem, actionPromptRef, b
 	return msg, ref, true
 }
 
-// respondToSelected is b: open the selected ephemeral's dialog now (the user
+// respondToSelected is b: open the selected message's dialog now (the user
 // asked, so the interruption rule does not apply).
 func (a *App) respondToSelected() tea.Cmd {
 	msg, ref, ok := a.selectedMessageInFocus()
-	if !ok || !msg.Ephemeral || !messages.HasButtonActions(msg) || !a.openActionPrompt(ref) {
+	if !ok || !messages.HasButtonActions(msg) || !a.openActionPrompt(ref) {
 		return toastCmd("No buttons on this message")
 	}
 	return nil

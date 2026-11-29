@@ -1657,6 +1657,18 @@ func run() error {
 				defer cancel()
 				return pressAttachmentAction(ctx, wctx.Client, channelID, messageTS, attachmentID, callbackID, serviceID, action, ephemeral)
 			},
+			PressBlockAction: func(teamID string, channelID ids.ChannelID, messageTS ids.MessageTS, serviceID, blockID string, action blocks.ActionElement) error {
+				// The workspace the button was chosen in: the user may
+				// have switched since.
+				wctx := router.ByID(teamID)
+				if wctx == nil || wctx.Client == nil {
+					return fmt.Errorf("pressing %s: workspace %q is unavailable", action.Label, teamID)
+				}
+				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				// Org-served on a Grid member workspace, as for app Home.
+				return pressBlockAction(ctx, orgOrOwnClient(router, wctx), channelID, messageTS, serviceID, blockID, action)
+			},
 		}))
 
 		app.SetCommandService(core.NewCommandService(core.CommandServiceFuncs{
