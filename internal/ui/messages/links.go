@@ -53,6 +53,16 @@ func ExtractLinks(text string) []Link {
 			link:  Link{URL: channelLinkURL(id, name), Label: label},
 		})
 	}
+	// A slack:// deep link is offered with the address its click opens
+	// (deepLinkTarget, shared with the renderer).
+	for _, m := range slackurl.DeepLinkTokenRe.FindAllStringSubmatchIndex(text, -1) {
+		label := ""
+		if m[4] >= 0 {
+			label = text[m[4]:m[5]]
+		}
+		dl := deepLinkTarget(text[m[2]:m[3]], label, nil, nil)
+		found = append(found, posLink{start: m[0], link: Link{URL: dl.url, Label: dl.label}})
+	}
 	for _, m := range linkBareRe.FindAllStringSubmatchIndex(text, -1) {
 		url := text[m[2]:m[3]]
 		// linkBareRe also matches the labeled form (its [^>]+ spans

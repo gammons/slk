@@ -15,6 +15,7 @@ import (
 	"github.com/gammons/slk/internal/bubbles/entrylist"
 	emojiutil "github.com/gammons/slk/internal/emoji"
 	"github.com/gammons/slk/internal/linkscheme"
+	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/styles"
 )
 
@@ -234,6 +235,45 @@ func channelLinkURL(channelID, name string) string {
 		q.Set("name", name)
 	}
 	return "slack://channel?" + q.Encode()
+}
+
+// deepLink is a slack:// token as the panes draw and offer it.
+type deepLink struct {
+	url     string // what a click or `o` opens
+	visible string // the text drawn, entity-decoded
+	label   string // the decoded wire label, for the link picker ("" when none)
+	kind    string // slackurl.DeepLink.Kind, "" when unparseable
+}
+
+// deepLinkTarget resolves the parts of a <slack://…|label> token. The
+// target loses its &amp; escape (Go's query parser drops a pair holding
+// ';', so the id would vanish). A channel link becomes the channelLinkURL
+// a <#C|name> mention draws, carrying its name so an unjoined channel can
+// be joined; every other kind keeps its own address, which the App opens
+// in-app or refuses (it never reaches the OS).
+func deepLinkTarget(raw, label string, userNames, channelNames map[string]string) deepLink {
+	label = slackEntityDecoder.Replace(label)
+	dl := deepLink{
+		url:     slackurl.DecodeDeepLink(raw),
+		visible: slackEntityDecoder.Replace(slackurl.DeepLinkLabel(raw, label, slackurl.MapLookup(userNames), slackurl.MapLookup(channelNames))),
+		label:   label,
+	}
+	parsed, ok := slackurl.ParseDeepLink(raw)
+	if !ok {
+		return dl
+	}
+	dl.kind = parsed.Kind
+	if parsed.Kind == "channel" && parsed.ID != "" {
+		name := strings.TrimPrefix(label, "#")
+		if name == "" {
+			name = channelNames[parsed.ID]
+		}
+		dl.url = channelLinkURL(parsed.ID, name)
+		if dl.label == "" && name != "" {
+			dl.label = "#" + name
+		}
+	}
+	return dl
 }
 
 // reapplyBgAfterResets post-processes ANSI text to re-apply a background
@@ -897,6 +937,20 @@ func renderInlineFormattingWith(text string, opts RenderSlackMarkdownOpts) strin
 		return osc8Hyperlink(url, linkStyle().Render(label))
 	})
 
+	// slack:// deep links (Jira's <slack://user?team=T&amp;id=U|@Name>,
+	// an incident bot's <slack://channel?…|#name>): the label, linked
+	// to an address the App opens in-app (deepLinkTarget). Not in
+	// linkscheme, so the passes above and below leave them alone.
+	text = slackurl.DeepLinkTokenRe.ReplaceAllStringFunc(text, func(match string) string {
+		parts := slackurl.DeepLinkTokenRe.FindStringSubmatch(match)
+		dl := deepLinkTarget(parts[1], parts[2], userNames, channelNames)
+		style := linkStyle()
+		if dl.kind == "user" || dl.kind == "channel" {
+			style = mentionStyle()
+		}
+		return osc8Hyperlink(dl.url, style.Render(dl.visible))
+	})
+
 	// Bare links: <url> -> url, wrapped in OSC 8 so it's clickable.
 	// For mailto: URLs the visible text drops the scheme prefix so the
 	// user sees just the email address; the OSC 8 target keeps the
@@ -1136,6 +1190,13 @@ func slackMrkdwnToCommonMarkInline(text string, userNames map[string]string, cha
 	text = linkBareRe.ReplaceAllStringFunc(text, func(match string) string {
 		url := linkBareRe.FindStringSubmatch(match)[1]
 		return strings.TrimPrefix(url, "mailto:")
+	})
+
+	// A slack:// deep link means nothing outside a Slack client: keep
+	// only what it reads as.
+	text = slackurl.DeepLinkTokenRe.ReplaceAllStringFunc(text, func(match string) string {
+		parts := slackurl.DeepLinkTokenRe.FindStringSubmatch(match)
+		return slackurl.DeepLinkLabel(parts[1], parts[2], slackurl.MapLookup(userNames), slackurl.MapLookup(channelNames))
 	})
 
 	text = channelMentionRe.ReplaceAllStringFunc(text, func(match string) string {

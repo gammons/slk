@@ -69,3 +69,12 @@ func TestMentionedUserIDs(t *testing.T) {
 		t.Errorf("MentionedUserIDs(none) = %v; want empty", got)
 	}
 }
+
+// Jira-style deep links read as their label in a notification body.
+func TestStripMarkup_DeepLinks(t *testing.T) {
+	in := "*<slack://user?team=T1&amp;id=UFAKE0001|@Ada Lovelace> created an Epic* <slack://user?id=UFAKE0002>"
+	got := StripMarkup(in, map[string]string{"UFAKE0002": "bob"})
+	if want := "@Ada Lovelace created an Epic @bob"; got != want {
+		t.Errorf("StripMarkup = %q, want %q", got, want)
+	}
+}

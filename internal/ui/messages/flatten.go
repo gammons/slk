@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/usergroups"
 )
 
@@ -40,6 +41,7 @@ func usergroupDisplay(groups map[string]string, id, label string) string {
 //	<#C1>            -> #name via resolveChannel, or #C1 when unknown
 //	<url|label>      -> label
 //	<url>            -> url (mailto: scheme dropped from display)
+//	<slack://user?…|@Ada> -> @Ada (unlabeled: @name / #name via the resolvers)
 //	<!here> etc.     -> @here / @channel / @everyone
 //	<!subteam^S1|@eng> -> @eng (unlabeled form -> @group)
 //	<!date^..|fall>  -> local-formatted date (fallback on malformed)
@@ -64,6 +66,10 @@ func FlattenMrkdwnWithUserGroups(text string, resolveUser, resolveChannel func(i
 	text = linkBareRe.ReplaceAllStringFunc(text, func(match string) string {
 		url := linkBareRe.FindStringSubmatch(match)[1]
 		return strings.TrimPrefix(url, "mailto:")
+	})
+	text = slackurl.DeepLinkTokenRe.ReplaceAllStringFunc(text, func(match string) string {
+		parts := slackurl.DeepLinkTokenRe.FindStringSubmatch(match)
+		return slackurl.DeepLinkLabel(parts[1], parts[2], resolveUser, resolveChannel)
 	})
 
 	// Labeled user mentions before bare ones: userMentionRe's

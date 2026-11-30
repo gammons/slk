@@ -1,7 +1,8 @@
 // internal_links.go
 //
 // Links to slk itself: the slack:// addresses rendered for #channel
-// mentions, and any other Slack deep link a message carries. They never
+// mentions, and any other Slack deep link a message carries
+// (slack://user opens the profile dialog). They never
 // reach the OS launcher - a target slk cannot open is refused with a
 // toast - so the click behaves like an in-app navigation, not like an
 // external link.
@@ -38,6 +39,29 @@ func (a *App) openInternalLink(raw string) (cmd tea.Cmd, handled bool) {
 	case "channel":
 		q := u.Query()
 		return a.openChannelLink(q.Get("id"), q.Get("name")), true
+	case "user":
+		// An app's link to a person (Jira: slack://user?team=T&id=U).
+		// The link's team is not used: on Enterprise Grid it can name
+		// the org or another member workspace, and the profile is
+		// fetched through the active one.
+		//
+		// The dialog closes to normal mode, so it opens only over a mode
+		// that is fine to come back to that way: insert mode is left
+		// first (as Esc does, so no focused composer is left behind),
+		// and over any other mode (an app's modal, the : prompt) the
+		// link is refused rather than strand what is up.
+		id := u.Query().Get("id")
+		if !hasProfile(id) {
+			return toastWithClear(a, noProfileLinkToast, 2*time.Second), true
+		}
+		switch a.mode {
+		case ModeNormal:
+		case ModeInsert:
+			a.exitInsert()
+		default:
+			return toastWithClear(a, "Can't open a profile from here", 2*time.Second), true
+		}
+		return a.openUserProfileFor(id, noProfileLinkToast), true
 	default:
 		return toastWithClear(a, "slk can't open this Slack link yet", 2*time.Second), true
 	}
