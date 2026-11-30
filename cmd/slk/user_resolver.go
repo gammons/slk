@@ -256,6 +256,7 @@ func (r *userResolver) resolveOneContext(ctx context.Context, userID string) {
 			TeamID:      r.teamID,
 			UserID:      userID,
 			DisplayName: name,
+			Username:    u.Name,
 			IsBot:       isBot,
 		})
 	}
@@ -513,6 +514,7 @@ func (r *userResolver) applyEdgeUser(u edge.User) {
 			TeamID:      r.teamID,
 			UserID:      u.ID,
 			DisplayName: name,
+			Username:    u.Name,
 			IsBot:       u.IsBot,
 		})
 	}

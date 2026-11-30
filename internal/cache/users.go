@@ -103,6 +103,29 @@ func (db *DB) GetUser(id string) (User, error) {
 	return u, nil
 }
 
+// UserIDHandles returns user ID -> Slack handle for every cached user,
+// across workspaces. users.workspace_id records the workspace that first
+// cached the row; on an Enterprise Grid the same person is met in several
+// workspaces, and the @ picker has to match their handle in all of them.
+// Rows without a handle are skipped.
+func (db *DB) UserIDHandles() (map[string]string, error) {
+	rows, err := db.conn.Query(`SELECT id, name FROM users WHERE name != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("listing user handles: %w", err)
+	}
+	defer rows.Close()
+
+	handles := map[string]string{}
+	for rows.Next() {
+		var id, handle string
+		if err := rows.Scan(&id, &handle); err != nil {
+			return nil, fmt.Errorf("scanning user handle: %w", err)
+		}
+		handles[id] = handle
+	}
+	return handles, rows.Err()
+}
+
 func (db *DB) ListUsers(workspaceID string) ([]User, error) {
 	rows, err := db.conn.Query(`
 		SELECT id, workspace_id, home_team_id, name, display_name, avatar_url, presence, is_bot, deleted,
