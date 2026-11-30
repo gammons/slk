@@ -57,10 +57,14 @@ func TestSidebarK_ChannelShowsInfo(t *testing.T) {
 			t.Fatalf("%s: mode=%v, prompt:\n%s", id, a.mode, promptText(a))
 		}
 		a.Update(deliveredMsgs[ChannelInfoLoadedMsg](t, cmd)[0])
-		for _, want := range []string{kind, "12 members · created Jan 2, 2024", "Topic: ship & tell", "Purpose: all hands"} {
+		for _, want := range []string{kind, "12 members · created Jan 2, 2024", "Topic: ship & tell"} {
 			if !strings.Contains(promptText(a), want) {
 				t.Errorf("%s: prompt lacks %q:\n%s", id, want, promptText(a))
 			}
+		}
+		// A group DM's purpose is Slack's generated "Group messaging with: @handles".
+		if hasPurpose := strings.Contains(promptText(a), "Purpose:"); hasPurpose != (id == "C1") {
+			t.Errorf("%s: Purpose shown=%v:\n%s", id, hasPurpose, promptText(a))
 		}
 		a.Update(keyPress('K'))
 		if a.mode != ModeNormal || a.focusedPanel != PanelSidebar {

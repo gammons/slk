@@ -79,7 +79,12 @@ func (a *App) applyChannelInfo(m ChannelInfoLoadedMsg) {
 		name, _, ok := a.channels.Lookup(ids.ChannelID(id))
 		return name, ok
 	}
-	for _, f := range []struct{ label, text string }{{"Topic", m.Info.Topic}, {"Purpose", m.Info.Purpose}} {
+	purpose := m.Info.Purpose
+	if m.Item.Type == "group_dm" {
+		// Slack sets it to "Group messaging with: @handle …"; the title already names them.
+		purpose = ""
+	}
+	for _, f := range []struct{ label, text string }{{"Topic", m.Info.Topic}, {"Purpose", purpose}} {
 		if f.text != "" {
 			lines = append(lines, f.label+": "+messages.FlattenMrkdwn(f.text, user, channel))
 		}
