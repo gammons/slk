@@ -1637,6 +1637,9 @@ func (a *App) openReactionsView() tea.Cmd {
 // nothing.
 const noProfileToast = "No profile for this message"
 
+// noProfileLinkToast refuses a slack://user link that names no person.
+const noProfileLinkToast = "This link names no person"
+
 // openUserProfile opens the read-only "who is this person?" modal for
 // the selected message's author (main pane) or selected reply's author
 // (thread pane), like openReactionsView. It rejects no selection, an
@@ -1659,8 +1662,26 @@ func (a *App) openUserProfile() tea.Cmd {
 			}
 		}
 	}
-	if !ok || userID == "" || strings.HasPrefix(userID, "B") {
+	if !ok {
 		return toastWithClear(a, noProfileToast, 2*time.Second)
+	}
+	return a.openUserProfileFor(userID, noProfileToast)
+}
+
+// hasProfile reports whether userID names a person the profile dialog
+// can show: not empty, and not a bot ID ("B…", cmd/slk/history.go's
+// stand-in for a message with no human author).
+func hasProfile(userID string) bool {
+	return userID != "" && !strings.HasPrefix(userID, "B")
+}
+
+// openUserProfileFor opens the profile dialog for userID in the active
+// workspace: the body of openUserProfile once it has a person, shared
+// with a slack://user link. An empty id or a bot ID ("B…") opens
+// nothing and toasts refusal.
+func (a *App) openUserProfileFor(userID, refusal string) tea.Cmd {
+	if !hasProfile(userID) {
+		return toastWithClear(a, refusal, 2*time.Second)
 	}
 
 	teamID := a.activeTeamID

@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"context"
 	"errors"
+	"github.com/gammons/slk/internal/ui/compose"
 	"strings"
 	"testing"
 
@@ -216,7 +218,11 @@ func TestChannelMentionClickUsesResolvedName(t *testing.T) {
 func TestInternalLinkLabel(t *testing.T) {
 	a := newTestApp(t)
 	a.channelNames = map[string]string{"C9": "ops"}
+	a.userNames = map[string]string{"U9": "ada"}
 	cases := []struct{ raw, label, want string }{
+		{"slack://user?id=U9", "", "@ada"},
+		{"slack://user?team=T1&id=U9", "@Ada L", "@Ada L"},
+		{"slack://user?id=U404", "", ""},
 		{"slack://channel?id=C9", "", "#ops"},
 		{"slack://channel?id=C9&name=eng", "", "#eng"},
 		{"slack://channel?id=C9&name=eng", "#custom", "#custom"},
@@ -228,4 +234,91 @@ func TestInternalLinkLabel(t *testing.T) {
 			t.Errorf("internalLinkLabel(%q, %q) = %q, want %q", tc.raw, tc.label, got, tc.want)
 		}
 	}
+}
+
+// A person's slack:// deep link (Jira links the issue's creator this
+// way) opens their profile dialog, as P does for a message's author.
+func TestUserDeepLinkOpensProfile(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"))
+	var fetched []string
+	a.setProfileFetcherForTest(func(_ context.Context, teamID, userID string) (core.UserProfile, error) {
+		fetched = append(fetched, teamID+"/"+userID)
+		return core.UserProfile{DisplayName: "Ada"}, nil
+	})
+	opened := ""
+	a.browserOpener = func(rawURL string) tea.Cmd { opened = rawURL; return nil }
+
+	_, cmd := a.Update(OpenLinkMsg{URL: "slack://user?team=T1&id=UFAKE0001"})
+	drainBatch(cmd)
+
+	if a.mode != ModeUserProfile || !a.userProfile.IsVisible() {
+		t.Fatalf("mode = %v, profile visible = %v; want the profile dialog", a.mode, a.userProfile.IsVisible())
+	}
+	if team, user := a.userProfile.Target(); team != "T1" || user != "UFAKE0001" {
+		t.Errorf("profile target = %s/%s, want T1/UFAKE0001", team, user)
+	}
+	if len(fetched) != 1 || fetched[0] != "T1/UFAKE0001" {
+		t.Errorf("profile fetches = %v, want [T1/UFAKE0001]", fetched)
+	}
+	if opened != "" {
+		t.Errorf("user deep link went to the browser: %q", opened)
+	}
+}
+
+// A user link without an id, or naming a bot, opens nothing and leaves
+// the mode alone.
+func TestUserDeepLinkWithoutPersonIsRefused(t *testing.T) {
+	for _, raw := range []string{"slack://user?team=T1", "slack://user?id=BFAKE0001"} {
+		a := newTestApp(t, withMode(ModeInsert))
+		a.Update(OpenLinkMsg{URL: raw})
+		if a.mode != ModeInsert {
+			t.Errorf("%s: mode = %v, want insert mode kept", raw, a.mode)
+		}
+		if got := statusbarText(a); !strings.Contains(got, noProfileLinkToast) {
+			t.Errorf("%s: status bar = %q, want %q", raw, got, noProfileLinkToast)
+		}
+	}
+}
+
+// A click on a person's link while typing leaves insert mode first, as
+// Esc does: the dialog closes to normal mode, so a focused composer
+// left behind would take no keys.
+func TestUserDeepLinkFromInsertModeLeavesInsert(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withMode(ModeInsert))
+	a.compose.Focus()
+	a.setProfileFetcherForTest(func(context.Context, string, string) (core.UserProfile, error) {
+		return core.UserProfile{}, nil
+	})
+
+	_, cmd := a.Update(OpenLinkMsg{URL: "slack://user?id=UFAKE0001"})
+	drainBatch(cmd)
+	if a.mode != ModeUserProfile {
+		t.Fatalf("mode = %v, want ModeUserProfile", a.mode)
+	}
+	if composeFocused(&a.compose) {
+		t.Error("composer still focused behind the profile dialog")
+	}
+	a.Update(keyPress('q'))
+	if a.mode != ModeNormal || composeFocused(&a.compose) {
+		t.Errorf("after closing: mode = %v, composer focused = %v; want normal, blurred", a.mode, composeFocused(&a.compose))
+	}
+}
+
+// Over another dialog (an app's modal, say) the link opens nothing: the
+// profile dialog would close to normal mode and strand the one below.
+func TestUserDeepLinkOverADialogIsRefused(t *testing.T) {
+	a := newTestApp(t, withMode(ModeAppView))
+	a.Update(OpenLinkMsg{URL: "slack://user?id=UFAKE0001"})
+	if a.mode != ModeAppView || a.userProfile.IsVisible() {
+		t.Errorf("mode = %v, profile visible = %v; want the app view left alone", a.mode, a.userProfile.IsVisible())
+	}
+}
+
+// composeFocused reports whether c takes typed keys (a blurred textarea
+// ignores them), through afterKeyValue since compose has no getter.
+func composeFocused(c *compose.Model) bool {
+	before := c.Value()
+	focused := afterKeyValue(c, 'z') != before
+	c.SetValue(before)
+	return focused
 }
