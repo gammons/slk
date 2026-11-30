@@ -1170,16 +1170,24 @@ func NewApp() *App {
 	app.compose.SetEmojiEntries(emoji.BuildEntries(nil))
 	app.threadCompose.SetEmojiEntries(emoji.BuildEntries(nil))
 	app.wireSlashCompletion()
-	// Seed the channel finder with the "Threads" view shortcut so users
-	// can jump to the threads-list view from the same overlay they use
-	// to switch channels (ctrl+t / ctrl+p). Selecting this row dispatches
-	// ThreadsViewActivatedMsg in handleChannelFinderMode below.
-	app.channelFinder.SetSyntheticItems([]core.ChannelFinderItem{{
-		ID:     channelfinder.ThreadsViewID,
-		Name:   "Threads",
-		Type:   "threads",
-		Joined: true,
-	}})
+	// Seed the channel finder with the Threads and Drafts view shortcuts
+	// so users can jump to either from the same overlay they use to
+	// switch channels (ctrl+t / ctrl+p). Order matches the sidebar.
+	// Selecting a row dispatches its view message in handleChannelFinderMode.
+	app.channelFinder.SetSyntheticItems([]core.ChannelFinderItem{
+		{
+			ID:     channelfinder.ThreadsViewID,
+			Name:   "Threads",
+			Type:   "threads",
+			Joined: true,
+		},
+		{
+			ID:     channelfinder.DraftsViewID,
+			Name:   "Drafts",
+			Type:   "drafts",
+			Joined: true,
+		},
+	})
 	// Seed the statusbar hint with the configured help key label so it
 	// stays accurate if the binding is ever changed.
 	app.statusbar.SetHelpHint(app.defaultHelpHint())

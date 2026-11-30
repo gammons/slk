@@ -6,6 +6,8 @@
 // result:
 //   - Synthetic "threads" destination -> activate the threads
 //     view (ThreadsViewActivatedMsg).
+//   - Synthetic "drafts" destination -> activate the drafts
+//     view (DraftsViewActivatedMsg).
 //   - Already-joined channel -> select it (ChannelSelectedMsg).
 //   - Not yet joined -> fire a Join via the channels service;
 //     ChannelJoinedMsg (reducer_channels) folds it into the
@@ -26,11 +28,14 @@ func handleChannelFinderMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		}
 		a.channelFinder.Close()
 		a.SetMode(ModeNormal)
-		// Synthetic destinations (e.g. Threads view) live alongside
+		// Synthetic destinations (Threads, Drafts) live alongside
 		// channels in the finder but route to a view activation
 		// rather than a channel switch.
 		if result.Type == "threads" {
 			return func() tea.Msg { return ThreadsViewActivatedMsg{} }
+		}
+		if result.Type == "drafts" {
+			return func() tea.Msg { return DraftsViewActivatedMsg{} }
 		}
 		return a.openChannel(*result)
 	}

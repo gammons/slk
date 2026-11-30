@@ -34,11 +34,16 @@ var nonJoinedColor = lipgloss.Color("#5a5a5a")
 // threads-list view instead of switching channels.
 const ThreadsViewID = "__slk_view_threads"
 
+// DraftsViewID is the sentinel ID used for the synthetic "Drafts" entry.
+// Callers detect this in a ChannelResult (Type=="drafts") to activate the
+// drafts list instead of switching channels.
+const DraftsViewID = "__slk_view_drafts"
+
 // ChannelResult is returned when the user selects a channel.
 type ChannelResult struct {
 	ID     string
 	Name   string
-	Type   string // channel, dm, group_dm, private, threads
+	Type   string // channel, dm, group_dm, private, threads, drafts
 	Joined bool   // false => caller should join the channel before opening it
 }
 
@@ -632,12 +637,19 @@ func isSeparator(r rune) bool {
 }
 
 // lessNoQuery reports whether item a should sort before item b when no
-// search query is active. Order: Synthetic DESC (pinned top), Joined DESC,
-// unread DESC (not when forwarding), LastVisited DESC, typeRank ASC, Name ASC (case-insensitive).
+// search query is active. Order: Synthetic DESC (pinned top, and within
+// that group the order they were registered — Threads, then Drafts),
+// Joined DESC, unread DESC (not when forwarding), LastVisited DESC,
+// typeRank ASC, Name ASC (case-insensitive).
 func (m *Model) lessNoQuery(ai, bi int) bool {
 	a, b := m.items[ai], m.items[bi]
 	if a.Synthetic != b.Synthetic {
 		return a.Synthetic
+	}
+	// A tie, so the stable sort keeps the order they were registered in
+	// (Threads, then Drafts). Name order would put Drafts first.
+	if a.Synthetic {
+		return false
 	}
 	if a.Joined != b.Joined {
 		return a.Joined
@@ -821,6 +833,9 @@ func channelPrefix(item core.ChannelFinderItem, st peerstatus.Status) string {
 		// around it. Accent color keeps it visually distinct without
 		// double-width.
 		return lipgloss.NewStyle().Foreground(styles.Accent).Render("⚑")
+	case "drafts":
+		// The same single-cell pencil the sidebar's Drafts row uses.
+		return lipgloss.NewStyle().Foreground(styles.Accent).Render("✎")
 	case "private":
 		return lipgloss.NewStyle().Foreground(styles.Warning).Render("◆")
 	case "dm":
