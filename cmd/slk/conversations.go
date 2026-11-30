@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/gammons/slk/internal/core"
+	slackclient "github.com/gammons/slk/internal/slack"
 	"github.com/gammons/slk/internal/ui"
 	"github.com/gammons/slk/internal/ui/sidebar"
 	"github.com/slack-go/slack"
@@ -214,14 +215,22 @@ func orgFallbackConversationResolver(own func(ctx context.Context, channelID str
 // registers in the router would otherwise keep its own lookup forever
 // - the org session connecting a moment later would never be used.
 func conversationResolverFor(router *workspaceRouter, wctx *WorkspaceContext) func(ctx context.Context, channelID string) (*slack.Channel, error) {
-	return orgFallbackConversationResolver(wctx.Client.GetConversationInfo, func(ctx context.Context, channelID string, ownErr error) (*slack.Channel, error) {
+	return conversationLookupFor(router, wctx, (*slackclient.Client).GetConversationInfo)
+}
+
+// conversationLookupFor is conversationResolverFor with the lookup
+// given, e.g. GetConversationInfoWithMembers for the channel info prompt.
+func conversationLookupFor(router *workspaceRouter, wctx *WorkspaceContext, get func(*slackclient.Client, context.Context, string) (*slack.Channel, error)) func(ctx context.Context, channelID string) (*slack.Channel, error) {
+	return orgFallbackConversationResolver(func(ctx context.Context, channelID string) (*slack.Channel, error) {
+		return get(wctx.Client, ctx, channelID)
+	}, func(ctx context.Context, channelID string, ownErr error) (*slack.Channel, error) {
 		client := sameUserOrgClient(router, wctx)
 		if client == nil {
 			// Keep the member's own error: it carries the refusal the
 			// caller's backoff classifies.
 			return nil, ownErr
 		}
-		ch, err := client.GetConversationInfo(ctx, channelID)
+		ch, err := get(client, ctx, channelID)
 		if err != nil {
 			// The org session could not resolve it either; the member's
 			// own error keeps the caller's backoff semantics.

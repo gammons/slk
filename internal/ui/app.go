@@ -1374,6 +1374,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		reduceTheme,
 		reduceNewMessagePicker,
 		reduceUserProfile,
+		reduceChannelInfo,
 		reduceIO,
 		reduceMouse,
 		reduceTerminalModes,
@@ -1638,12 +1639,13 @@ func (a *App) openReactionsView() tea.Cmd {
 const noProfileToast = "No profile for this message"
 
 // openUserProfile shows the sidebar's selected row when the sidebar has
-// focus (openSidebarInfo). Otherwise it opens the read-only "who is this person?" modal for
-// the selected message's author (main pane) or selected reply's author
-// (thread pane), like openReactionsView. It rejects no selection, an
-// empty UserID, and a UserID starting with "B" (cmd/slk/history.go's
-// bot-ID substitute for a message with no human author): it opens
-// nothing, shows noProfileToast, and returns that toast's clear tick.
+// focus (openSidebarInfo). Otherwise it opens the read-only "who is this
+// person?" modal for the selected message's author (main pane) or
+// selected reply's author (thread pane), like openReactionsView. It
+// rejects no selection, an empty UserID, and a UserID starting with "B"
+// (cmd/slk/history.go's bot-ID substitute for a message with no human
+// author): it opens nothing, shows noProfileToast, and returns that
+// toast's clear tick.
 // On success it seeds the modal from the App's own cached identity,
 // switches to ModeUserProfile, and returns a tea.Cmd that fetches the
 // full profile under a 10s timeout.

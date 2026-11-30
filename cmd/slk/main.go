@@ -1026,8 +1026,12 @@ func run() error {
 				if wctx == nil || wctx.Client == nil {
 					return core.ChannelInfo{}, fmt.Errorf("workspace %q is unavailable", teamID)
 				}
-				ch, err := conversationResolverFor(router, wctx)(ctx, string(channelID))
+				ch, err := conversationLookupFor(router, wctx, (*slackclient.Client).GetConversationInfoWithMembers)(ctx, string(channelID))
 				if err != nil {
+					// Drop GetConversationInfo's "getting conversation C…:" wrap: the prompt shows the cause.
+					if cause := errors.Unwrap(err); cause != nil {
+						err = cause
+					}
 					return core.ChannelInfo{}, err
 				}
 				return toCoreChannelInfo(ch), nil
