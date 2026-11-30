@@ -58,6 +58,7 @@ func sidebarStyleFromConfig(s config.Sidebar) ui.SidebarStyle {
 		ActiveOnly:       s.ActiveOnly,
 		MouseResize:      s.MouseResize,
 		SortDMsByRecency: s.SortDMsByRecency,
+		SortChannels:     s.SortChannels,
 	}
 }
 

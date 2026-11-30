@@ -114,6 +114,9 @@ hide_inactive_after_days = 30  # auto-hide conversations not read for this many 
 sort_dms_by_recency = true  # true: order DMs and group DMs by recent activity (unread
                             # first), as Slack does; the Direct Messages header's ⇅/A-Z
                             # control toggles it for the session
+sort_channels = "auto"      # "recent": order channels by recent activity, "alphabetical":
+                            # by name, "auto": as your Slack sidebar setting says (unread
+                            # first when Slack's "show unreads at the top" is on)
 slack_style = false         # true: Slack's look: no ▾ on open sections, plain headers,
                             # no unread dot (bold only), names sorted ignoring punctuation
 private_glyph = "◆"         # glyph before private channels, e.g. a lock your font has

@@ -1359,6 +1359,22 @@ func TestSidebarSortDMsByRecency(t *testing.T) {
 	}
 }
 
+func TestSidebarSortChannels(t *testing.T) {
+	if got := Default().Sidebar.SortChannels; got != "auto" {
+		t.Errorf("default = %q, want auto", got)
+	}
+	for body, want := range map[string]string{
+		"": "auto",
+		"[sidebar]\nsort_channels = \"recent\"\n":         "recent",
+		"[sidebar]\nsort_channels = \" Alphabetical \"\n": "alphabetical",
+		"[sidebar]\nsort_channels = \"newest\"\n":         "auto",
+	} {
+		if got := loadConfigString(t, body).Sidebar.SortChannels; got != want {
+			t.Errorf("%q: SortChannels = %q, want %q", body, got, want)
+		}
+	}
+}
+
 func TestSidebarStartCollapsed(t *testing.T) {
 	if Default().Sidebar.StartCollapsed {
 		t.Error("default should be off")
