@@ -79,7 +79,7 @@ func convertAndCacheHistory(client *slackclient.Client, channelID string, histor
 		rawBytes, huddleRoom := marshalWithRoom(client, channelID, m)
 		debuglog.Cache("convertAndCacheHistory: upsert channel=%s ts=%s subtype=%q reply_count=%d files=%d",
 			channelID, m.Timestamp, m.SubType, m.ReplyCount, len(m.Files))
-		authorID, userName := messageAuthor(m, userNames, db, router)
+		authorID, userName := messageAuthor(m, userNames, db, resolver)
 		db.UpsertMessage(cache.Message{
 			TS:          m.Timestamp,
 			ChannelID:   channelID,
@@ -338,7 +338,7 @@ func enrichCachedRow(
 			effUserID = core.BotAuthorID(rawBot.BotID, rawBot.Username)
 			botUsername = rawBot.Username
 			if router != nil {
-				if wctx := router.Active(); wctx != nil && wctx.UserResolver != nil {
+				if wctx := router.ByID(m.WorkspaceID); wctx != nil && wctx.UserResolver != nil {
 					wctx.UserResolver.RequestBot(rawBot.BotID, rawBot.Username)
 				}
 			}
@@ -385,7 +385,7 @@ func enrichCachedRow(
 			// No users row for this sender: bots.info failed when the row
 			// was cached, so ask again.
 			if router != nil && cachedBotID != "" {
-				if wctx := router.Active(); wctx != nil && wctx.UserResolver != nil {
+				if wctx := router.ByID(m.WorkspaceID); wctx != nil && wctx.UserResolver != nil {
 					wctx.UserResolver.RequestBot(cachedBotID, botUsername)
 				}
 			}
@@ -397,9 +397,20 @@ func enrichCachedRow(
 			// m.UserID (the original) so bot rows — already handled via
 			// RequestBot above — don't hit the users.info path.
 			if router != nil && m.UserID != "" {
-				if wctx := router.Active(); wctx != nil && wctx.UserResolver != nil {
+				if wctx := router.ByID(m.WorkspaceID); wctx != nil && wctx.UserResolver != nil {
 					wctx.UserResolver.Request(m.UserID)
 				}
+			}
+		}
+	} else if router != nil {
+		// A known author: refetch an identity cached past its TTL, while
+		// the cached name shows. A raw_json bot row was asked about above.
+		if wctx := router.ByID(m.WorkspaceID); wctx != nil && wctx.UserResolver != nil {
+			switch {
+			case cachedBotID != "":
+				wctx.UserResolver.RequestBot(cachedBotID, botUsername)
+			case m.UserID != "" && !isBareBotID(m.UserID):
+				wctx.UserResolver.CheckFresh(m.UserID)
 			}
 		}
 	}
@@ -605,7 +616,7 @@ func fetchChannelMessages(client *slackclient.Client, channelID string, db *cach
 		rawBytes, huddleRoom := marshalWithRoom(client, channelID, m)
 		debuglog.Cache("fetchChannelMessages: upsert channel=%s ts=%s subtype=%q reply_count=%d files=%d",
 			channelID, m.Timestamp, m.SubType, m.ReplyCount, len(m.Files))
-		authorID, userName := messageAuthor(m, userNames, db, router)
+		authorID, userName := messageAuthor(m, userNames, db, resolver)
 		db.UpsertMessage(cache.Message{
 			TS:          m.Timestamp,
 			ChannelID:   channelID,
@@ -715,7 +726,7 @@ func fetchThreadReplies(client *slackclient.Client, channelID, threadTS string, 
 		rawBytes, huddleRoom := marshalWithRoom(client, channelID, m)
 		debuglog.Cache("fetchThreadReplies: upsert channel=%s ts=%s subtype=%q reply_count=%d files=%d",
 			channelID, m.Timestamp, m.SubType, m.ReplyCount, len(m.Files))
-		authorID, userName := messageAuthor(m, userNames, db, router)
+		authorID, userName := messageAuthor(m, userNames, db, resolver)
 		db.UpsertMessage(cache.Message{
 			TS:          m.Timestamp,
 			ChannelID:   channelID,
