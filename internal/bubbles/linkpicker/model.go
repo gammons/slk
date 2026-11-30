@@ -195,6 +195,17 @@ func (m *Model) HandleKey(key string) (Item, bool) {
 	return Item{}, false
 }
 
+// Paste appends pasted text to the filter, flattening newlines to
+// spaces since the filter is one line. It does nothing unless the user
+// is typing in the filter line.
+func (m *Model) Paste(text string) {
+	if !m.filtering {
+		return
+	}
+	text = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(text)
+	m.setQuery(m.query + text)
+}
+
 // move shifts the highlight by delta, staying on the filtered rows.
 func (m *Model) move(delta int) {
 	if next := m.selected + delta; next >= 0 && next < len(m.filtered) {
