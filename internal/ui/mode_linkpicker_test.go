@@ -403,12 +403,23 @@ func TestLinkPickerOutsideClickWhileFilteringCloses(t *testing.T) {
 		t.Fatal("precondition: picker not filtering")
 	}
 
-	_ = reduceModalClick(a, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+	a.actionQueue = []actionPromptRef{{channelID: "C1", ts: "1.000"}} // arrived while the picker was open
+
+	cmd := reduceModalClick(a, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
 
 	if a.linkPicker.IsVisible() {
 		t.Error("picker still visible after one outside click")
 	}
 	if a.mode != ModeNormal {
 		t.Errorf("mode = %v, want ModeNormal", a.mode)
+	}
+	rechecked := false
+	for _, msg := range drainSkippingTimers(cmd) {
+		if _, ok := msg.(actionPromptRecheckMsg); ok {
+			rechecked = true
+		}
+	}
+	if !rechecked {
+		t.Error("closing the picker by an outside click should recheck the waiting action dialog")
 	}
 }
