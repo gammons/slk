@@ -143,13 +143,13 @@ func reduceModalClick(a *App, m tea.MouseClickMsg) tea.Cmd {
 	target, ok := a.activeModalClickTarget()
 	if !ok {
 		// Modal mode with no resolvable box: any click dismisses. The
-		// link/file picker has no box target, and its Esc only clears
-		// an open filter, so a second Esc closes it.
-		cmd := esc()
+		// link/file picker's Esc only clears an open filter, so close
+		// it directly instead.
 		if a.mode == ModeLinkPicker {
-			return esc()
+			a.SetMode(ModeNormal)
+			return nil
 		}
-		return cmd
+		return esc()
 	}
 
 	w, h := target.box.BoxSize(a.width, a.height)
