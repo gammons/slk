@@ -119,6 +119,8 @@ func cannedBootResult() *boot.Result {
 		Prefs: boot.Prefs{
 			MutedChannels:         "C_LEGACY_MUTED,C_LEGACY_MUTED_2",
 			AllNotificationsPrefs: `{"channels":{"C_PRIVATE":{"muted":true}}}`,
+			ChannelSort:           "recent",
+			BoostUnreads:          true,
 			Raw:                   json.RawMessage(`{"muted_channels":"C_LEGACY_MUTED,C_LEGACY_MUTED_2"}`),
 		},
 		Self: boot.Self{

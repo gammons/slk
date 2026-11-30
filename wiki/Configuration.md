@@ -183,7 +183,7 @@ order = 1
 # within the section. Lower numbers sort higher. Entries without a
 # suffix fall after annotated ones, alphabetically.
 # This syntax is only honored when use_slack_sections = false;
-# in Slack-native mode, channels sort alphabetically within each section.
+# in Slack-native mode, channels follow [sidebar] sort_channels.
 [sections.Engineering]
 channels = ["eng-general:1", "eng-alerts:2", "eng-*"]
 order = 2
@@ -292,7 +292,11 @@ sections of their own fall back to the global table.
 
 ### Ordering channels within a section
 
-Channels sort alphabetically within each section, regardless of unread status.
+Channels sort alphabetically within each section, regardless of unread status,
+unless they sort by recent activity: `[sidebar] sort_channels = "recent"`, or
+`"auto"` (the default) when your Slack sidebar is set to sort by activity. Then
+the newest conversation comes first, and unread ones go to the top when Slack's
+"show unreads at the top" setting (`boost_unreads`) is on.
 Slack-native section order is preserved, so Starred stays where you placed it.
 Within Starred, channels stay ahead of people and apps, with each group sorted
 alphabetically.
@@ -301,7 +305,8 @@ Each entry in a section's `channels` list may carry an optional `:<N>`
 suffix where `N` is a non-negative integer. Channels matched by an
 annotated pattern sort ahead of channels matched by un-annotated
 patterns; among annotated channels, lower `N` wins; un-annotated
-channels sort alphabetically.
+channels sort alphabetically, or by recent activity under `sort_channels`.
+Annotated channels keep their place either way.
 
 ```toml
 [sections.Engineering]
@@ -311,11 +316,11 @@ order = 2
 
 In the example above, `#eng-general` is pinned to the top of the
 Engineering section, followed by `#eng-alerts`, followed by every
-other `eng-*` channel in alphabetical order.
+other `eng-*` channel in alphabetical (or recent activity) order.
 
 This syntax is only honored when `use_slack_sections = false` (or
 when Slack's section endpoint is unreachable and slk falls back to
-glob mode). In Slack-native mode, channels sort alphabetically within each
+glob mode). In Slack-native mode, channels follow `sort_channels` within each
 section and the `:<N>` suffix is ignored along with the rest of the
 `[sections.*]` block.
 
