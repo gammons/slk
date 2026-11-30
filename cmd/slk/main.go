@@ -1805,6 +1805,7 @@ func run() error {
 			TeamName:         wctx.TeamName,
 			Domain:           wctx.Client.TeamSubdomain(),
 			PermalinkDomains: snap.PermalinkDomains(teamID),
+			UserHandles:      userIDHandles(db),
 			Theme:            snap.ResolveTheme(teamID),
 			SidebarWidth:     snap.ResolveWidth(teamID),
 			Channels:         channels,
@@ -2110,6 +2111,7 @@ func run() error {
 				TeamName:         wctx.TeamName,
 				Domain:           wctx.Client.TeamSubdomain(),
 				PermalinkDomains: cfgSnap.PermalinkDomains(wctx.TeamID),
+				UserHandles:      userIDHandles(db),
 				Theme:            cfgSnap.ResolveTheme(wctx.TeamID),
 				SidebarWidth:     cfgSnap.ResolveWidth(wctx.TeamID),
 				// Detach both UI snapshots before the event owner starts.

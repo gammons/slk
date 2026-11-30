@@ -166,16 +166,33 @@ var reduceWorkspace reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if a.userNames == nil {
 			a.userNames = map[string]string{}
 		}
+		nameSame := false
 		if cur, ok := a.userNames[m.UserID]; ok && cur == m.DisplayName {
+			nameSame = true
+		}
+		handleSame := m.Username == "" || a.userHandles[m.UserID] == m.Username
+		if nameSame && handleSame {
 			return nil, true
 		}
-		a.userNames[m.UserID] = m.DisplayName
-		for _, mp := range a.allWinModels() {
-			mp.PatchUserName(m.UserID, m.DisplayName)
+		if !nameSame {
+			a.userNames[m.UserID] = m.DisplayName
+			for _, mp := range a.allWinModels() {
+				mp.PatchUserName(m.UserID, m.DisplayName)
+			}
+			a.threadPanel.PatchUserName(m.UserID, m.DisplayName)
+			a.threadsView.PatchUserName(m.UserID, m.DisplayName)
+			a.activityView.PatchUserName(m.UserID, m.DisplayName)
 		}
-		a.threadPanel.PatchUserName(m.UserID, m.DisplayName)
-		a.threadsView.PatchUserName(m.UserID, m.DisplayName)
-		a.activityView.PatchUserName(m.UserID, m.DisplayName)
+		if !handleSame {
+			if a.userHandles == nil {
+				a.userHandles = map[string]string{}
+			}
+			a.userHandles[m.UserID] = m.Username
+		}
+		// The mention picker holds its own copy of the user list; a name
+		// or handle learned after the workspace snapshot must be
+		// searchable now, not only after the next switch.
+		a.publishMentionUsers()
 		// IsBot affects DM channel-type classification, but that's
 		// orchestrated by DMNameResolvedMsg; this handler is only
 		// the in-history name patch. IsBot is carried for forward
@@ -280,6 +297,7 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 		// SetExternalUsers re-pushes user-names; calling
 		// SetUserNames last is the canonical state.
 		a.SetExternalUsers(m.ExternalUsers)
+		a.userHandles = m.UserHandles
 		a.SetUserNames(m.UserNames)
 		batch = append(batch, a.presence.SetPeers(a, m.UserStatuses))
 		a.SetCustomEmoji(m.CustomEmoji)
@@ -468,6 +486,7 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	// SetExternalUsers re-pushes user-names; calling SetUserNames
 	// last is the canonical state.
 	a.SetExternalUsers(m.ExternalUsers)
+	a.userHandles = m.UserHandles
 	a.SetUserNames(m.UserNames)
 	a.SetCustomEmoji(m.CustomEmoji)
 	a.SetUserGroups(m.UserGroups)

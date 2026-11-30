@@ -129,6 +129,7 @@ func resolveUser(client *slackclient.Client, userID string, userNames *userNameS
 				TeamID:      client.TeamID(),
 				UserID:      userID,
 				DisplayName: name,
+				Username:    u.Name,
 				IsBot:       isBot,
 			})
 		}
@@ -276,4 +277,19 @@ func messageAuthor(m slack.Message, userNames *userNameStore, db *cache.DB, rout
 		return core.BotAuthorID(m.BotID, m.Username), name
 	}
 	return m.User, m.User
+}
+
+// userIDHandles returns user ID -> Slack handle for every cached user,
+// across workspaces. The @ picker matches handles as well as display
+// names, and a Grid user's row is stored under the workspace that first
+// cached it, so a per-workspace query would miss members met elsewhere.
+func userIDHandles(db *cache.DB) map[string]string {
+	if db == nil {
+		return nil
+	}
+	handles, err := db.UserIDHandles()
+	if err != nil {
+		return nil
+	}
+	return handles
 }

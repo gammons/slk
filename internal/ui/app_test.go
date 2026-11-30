@@ -18,6 +18,7 @@ import (
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ids"
 	imgpkg "github.com/gammons/slk/internal/image"
+	"github.com/gammons/slk/internal/ui/mentionpicker"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/sidebar"
 	"github.com/gammons/slk/internal/ui/statusbar"
@@ -4414,6 +4415,62 @@ func TestUserResolvedMsg_PatchesActiveWorkspace(t *testing.T) {
 	}
 	if got[0].UserName != "alice" {
 		t.Errorf("UserName = %q, want alice", got[0].UserName)
+	}
+}
+
+// A name resolved after the workspace snapshot must reach the @
+// picker. The picker held a copy built at SetUserNames time, so a
+// message author whose name the engine met later could be seen in the
+// pane but never mentioned: typing the name found nobody.
+func TestUserResolvedMsg_RefreshesMentionPicker(t *testing.T) {
+	app := NewApp()
+	app.activeTeamID = "T1"
+	app.userNames = map[string]string{}
+
+	app.Update(UserResolvedMsg{
+		TeamID:      "T1",
+		UserID:      "U1",
+		DisplayName: "Alice",
+		Username:    "alice",
+	})
+
+	for name, users := range map[string][]mentionpicker.User{
+		"channel composer": app.compose.MentionUsers(),
+		"thread composer":  app.threadCompose.MentionUsers(),
+	} {
+		found := false
+		for _, u := range users {
+			if u.ID == "U1" && u.DisplayName == "Alice" && u.Username == "alice" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s mention picker did not learn the late-resolved name and handle", name)
+		}
+	}
+}
+
+// The workspace snapshot's handle map reaches the picker, so a user
+// whose display name differs from their Slack handle is still found by
+// either one.
+func TestSetUserNames_CarriesHandles(t *testing.T) {
+	app := NewApp()
+	app.userHandles = map[string]string{"U1": "alice"}
+	app.SetUserNames(map[string]string{"U1": "Alice"})
+
+	for name, users := range map[string][]mentionpicker.User{
+		"channel composer": app.compose.MentionUsers(),
+		"thread composer":  app.threadCompose.MentionUsers(),
+	} {
+		found := false
+		for _, u := range users {
+			if u.ID == "U1" && u.DisplayName == "Alice" && u.Username == "alice" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s mention picker lacks the handle from the workspace snapshot", name)
+		}
 	}
 }
 

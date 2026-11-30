@@ -469,6 +469,9 @@ type App struct {
 	// thread panel parent's UserName without round-tripping through any
 	// sub-component's API.
 	userNames map[string]string
+	// userHandles is the user-id -> Slack handle map from the active
+	// workspace, used by the @ picker's username matching.
+	userHandles map[string]string
 
 	// Per-window model config retention (Phase 3): the most recent
 	// values pushed through the App-level Set* forwarders, kept so
@@ -3894,17 +3897,29 @@ func (a *App) SetUserNames(names map[string]string) {
 	}
 	a.threadPanel.SetUserNames(names)
 
-	// Build user list for mention picker. Deactivated users are marked,
-	// not dropped: compose leaves them out of the suggestions but still
-	// translates a hand-typed "@Name", and names keeps them so old
-	// messages still render their authors.
+	a.publishMentionUsers()
+}
+
+// publishMentionUsers rebuilds the mention picker's candidate list from
+// the current name map and hands it to both composers.
+//
+// A name can be resolved after the workspace snapshot (a message author
+// the engine met later); the panes patch that name in place, but the
+// picker held a frozen copy until the next workspace switch, so typing
+// the name found nobody. Every path that changes the map must publish
+// again.
+//
+// Deactivated users are marked, not dropped: compose leaves them out of
+// the suggestions but still translates a hand-typed "@Name", and names
+// keeps them so old messages still render their authors.
+func (a *App) publishMentionUsers() {
 	hidden := a.hiddenUsers()
-	users := make([]mentionpicker.User, 0, len(names))
-	for id, displayName := range names {
+	users := make([]mentionpicker.User, 0, len(a.userNames))
+	for id, displayName := range a.userNames {
 		users = append(users, mentionpicker.User{
 			ID:          id,
 			DisplayName: displayName,
-			Username:    "",
+			Username:    a.userHandles[id],
 			IsExternal:  a.externalUsers[id],
 			Deactivated: hidden[id],
 		})
