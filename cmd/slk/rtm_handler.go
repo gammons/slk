@@ -603,6 +603,8 @@ func (h *rtmEventHandler) messageItemFromEvent(authorID, userID, username, ts, t
 		} else if username != "" {
 			userName = username
 		}
+	} else if userID != "" && h.wsCtx != nil && h.wsCtx.UserResolver != nil {
+		h.wsCtx.UserResolver.CheckFresh(userID)
 	}
 	item := messages.MessageItem{
 		TS:                ts,

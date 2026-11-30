@@ -107,6 +107,19 @@ type userResolver struct {
 	// clock for that check (nil: time.Now).
 	identityTTL time.Duration
 	now         func() time.Time
+
+	// freshUntil memoizes, per user CheckFresh found fresh, when that
+	// row's TTL runs out, so every author and mention shown can be
+	// checked without a users-row read each. The row's stamp only moves
+	// forward, so the memo never outlives it.
+	freshUntil sync.Map // userID -> time.Time
+}
+
+func (r *userResolver) clock() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
 }
 
 // identityFresh reports whether u needs no refetch. A row without a
@@ -117,15 +130,12 @@ func (r *userResolver) identityFresh(u cache.User) bool {
 	if r.identityTTL <= 0 {
 		return true
 	}
-	now := time.Now
-	if r.now != nil {
-		now = r.now
-	}
+	now := r.clock()
 	if u.UpdatedAt == 0 {
-		_ = r.db.StampUserUpdatedAt(u.ID, now().Unix())
+		_ = r.db.StampUserUpdatedAt(u.ID, now.Unix())
 		return true
 	}
-	return now().Sub(time.Unix(u.UpdatedAt, 0)) < r.identityTTL
+	return now.Sub(time.Unix(u.UpdatedAt, 0)) < r.identityTTL
 }
 
 // preloadAvatar loads userID's avatar, reloading it when the row being
@@ -160,6 +170,34 @@ func newUserResolver(
 		degraded:     degraded,
 		pending:      map[string]struct{}{},
 	}
+}
+
+// CheckFresh is Request for a user the caller already shows by name:
+// it refetches only a cached users row past the identity TTL, and the
+// cached name keeps showing meanwhile. Cheap enough for every author
+// and mention rendered (see freshUntil). A user with no row is
+// Request's.
+func (r *userResolver) CheckFresh(userID string) {
+	if r == nil || userID == "" || r.identityTTL <= 0 {
+		return
+	}
+	if until, ok := r.freshUntil.Load(userID); ok && r.clock().Before(until.(time.Time)) {
+		return
+	}
+	u, err := r.db.GetUser(userID)
+	if err != nil || (u.DisplayName == "" && u.Name == "") {
+		return
+	}
+	if r.identityFresh(u) {
+		// identityFresh stamps a legacy row with now.
+		stamp := r.clock()
+		if u.UpdatedAt != 0 {
+			stamp = time.Unix(u.UpdatedAt, 0)
+		}
+		r.freshUntil.Store(userID, stamp.Add(r.identityTTL))
+		return
+	}
+	r.Request(userID)
 }
 
 // Request enqueues a users.info fetch for userID. Returns immediately.

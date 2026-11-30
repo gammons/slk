@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/gammons/slk/internal/cache"
+	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/slack/edge"
+	"github.com/slack-go/slack"
 	_ "modernc.org/sqlite"
 )
 
@@ -160,5 +162,66 @@ func TestIdentityTTL_BotFreshSkippedStaleRefetched(t *testing.T) {
 				t.Errorf("updated_at = %d, want a fresh stamp after the refetch", u.UpdatedAt)
 			}
 		})
+	}
+}
+
+// A known author or mention still gets a freshness check: every path
+// that shows a cached name asks the resolver, which refetches a row past
+// the TTL while the cached name shows (#78).
+func TestIdentityTTL_KnownAuthorIsCheckedForFreshness(t *testing.T) {
+	for _, route := range []string{"messageAuthor", "enrichCachedRow", "messageItemFromEvent", "mention"} {
+		t.Run(route, func(t *testing.T) {
+			now := time.Now()
+			db := newTTLDB(t, now.Add(-(identityTTLTestDays*24+1)*time.Hour).Unix())
+			batcher := &fakeBatcher{res: []edge.User{edgeUserRecord("U1", "alice", "New Name", "", "T1", 5, false)}}
+			watch := newResolvedWatch(1, nil)
+			r := ttlResolver(t, db, identityTTLTestDays, now, batcher, watch)
+			names := newUserNameStore(map[string]string{"U1": "Old Name"})
+			r.names = names
+			wctx := &WorkspaceContext{TeamID: "T1", UserNames: names, UserResolver: r}
+			router := newWorkspaceRouter()
+			router.Add(wctx)
+			router.Set(wctx)
+
+			shown := "Old Name"
+			switch route {
+			case "messageAuthor":
+				_, shown = messageAuthor(slack.Message{Msg: slack.Msg{User: "U1"}}, names, db, router)
+			case "enrichCachedRow":
+				shown = enrichCachedRow(db, "USELF", "C1", cache.Message{TS: "1700000001.000000", WorkspaceID: "T1", UserID: "U1", Text: "hi"}, names, "3:04 PM", "test", router, nil).UserName
+			case "messageItemFromEvent":
+				h := &rtmEventHandler{db: db, userNames: names, wsCtx: wctx, tsFormat: "3:04 PM"}
+				shown = h.messageItemFromEvent("U1", "U1", "", "1700000001.000000", "hi", "", "", false, nil, slack.Blocks{}, nil).UserName
+			case "mention":
+				resolveMessageMentions(core.MessageItem{Text: "hi <@U1>"}, names, db, r, nil)
+			}
+			if shown != "Old Name" {
+				t.Fatalf("shown name = %q, want the cached %q while the refetch runs", shown, "Old Name")
+			}
+			select {
+			case <-watch.done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("a known author past the TTL was never refetched")
+			}
+			if u, _ := db.GetUser("U1"); u.DisplayName != "New Name" {
+				t.Errorf("display name = %q, want the refetched %q", u.DisplayName, "New Name")
+			}
+		})
+	}
+}
+
+// CheckFresh leaves a fresh known user alone, and remembers it so the
+// next sighting skips the users-row read.
+func TestIdentityTTL_CheckFreshSkipsFreshUser(t *testing.T) {
+	now := time.Now()
+	db := newTTLDB(t, now.Add(-time.Hour).Unix())
+	batcher := &fakeBatcher{}
+	r := ttlResolver(t, db, identityTTLTestDays, now, batcher, newResolvedWatch(1, nil))
+
+	r.CheckFresh("U1")
+
+	assertNoUserFetch(t, r, batcher)
+	if _, ok := r.freshUntil.Load("U1"); !ok {
+		t.Error("a fresh user was not remembered; every sighting would read its row")
 	}
 }

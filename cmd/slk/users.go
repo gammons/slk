@@ -256,6 +256,10 @@ func messageAuthor(m slack.Message, userNames *userNameStore, db *cache.DB, rout
 					wctx.UserResolver.Request(m.User)
 				}
 			}
+		} else if router != nil {
+			if wctx := router.Active(); wctx != nil && wctx.UserResolver != nil {
+				wctx.UserResolver.CheckFresh(m.User)
+			}
 		}
 		return m.User, name
 	}

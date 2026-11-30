@@ -402,6 +402,17 @@ func enrichCachedRow(
 				}
 			}
 		}
+	} else if router != nil {
+		// A known author: refetch an identity cached past its TTL, while
+		// the cached name shows. A raw_json bot row was asked about above.
+		if wctx := router.Active(); wctx != nil && wctx.UserResolver != nil {
+			switch {
+			case cachedBotID != "":
+				wctx.UserResolver.RequestBot(cachedBotID, botUsername)
+			case m.UserID != "" && !isBareBotID(m.UserID):
+				wctx.UserResolver.CheckFresh(m.UserID)
+			}
+		}
 	}
 
 	// Reactions for this message.

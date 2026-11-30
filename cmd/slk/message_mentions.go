@@ -50,6 +50,8 @@ func resolveMessageMentions(msg core.MessageItem, names *userNameStore, db *cach
 			seenUsers[id] = struct{}{}
 			if _, ok := resolveUserCached(id, names, db); !ok && resolver != nil {
 				resolver.Request(id)
+			} else if resolver != nil {
+				resolver.CheckFresh(id)
 			}
 		}
 		if channels == nil {
