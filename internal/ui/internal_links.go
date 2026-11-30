@@ -69,13 +69,24 @@ func (a *App) openInternalLink(raw string) (cmd tea.Cmd, handled bool) {
 
 // internalLinkLabel names an internal link for display. A bare channel
 // mention's URL carries no label (extraction has no name map), and a
-// resolved name may live only in the renderer's channel-name map.
+// resolved name may live only in the renderer's channel-name map; a
+// bare slack://user link is named from the user-name map the same way.
 func (a *App) internalLinkLabel(raw, label string) string {
 	if label != "" || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "slack:") {
 		return label
 	}
 	u, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(u.Host, "channel") {
+	if err != nil {
+		return label
+	}
+	if strings.EqualFold(u.Host, "user") {
+		// A bare slack://user link draws the person's name.
+		if name := a.userNames[u.Query().Get("id")]; name != "" {
+			return "@" + name
+		}
+		return label
+	}
+	if !strings.EqualFold(u.Host, "channel") {
 		return label
 	}
 	q := u.Query()

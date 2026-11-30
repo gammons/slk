@@ -93,3 +93,40 @@ func TestPlainTextDeepLinks(t *testing.T) {
 		t.Errorf("SlackMrkdwnToCommonMark = %q", got)
 	}
 }
+
+// A label is decoded once, as the line-level pass decodes everything
+// else, and escaped text in it never becomes markup.
+func TestDeepLinkLabelDecodedOnce(t *testing.T) {
+	names := map[string]string{"UFAKE0002": "bob"}
+	for _, tc := range []struct{ in, want string }{
+		{"<slack://user?id=UFAKE0001|a &amp;lt;tag&amp;gt; b>", "a &lt;tag&gt; b"},
+		{"<slack://user?id=UFAKE0001|x &lt;@UFAKE0002&gt; y>", "x <@UFAKE0002> y"},
+		{"<slack://channel?id=CFAKE0001|#a &amp;amp; b>", "#a &amp; b"},
+		{"<slack://app?id=AFAKE0001|x &lt;@UFAKE0002&gt; &amp;amp; y>", "x <@UFAKE0002> &amp; y"},
+	} {
+		if got := ansi.Strip(RenderSlackMarkdown(tc.in, names, nil)); got != tc.want {
+			t.Errorf("%q drew %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// A bare deep link draws a name from the maps, so a name arriving later
+// must rebuild its row like an <@id> / <#id> mention does.
+func TestStaleMatchesBareDeepLinks(t *testing.T) {
+	msg := MessageItem{Blocks: []blocks.Block{blocks.SectionBlock{
+		Text: "<slack://user?team=T1&amp;id=UFAKE0001> in <slack://channel?id=CFAKE0001>",
+	}}}
+	if !messageShowsUser(msg, "UFAKE0001") {
+		t.Error("messageShowsUser missed a bare user deep link")
+	}
+	if !messageMentionsChannel(msg, "CFAKE0001") {
+		t.Error("messageMentionsChannel missed a bare channel deep link")
+	}
+	labeled := MessageItem{Text: "<slack://user?id=UFAKE0001|@Ada> <slack://channel?id=CFAKE0001|#ops>"}
+	if messageShowsUser(labeled, "UFAKE0001") || messageMentionsChannel(labeled, "CFAKE0001") {
+		t.Error("a labeled deep link draws its label, not a name from the maps")
+	}
+	if messageShowsUser(msg, "UFAKE0009") || messageMentionsChannel(msg, "CFAKE0009") {
+		t.Error("matched an id the message does not link")
+	}
+}

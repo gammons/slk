@@ -218,7 +218,11 @@ func TestChannelMentionClickUsesResolvedName(t *testing.T) {
 func TestInternalLinkLabel(t *testing.T) {
 	a := newTestApp(t)
 	a.channelNames = map[string]string{"C9": "ops"}
+	a.userNames = map[string]string{"U9": "ada"}
 	cases := []struct{ raw, label, want string }{
+		{"slack://user?id=U9", "", "@ada"},
+		{"slack://user?team=T1&id=U9", "@Ada L", "@Ada L"},
+		{"slack://user?id=U404", "", ""},
 		{"slack://channel?id=C9", "", "#ops"},
 		{"slack://channel?id=C9&name=eng", "", "#eng"},
 		{"slack://channel?id=C9&name=eng", "#custom", "#custom"},

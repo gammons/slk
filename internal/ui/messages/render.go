@@ -239,10 +239,10 @@ func channelLinkURL(channelID, name string) string {
 
 // deepLink is a slack:// token as the panes draw and offer it.
 type deepLink struct {
-	url     string // what a click or `o` opens
-	visible string // the text drawn, entity-decoded
-	label   string // the decoded wire label, for the link picker ("" when none)
-	kind    string // slackurl.DeepLink.Kind, "" when unparseable
+	url   string // what a click or `o` opens
+	text  string // the text drawn, still entity-escaped as on the wire
+	label string // the wire label decoded, for the link picker ("" when none)
+	kind  string // slackurl.DeepLink.Kind, "" when unparseable
 }
 
 // deepLinkTarget resolves the parts of a <slack://…|label> token. The
@@ -251,12 +251,16 @@ type deepLink struct {
 // a <#C|name> mention draws, carrying its name so an unjoined channel can
 // be joined; every other kind keeps its own address, which the App opens
 // in-app or refuses (it never reaches the OS).
+//
+// text is left escaped so it is decoded exactly once, wherever the
+// caller decodes the rest of the line: decoded early, a label holding
+// &lt;@U…&gt; would become a mention to the passes after it.
 func deepLinkTarget(raw, label string, userNames, channelNames map[string]string) deepLink {
-	label = slackEntityDecoder.Replace(label)
+	decoded := slackEntityDecoder.Replace(label)
 	dl := deepLink{
-		url:     slackurl.DecodeDeepLink(raw),
-		visible: slackEntityDecoder.Replace(slackurl.DeepLinkLabel(raw, label, slackurl.MapLookup(userNames), slackurl.MapLookup(channelNames))),
-		label:   label,
+		url:   slackurl.DecodeDeepLink(raw),
+		text:  slackurl.DeepLinkLabel(raw, label, slackurl.MapLookup(userNames), slackurl.MapLookup(channelNames)),
+		label: decoded,
 	}
 	parsed, ok := slackurl.ParseDeepLink(raw)
 	if !ok {
@@ -264,7 +268,7 @@ func deepLinkTarget(raw, label string, userNames, channelNames map[string]string
 	}
 	dl.kind = parsed.Kind
 	if parsed.Kind == "channel" && parsed.ID != "" {
-		name := strings.TrimPrefix(label, "#")
+		name := strings.TrimPrefix(decoded, "#")
 		if name == "" {
 			name = channelNames[parsed.ID]
 		}
@@ -941,14 +945,21 @@ func renderInlineFormattingWith(text string, opts RenderSlackMarkdownOpts) strin
 	// an incident bot's <slack://channel?…|#name>): the label, linked
 	// to an address the App opens in-app (deepLinkTarget). Not in
 	// linkscheme, so the passes above and below leave them alone.
+	// Runs before the mention passes, which cannot match inside the
+	// label: it is still escaped (&lt;@U…&gt;) or drawn per rune.
 	text = slackurl.DeepLinkTokenRe.ReplaceAllStringFunc(text, func(match string) string {
 		parts := slackurl.DeepLinkTokenRe.FindStringSubmatch(match)
 		dl := deepLinkTarget(parts[1], parts[2], userNames, channelNames)
-		style := linkStyle()
 		if dl.kind == "user" || dl.kind == "channel" {
-			style = mentionStyle()
+			// One span: the line-level decode below still sees its
+			// entities, and decodes them once.
+			return osc8Hyperlink(dl.url, mentionStyle().Render(dl.text))
 		}
-		return osc8Hyperlink(dl.url, style.Render(dl.visible))
+		// Decoded here, as for <url|label>: linkStyle underlines each
+		// rune separately, so the line-level pass can no longer see an
+		// entity once it is styled. The decoded text is drawn per rune
+		// too, so no later markup pass can match inside it.
+		return osc8Hyperlink(dl.url, linkStyle().Render(slackEntityDecoder.Replace(dl.text)))
 	})
 
 	// Bare links: <url> -> url, wrapped in OSC 8 so it's clickable.
