@@ -749,7 +749,9 @@ func (m *Model) SetShowUnreadInCollapsed(on bool) {
 // hiddenByCollapse reports whether item's row is left out of nav because
 // its section is collapsed. buildCache draws what nav holds.
 func (m *Model) hiddenByCollapse(section string, item ChannelItem, readState map[string]core.ReadState) bool {
-	if !m.IsCollapsed(section) || item.ID == m.activeID || item.ID == m.revealID {
+	// A name filter shows every match: a collapsed section must not hide
+	// the row the user typed for.
+	if m.filter != "" || !m.IsCollapsed(section) || item.ID == m.activeID || item.ID == m.revealID {
 		return false
 	}
 	if !m.showUnreadInCollapsed {
@@ -824,7 +826,9 @@ func (m *Model) modelOrderedSections(filtered []int) []string {
 	}
 	out := make([]string, 0, len(metas))
 	for _, meta := range metas {
-		if meta.Type == "standard" || hasItem[meta.ID] {
+		// An empty standard section still shows, except under a name
+		// filter, where it would be a header with no matches.
+		if (meta.Type == "standard" && m.filter == "") || hasItem[meta.ID] {
 			out = append(out, meta.ID)
 		}
 	}
@@ -1673,16 +1677,38 @@ func (m *Model) Items() []ChannelItem {
 	return m.items
 }
 
+// SetFilter narrows the list to items whose folded name contains the
+// folded filter (text.Fold: case- and accent-insensitive). While a
+// filter is set the cursor goes to the first matching channel, so Enter
+// opens it; clearing the filter keeps the cursor on the row it was on, revealing
+// it when its section is collapsed.
 func (m *Model) SetFilter(filter string) {
+	key, hadKey := m.currentCursorKey()
 	m.filter = filter
 	m.rebuildFilter()
-	m.rebuildNav()
-	// Filter changes reset the cursor to the top so j/k starts from a
-	// sensible place after a typed search.
-	m.cursor = 0
+	if filter == "" {
+		m.rebuildNavWithCursor(key, hadKey)
+		if hadKey && key.kind == navChannel {
+			// A match inside a collapsed section drops out of nav now;
+			// reveal it so the cursor stays on it, not the header.
+			m.SelectByID(key.id)
+		}
+	} else {
+		m.rebuildNav()
+		m.cursor = 0
+		for i, n := range m.nav {
+			if n.kind == navChannel {
+				m.cursor = i
+				break
+			}
+		}
+	}
 	m.cacheValid = false
 	m.dirty()
 }
+
+// Filter returns the name filter SetFilter last set.
+func (m *Model) Filter() string { return m.filter }
 
 func (m *Model) VisibleItems() []ChannelItem {
 	var result []ChannelItem

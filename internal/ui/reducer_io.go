@@ -427,6 +427,12 @@ func reducePaste(a *App, m tea.PasteMsg) tea.Cmd {
 		a.statusbar.SetSearch("/" + a.searchInput)
 		return nil
 	}
+	if a.mode == ModeSidebarFilter {
+		// Single-line filter: flatten newlines to spaces and append.
+		txt := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(m.Content)
+		a.sidebar.SetFilter(a.sidebar.Filter() + txt)
+		return nil
+	}
 	if a.mode == ModeStatusDialog {
 		a.statusDialog.Insert(m.Content)
 		return nil

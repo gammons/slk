@@ -15,14 +15,18 @@
 // includes Version. Without this ordering, a focus change would
 // be silently dropped by a stale cache hit.
 //
-// Layout key mixes themeVer << 1 with the focused bit so a theme
-// swap OR a focus flip invalidates the cached output; no other
-// inputs affect the rendered string.
+// Layout key mixes themeVer << 2 with the filter-mode and focused
+// bits so a theme swap, a focus flip or opening the `/` filter
+// invalidates the cached output; no other inputs affect the rendered
+// string (the filter text itself bumps the sidebar's Version).
 package ui
 
 import (
 	"charm.land/lipgloss/v2"
 
+	bubblesansi "github.com/gammons/slk/internal/bubbles/ansi"
+	"github.com/gammons/slk/internal/bubbles/chrome"
+	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/styles"
 )
 
@@ -40,8 +44,13 @@ func (a *App) renderSidebar(sidebarWidth, sidebarBorder, contentHeight int, them
 	// panelCache hit-check below: SetFocused bumps Version on a
 	// flip and the cache key includes that version.
 	a.sidebar.SetFocused(sbFocused)
-	sbLayoutKey := themeVer<<1 | boolToInt(sbFocused)
-	a.layout.SetSidebarHeight(contentHeight - 2)
+	filtering := a.mode == ModeSidebarFilter
+	sbLayoutKey := themeVer<<2 | boolToInt(filtering)<<1 | boolToInt(sbFocused)
+	listHeight := contentHeight - 2
+	if filtering {
+		listHeight-- // the filter line under the list
+	}
+	a.layout.SetSidebarHeight(listHeight)
 
 	c := &a.renderCache.sidebar
 	if c.hit(a.sidebar.Version(), sidebarWidth, contentHeight, sbLayoutKey) {
@@ -62,9 +71,23 @@ func (a *App) renderSidebar(sidebarWidth, sidebarBorder, contentHeight int, them
 			Background(styles.SidebarBackground).
 			Width(sidebarWidth)
 	}
-	sidebarView := a.sidebar.View(contentHeight-2, sidebarWidth)
+	sidebarView := a.sidebar.View(listHeight, sidebarWidth)
+	if filtering {
+		sidebarView += "\n" + sidebarFilterLine(a.sidebar.Filter(), sidebarWidth)
+	}
 	sidebarView = borderStyle.Render(sidebarView)
 	out := exactSizeBg(sidebarView, sidebarWidth+sidebarBorder, contentHeight, styles.SidebarBackground)
 	c.store(out, a.sidebar.Version(), sidebarWidth, contentHeight, sbLayoutKey)
 	return out
+}
+
+// sidebarFilterLine is the `/` filter's input line, drawn under the
+// channel list on the sidebar's background. A query wider than the
+// line shows its end, where the user is typing.
+func sidebarFilterLine(query string, width int) string {
+	s := messages.ChromeStyles()
+	s.Input = s.Input.Background(styles.SidebarBackground).BorderBackground(styles.SidebarBackground)
+	s.Placeholder = s.Placeholder.Background(styles.SidebarBackground)
+	// The ▌ border, its padding and the cursor take three columns.
+	return chrome.FilterInput(s, bubblesansi.TruncateLeft(query, width-3), "Filter channels")
 }
