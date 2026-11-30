@@ -30,6 +30,7 @@
 | `Down` | Insert | Next line; on the last line, jump to end of message |
 | `gg` / `G` | Normal | Jump to top / bottom |
 | `/` | Normal | Search in channel (vim-style; searches cached history of the current channel) |
+| `/` | Normal (sidebar) | Filter the channel list by name as you type (case- and accent-insensitive); `Up`/`Down` or `Ctrl+p`/`Ctrl+n` move through the matches, `Enter` opens the highlighted one, `Esc` clears the filter |
 | `n` / `N` | Normal | Next / previous search match (wraps) |
 | `a` / `A` | Normal | Jump to next / previous unread channel (wraps) |
 | `z` / `Z` | Normal | Jump to next / previous channel with a mention badge: @-mentions and unread DMs (wraps) |

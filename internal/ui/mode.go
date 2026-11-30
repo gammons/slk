@@ -27,6 +27,7 @@ const (
 	ModeOpenSlackLink
 	ModeAppView
 	ModeStatusDialog
+	ModeSidebarFilter
 	modeCount // must stay last: the number of modes
 )
 
@@ -113,6 +114,8 @@ func (m Mode) String() string {
 		return "APP VIEW"
 	case ModeStatusDialog:
 		return "SET STATUS"
+	case ModeSidebarFilter:
+		return "FILTER"
 	default:
 		return "UNKNOWN"
 	}

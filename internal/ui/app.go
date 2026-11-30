@@ -2628,6 +2628,11 @@ func (a *App) SetMode(mode Mode) {
 	if a.mode == ModeCommand && mode != ModeCommand {
 		a.clearCmdline()
 	}
+	// Same for the sidebar filter: leaving its mode by any path restores
+	// the full channel list.
+	if a.mode == ModeSidebarFilter && mode != ModeSidebarFilter {
+		a.endSidebarFilter()
+	}
 	// Same for a modal: a global intercept (ctrl+c) leaves its mode
 	// without going through its key handler, and it would stay drawn
 	// over the screen, and over the quit prompt.

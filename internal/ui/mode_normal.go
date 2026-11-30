@@ -148,6 +148,11 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		return nil
 
 	case key.Matches(msg, a.keys.SearchMode):
+		// With the channel list focused, `/` filters it by name (#410).
+		if a.focusedPanel == PanelSidebar && a.sidebarVisible {
+			a.beginSidebarFilter()
+			return nil
+		}
 		// Spec scopes `/` to the channel message pane in v1: no-op
 		// while the thread panel has focus.
 		if a.focusedPanel == PanelThread {
