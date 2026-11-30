@@ -24,6 +24,7 @@ package ui
 import (
 	"charm.land/lipgloss/v2"
 
+	bubblesansi "github.com/gammons/slk/internal/bubbles/ansi"
 	"github.com/gammons/slk/internal/bubbles/chrome"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/styles"
@@ -87,10 +88,6 @@ func sidebarFilterLine(query string, width int) string {
 	s := messages.ChromeStyles()
 	s.Input = s.Input.Background(styles.SidebarBackground).BorderBackground(styles.SidebarBackground)
 	s.Placeholder = s.Placeholder.Background(styles.SidebarBackground)
-	r := []rune(query)
 	// The ▌ border, its padding and the cursor take three columns.
-	for len(r) > 0 && lipgloss.Width(string(r)) > width-3 {
-		r = r[1:]
-	}
-	return chrome.FilterInput(s, string(r), "Filter channels")
+	return chrome.FilterInput(s, bubblesansi.TruncateLeft(query, width-3), "Filter channels")
 }

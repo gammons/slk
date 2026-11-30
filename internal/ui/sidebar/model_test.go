@@ -244,6 +244,9 @@ func TestSidebarFilterRevealsCollapsedAndKeepsCursor(t *testing.T) {
 	if len(m.VisibleItems()) != 3 {
 		t.Errorf("visible = %d after clearing, want 3", len(m.VisibleItems()))
 	}
+	if got := m.SelectedID(); got != "C2" {
+		t.Errorf("cursor on %q after clearing, want C2 (not the Eng header)", got)
+	}
 	if !m.IsCollapsed("Eng") {
 		t.Error("clearing the filter expanded the section")
 	}

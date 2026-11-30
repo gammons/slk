@@ -1680,13 +1680,19 @@ func (m *Model) Items() []ChannelItem {
 // SetFilter narrows the list to items whose folded name contains the
 // folded filter (text.Fold: case- and accent-insensitive). While a
 // filter is set the cursor goes to the first matching channel, so Enter
-// opens it; clearing the filter keeps the cursor on the row it was on.
+// opens it; clearing the filter keeps the cursor on the row it was on, revealing
+// it when its section is collapsed.
 func (m *Model) SetFilter(filter string) {
 	key, hadKey := m.currentCursorKey()
 	m.filter = filter
 	m.rebuildFilter()
 	if filter == "" {
 		m.rebuildNavWithCursor(key, hadKey)
+		if hadKey && key.kind == navChannel {
+			// A match inside a collapsed section drops out of nav now;
+			// reveal it so the cursor stays on it, not the header.
+			m.SelectByID(key.id)
+		}
 	} else {
 		m.rebuildNav()
 		m.cursor = 0

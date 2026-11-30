@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
@@ -158,5 +159,32 @@ func TestSidebarFilterEscClearsAndKeepsFocus(t *testing.T) {
 	}
 	if strings.Contains(a.View().Content, "Filter channels") {
 		t.Error("filter line still drawn after Esc")
+	}
+}
+
+func TestSidebarFilterPasteNarrows(t *testing.T) {
+	a := filterApp(t)
+	a.Update(keyPress('/'))
+	a.Update(tea.PasteMsg{Content: "ran\ndom"})
+	if got := a.sidebar.Filter(); got != "ran dom" {
+		t.Fatalf("filter = %q, want the pasted text with the newline as a space", got)
+	}
+	a.sidebar.SetFilter("")
+	a.Update(tea.PasteMsg{Content: "rand"})
+	if got := visibleIDs(a); len(got) != 1 || got[0] != "C2" {
+		t.Errorf("visible = %v, want [C2] after pasting \"rand\"", got)
+	}
+}
+
+// The filter line keeps the end of a long query and never leaves a
+// combining mark behind alone at the cut.
+func TestSidebarFilterLineKeepsCombiningMarks(t *testing.T) {
+	q := strings.Repeat("é", 20) // 20 cells, each an e plus an acute
+	out := ansi.Strip(sidebarFilterLine(q, 10))
+	if !strings.Contains(out, "é") {
+		t.Fatalf("filter line lost the combining marks: %q", out)
+	}
+	if strings.Contains(out, "…́") || strings.Contains(out, " ́") {
+		t.Errorf("a combining mark was cut loose: %q", out)
 	}
 }
