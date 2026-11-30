@@ -374,17 +374,25 @@ func avatarKey(userID string) string {
 	return "avatar-" + url.PathEscape(userID)
 }
 
-// Get returns the rendered avatar string, or empty if not cached. A
-// render older than the user's current URL is still returned, and the
-// current URL is queued again in case the full queue dropped its
-// Refresh (Preload's inflight set makes that a no-op while it runs).
-func (c *Cache) Get(userID string) string {
+// lookup is what every getter reads through. A render older than the
+// user's current URL is still returned, and the current URL is queued
+// again in case the full queue dropped its Refresh (Preload's inflight
+// set makes that a no-op while it runs), whichever of the user's
+// renders a pane draws.
+func (c *Cache) lookup(userID string) (rendered, small, shown string, sx sixelAvatar, hasSixel bool) {
 	c.mu.RLock()
-	rendered, shown, want := c.renders[userID], c.shown[userID], c.url[userID]
+	rendered, small, shown, want := c.renders[userID], c.small[userID], c.shown[userID], c.url[userID]
+	sx, hasSixel = c.sixel[userID]
 	c.mu.RUnlock()
 	if rendered != "" && want != "" && shown != want {
 		c.Preload(userID, want)
 	}
+	return rendered, small, shown, sx, hasSixel
+}
+
+// Get returns the rendered avatar string, or empty if not cached.
+func (c *Cache) Get(userID string) string {
+	rendered, _, _, _, _ := c.lookup(userID)
 	return rendered
 }
 
@@ -394,9 +402,7 @@ func (c *Cache) Get(userID string) string {
 // which a pane draws while the sixel image cannot be (a pane edge cuts
 // it).
 func (c *Cache) GetSixel(userID string) (key string, bytes []byte, ok bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	sx, ok := c.sixel[userID]
+	_, _, _, sx, ok := c.lookup(userID)
 	return sx.key, sx.bytes, ok
 }
 
@@ -420,10 +426,8 @@ func encodeSixel(userID string, img image.Image) sixelAvatar {
 // empty if the avatar is not loaded yet or not on kitty (a 2×1
 // half-block avatar is unreadable).
 func (c *Cache) GetSmall(userID string) string {
-	c.mu.RLock()
-	small, loaded, shown := c.small[userID], c.renders[userID] != "", c.shown[userID]
-	c.mu.RUnlock()
-	if small != "" || !loaded {
+	rendered, small, shown, _, _ := c.lookup(userID)
+	if small != "" || rendered == "" {
 		return small
 	}
 	if small = c.renderSmall(userID, shown); small != "" {

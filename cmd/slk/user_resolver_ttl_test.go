@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -186,7 +188,7 @@ func TestIdentityTTL_KnownAuthorIsCheckedForFreshness(t *testing.T) {
 			shown := "Old Name"
 			switch route {
 			case "messageAuthor":
-				_, shown = messageAuthor(slack.Message{Msg: slack.Msg{User: "U1"}}, names, db, router)
+				_, shown = messageAuthor(slack.Message{Msg: slack.Msg{User: "U1"}}, names, db, r)
 			case "enrichCachedRow":
 				shown = enrichCachedRow(db, "USELF", "C1", cache.Message{TS: "1700000001.000000", WorkspaceID: "T1", UserID: "U1", Text: "hi"}, names, "3:04 PM", "test", router, nil).UserName
 			case "messageItemFromEvent":
@@ -223,5 +225,54 @@ func TestIdentityTTL_CheckFreshSkipsFreshUser(t *testing.T) {
 	assertNoUserFetch(t, r, batcher)
 	if _, ok := r.freshUntil.Load("U1"); !ok {
 		t.Error("a fresh user was not remembered; every sighting would read its row")
+	}
+}
+
+// The freshness check goes to the workspace the message came from, not
+// the active one: a fetch that finishes after a switch must refresh the
+// source workspace's names.
+func TestIdentityTTL_KnownAuthorCheckedInSourceWorkspace(t *testing.T) {
+	for _, route := range []string{"history", "cache"} {
+		t.Run(route, func(t *testing.T) {
+			now := time.Now()
+			db := newTTLDB(t, now.Add(-(identityTTLTestDays*24+1)*time.Hour).Unix())
+			watch := newResolvedWatch(1, nil)
+			router := newWorkspaceRouter()
+			var workspaces [2]*WorkspaceContext
+			var batchers [2]*fakeBatcher
+			for i := range workspaces {
+				team := fmt.Sprintf("T%d", i+1)
+				batchers[i] = &fakeBatcher{res: []edge.User{edgeUserRecord("U1", "alice", "New Name", "", team, 5, false)}}
+				names := newUserNameStore(map[string]string{"U1": "Old Name"})
+				r := newUserResolver(team, nil, db, nil, watch.send, batchers[i], nil)
+				r.names = names
+				r.identityTTL = identityTTLTestDays * 24 * time.Hour
+				r.now = func() time.Time { return now }
+				workspaces[i] = &WorkspaceContext{TeamID: team, UserNames: names, UserResolver: r}
+				router.Add(workspaces[i])
+			}
+			router.Set(workspaces[1]) // the user switched away from T1
+			if route == "history" {
+				srv := newFakeSlack(t, map[string]string{"/api/auth.test": `{"ok":true,"team_id":"T1","user_id":"USELF"}`})
+				client := newTestClient(t, srv.Server)
+				if err := client.Connect(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				convertAndCacheHistory(client, "C1", []slack.Message{{Msg: slack.Msg{Timestamp: "1700000001.000000", User: "U1", Text: "hi"}}}, db, workspaces[0].UserNames, "3:04 PM", router)
+			} else {
+				enrichCachedRow(db, "USELF", "C1", cache.Message{TS: "1700000001.000000", WorkspaceID: "T1", UserID: "U1", Text: "hi"}, workspaces[0].UserNames, "3:04 PM", "test", router, nil)
+			}
+			select {
+			case <-watch.done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("the source workspace T1 never refetched its stale author")
+			}
+			if got := batchers[1].calls(); len(got) != 0 {
+				t.Errorf("active T2 refetched T1's author: %v", got)
+			}
+			if name, _ := workspaces[0].UserNames.Get("U1"); name != "New Name" {
+				t.Errorf("source T1 name = %q, want the refetched %q", name, "New Name")
+			}
+		})
 	}
 }

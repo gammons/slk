@@ -246,20 +246,16 @@ func userRequesterFor(router *workspaceRouter, teamID string) func(string) {
 // username for the name, and enqueue a bots.info lookup for the avatar
 // (and a name fallback). The returned userID is what both the cache row
 // and the MessageItem are keyed on so the avatar pipeline can attach.
-func messageAuthor(m slack.Message, userNames *userNameStore, db *cache.DB, router *workspaceRouter) (userID, userName string) {
+// resolver is the workspace the message came from (messageUserResolver),
+// never the active one; nil skips the lookups.
+func messageAuthor(m slack.Message, userNames *userNameStore, db *cache.DB, resolver *userResolver) (userID, userName string) {
 	if m.User != "" {
 		name, ok := resolveUserCached(m.User, userNames, db)
 		if !ok {
 			name = m.User
-			if router != nil {
-				if wctx := router.Active(); wctx != nil && wctx.UserResolver != nil {
-					wctx.UserResolver.Request(m.User)
-				}
-			}
-		} else if router != nil {
-			if wctx := router.Active(); wctx != nil && wctx.UserResolver != nil {
-				wctx.UserResolver.CheckFresh(m.User)
-			}
+			resolver.Request(m.User)
+		} else {
+			resolver.CheckFresh(m.User)
 		}
 		return m.User, name
 	}
@@ -272,11 +268,7 @@ func messageAuthor(m slack.Message, userNames *userNameStore, db *cache.DB, rout
 				name = m.BotID
 			}
 		}
-		if router != nil {
-			if wctx := router.Active(); wctx != nil && wctx.UserResolver != nil {
-				wctx.UserResolver.RequestBot(m.BotID, m.Username)
-			}
-		}
+		resolver.RequestBot(m.BotID, m.Username)
 		return core.BotAuthorID(m.BotID, m.Username), name
 	}
 	return m.User, m.User

@@ -124,44 +124,53 @@ func TestRefresh_StaleLoadFinishingLastIsDropped(t *testing.T) {
 }
 
 // A refresh the full queue dropped is retried on a later render, while
-// the old picture keeps showing.
+// the old picture keeps showing, whichever getter draws the user: a
+// user seen only in reply rows (GetSmall) or as sixel retries too.
 func TestRefresh_DroppedByFullQueueIsRetried(t *testing.T) {
-	serving := make(chan struct{}, 4)
-	release := make(chan struct{})
-	srv := refreshServer(t, serving, release)
-	c := newCacheForTest(refreshFetcher(t), nil, false, 1, 1)
-	ready := make(chan string, 8)
-	c.SetOnReady(func(id string) { ready <- id })
+	for name, get := range map[string]func(*Cache, string){
+		"Get":      func(c *Cache, id string) { c.Get(id) },
+		"GetSmall": func(c *Cache, id string) { c.GetSmall(id) },
+		"GetSixel": func(c *Cache, id string) { c.GetSixel(id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			serving := make(chan struct{}, 4)
+			release := make(chan struct{})
+			srv := refreshServer(t, serving, release)
+			c := newCacheForTest(refreshFetcher(t), nil, false, 1, 1)
+			ready := make(chan string, 8)
+			c.SetOnReady(func(id string) { ready <- id })
 
-	c.PreloadSync("U1", srv.URL+"/old.png")
-	<-ready
-	oldRender := c.Get("U1")
+			c.PreloadSync("U1", srv.URL+"/old.png")
+			<-ready
+			oldRender := c.Get("U1")
 
-	c.Preload("U_W", srv.URL+"/block.png") // the lone worker
-	<-serving
-	c.Preload("U_Q", srv.URL+"/block.png") // fills the 1-slot queue
-	c.Refresh("U1", srv.URL+"/new.png")
-	if _, queued := c.inflight.Load("U1"); queued {
-		close(release)
-		t.Fatal("precondition: the refresh was not dropped by the full queue")
-	}
-	if got := c.Get("U1"); got != oldRender {
-		close(release)
-		t.Fatal("the old avatar stopped showing while its refresh was pending")
-	}
-	close(release)
-	for range 2 {
-		<-ready // U_W, U_Q
-	}
+			c.Preload("U_W", srv.URL+"/block.png") // the lone worker
+			<-serving
+			c.Preload("U_Q", srv.URL+"/block.png") // fills the 1-slot queue
+			c.Refresh("U1", srv.URL+"/new.png")
+			if _, queued := c.inflight.Load("U1"); queued {
+				close(release)
+				t.Fatal("precondition: the refresh was not dropped by the full queue")
+			}
+			if got := c.Get("U1"); got != oldRender {
+				close(release)
+				t.Fatal("the old avatar stopped showing while its refresh was pending")
+			}
+			close(release)
+			for range 2 {
+				<-ready // U_W, U_Q
+			}
 
-	c.Get("U1")
-	if _, queued := c.inflight.Load("U1"); !queued {
-		t.Fatal("a render did not queue the dropped refresh again")
-	}
-	if id := <-ready; id != "U1" {
-		t.Fatalf("onReady(%q), want U1", id)
-	}
-	if got := c.Get("U1"); got == oldRender {
-		t.Error("the retried refresh did not replace the old avatar")
+			get(c, "U1")
+			if _, queued := c.inflight.Load("U1"); !queued {
+				t.Fatalf("%s did not queue the dropped refresh again", name)
+			}
+			if id := <-ready; id != "U1" {
+				t.Fatalf("onReady(%q), want U1", id)
+			}
+			if got := c.Get("U1"); got == oldRender {
+				t.Error("the retried refresh did not replace the old avatar")
+			}
+		})
 	}
 }
