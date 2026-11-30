@@ -452,6 +452,7 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	// three-tier dispatch. For empty workspaces (no Channels) the
 	// pane's empty state is confirmed in the else branch below.
 	a.resetActionPrompts()
+	a.closeChannelInfo()
 	a.SetMode(ModeNormal)
 	a.compose.Blur()
 	a.sidebar.SetSectionsProvider(m.SectionsProvider)

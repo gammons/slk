@@ -566,6 +566,9 @@ type App struct {
 	// confirmPromptSeq numbers each opening of confirmPrompt, so a late
 	// ChannelInfoLoadedMsg cannot overwrite a different prompt.
 	confirmPromptSeq uint64
+	// channelInfoSeq is the confirmPromptSeq the channel info prompt was
+	// opened at, so a workspace switch can tell it is the prompt showing.
+	channelInfoSeq uint64
 	// shownPrompt is the ephemeral message whose buttons the confirm
 	// prompt is showing; nil when it shows anything else, or nothing.
 	shownPrompt *actionPromptRef

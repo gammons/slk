@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,13 @@ import (
 
 func sidebarInfoApp(t *testing.T, selected string, err error) *App {
 	t.Helper()
+	return sidebarInfoAppWith(t, selected, core.ChannelInfo{Topic: "ship &amp; tell", Purpose: "all hands", Members: 12,
+		Created: time.Date(2024, 1, 2, 12, 0, 0, 0, time.Local)}, err)
+}
+
+// sidebarInfoAppWith is sidebarInfoApp whose Info answers info.
+func sidebarInfoAppWith(t *testing.T, selected string, info core.ChannelInfo, err error) *App {
+	t.Helper()
 	a := newTestApp(t, withSize(160, 40), withActiveTeam("T1"), withChannels(
 		sidebar.ChannelItem{ID: "C1", Name: "general", Type: "channel"},
 		sidebar.ChannelItem{ID: "G1", Name: "priya, sam", Type: "group_dm"},
@@ -26,8 +34,7 @@ func sidebarInfoApp(t *testing.T, selected string, err error) *App {
 			if team != "T1" || string(ch) != selected {
 				t.Errorf("Info(%q, %q), want (T1, %s)", team, ch, selected)
 			}
-			return core.ChannelInfo{Topic: "ship &amp; tell", Purpose: "all hands", Members: 12,
-				Created: time.Date(2024, 1, 2, 12, 0, 0, 0, time.Local)}, err
+			return info, err
 		},
 	})
 	a.focusedPanel = PanelSidebar
@@ -105,5 +112,81 @@ func TestSidebarK_NonConversationRowToasts(t *testing.T) {
 	a.Update(keyPress('K'))
 	if a.mode != ModeNormal || !strings.Contains(statusbarText(a), noSidebarInfoToast) {
 		t.Errorf("mode=%v statusbar=%q", a.mode, statusbarText(a))
+	}
+}
+
+// Switching workspace closes the info prompt and drops its fetch.
+func TestSidebarK_WorkspaceSwitchClosesInfo(t *testing.T) {
+	a := sidebarInfoApp(t, "C1", nil)
+	_, cmd := a.Update(keyPress('K'))
+	msg := deliveredMsgs[ChannelInfoLoadedMsg](t, cmd)[0]
+	a.Update(WorkspaceSwitchedMsg{TeamID: "T2"})
+	if a.confirmPrompt.IsVisible() || a.mode != ModeNormal {
+		t.Fatalf("after switch: prompt visible=%v mode=%v", a.confirmPrompt.IsVisible(), a.mode)
+	}
+	a.Update(msg)
+	if a.confirmPrompt.IsVisible() {
+		t.Fatal("late result reopened the prompt")
+	}
+}
+
+// A switch leaves any other prompt alone.
+func TestSidebarK_WorkspaceSwitchKeepsOtherPrompt(t *testing.T) {
+	a := sidebarInfoApp(t, "C1", nil)
+	a.openConfirmPrompt("Quit?", "", nil)
+	a.closeChannelInfo()
+	if !a.confirmPrompt.IsVisible() {
+		t.Fatal("closeChannelInfo closed another prompt")
+	}
+}
+
+// A long topic is cut so the purpose still shows.
+func TestSidebarK_LongTopicKeepsPurpose(t *testing.T) {
+	a := sidebarInfoAppWith(t, "C1", core.ChannelInfo{
+		Topic:   strings.Repeat("lorem ipsum dolor sit amet ", 40),
+		Purpose: "all hands",
+	}, nil)
+	_, cmd := a.Update(keyPress('K'))
+	a.Update(deliveredMsgs[ChannelInfoLoadedMsg](t, cmd)[0])
+	got := promptText(a)
+	if !strings.Contains(got, "Topic: lorem") || !strings.Contains(got, "…") || !strings.Contains(got, "Purpose: all hands") {
+		t.Errorf("prompt:\n%s", got)
+	}
+}
+
+func TestFitFields(t *testing.T) {
+	long := strings.Repeat("word ", 40) // 10 lines at width 20
+	for _, tc := range []struct {
+		name   string
+		fields []string
+		room   int
+		want   []int // lines per kept field
+	}{
+		{"both fit", []string{"short", "short"}, 8, []int{1, 1}},
+		{"short gives room to long", []string{long, "short"}, 6, []int{5, 1}},
+		{"two long split evenly", []string{long, long}, 6, []int{3, 3}},
+		{"odd room", []string{long, long}, 5, []int{2, 3}},
+		{"no room drops all", []string{long, "short"}, 0, nil},
+		{"one line: shortest kept", []string{long, "short"}, 1, []int{1}},
+	} {
+		got := fitFields(tc.fields, tc.room, 20)
+		var n []int
+		for _, f := range got {
+			n = append(n, len(f))
+		}
+		if fmt.Sprint(n) != fmt.Sprint(tc.want) {
+			t.Errorf("%s: lines %v, want %v", tc.name, n, tc.want)
+		}
+	}
+}
+
+// A bare usergroup mention shows the group's handle.
+func TestSidebarK_UserGroupMention(t *testing.T) {
+	a := sidebarInfoAppWith(t, "C1", core.ChannelInfo{Topic: "ask <!subteam^S1>"}, nil)
+	a.SetUserGroups(map[string]string{"S1": "eng"})
+	_, cmd := a.Update(keyPress('K'))
+	a.Update(deliveredMsgs[ChannelInfoLoadedMsg](t, cmd)[0])
+	if got := promptText(a); !strings.Contains(got, "Topic: ask @eng") {
+		t.Errorf("prompt:\n%s", got)
 	}
 }
