@@ -370,3 +370,56 @@ func TestLinkPickerModeKeys(t *testing.T) {
 		},
 	})
 }
+
+// Paste while filtering lands in the query (and narrows the rows); outside
+// the filter line it is dropped like in every other non-insert mode.
+func TestLinkPickerPaste(t *testing.T) {
+	a := newTestAppWithMessages(t)
+	openLinkPicker(t, a)
+
+	_, _ = a.Update(tea.PasteMsg{Content: "b.example"})
+	if got := a.linkPicker.Query(); got != "" {
+		t.Fatalf("paste while navigating: query = %q, want empty", got)
+	}
+
+	_ = dispatchModeKey(a, keyPress('/'))
+	_, _ = a.Update(tea.PasteMsg{Content: "https://b.exa\nmple"})
+	if got := a.linkPicker.Query(); got != "https://b.exa mple" {
+		t.Fatalf("query = %q, want the pasted text with the newline flattened", got)
+	}
+	if a.mode != ModeLinkPicker {
+		t.Fatalf("mode = %v, want ModeLinkPicker", a.mode)
+	}
+}
+
+// A click outside the picker closes it in one click even while the
+// filter is open (esc alone would only clear the filter).
+func TestLinkPickerOutsideClickWhileFilteringCloses(t *testing.T) {
+	a := newTestAppWithMessages(t)
+	openLinkPicker(t, a)
+	_ = dispatchModeKey(a, keyPress('/'))
+	_ = dispatchModeKey(a, keyPress('b'))
+	if !a.linkPicker.IsFiltering() {
+		t.Fatal("precondition: picker not filtering")
+	}
+
+	a.actionQueue = []actionPromptRef{{channelID: "C1", ts: "1.000"}} // arrived while the picker was open
+
+	cmd := reduceModalClick(a, tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+
+	if a.linkPicker.IsVisible() {
+		t.Error("picker still visible after one outside click")
+	}
+	if a.mode != ModeNormal {
+		t.Errorf("mode = %v, want ModeNormal", a.mode)
+	}
+	rechecked := false
+	for _, msg := range drainSkippingTimers(cmd) {
+		if _, ok := msg.(actionPromptRecheckMsg); ok {
+			rechecked = true
+		}
+	}
+	if !rechecked {
+		t.Error("closing the picker by an outside click should recheck the waiting action dialog")
+	}
+}

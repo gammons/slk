@@ -3,8 +3,8 @@
 // Key handler for ModeLinkPicker: the chooser modal opened by the `o`
 // keybinding (multiple links) or the `d` keybinding (multiple file
 // attachments). Enter dispatches OpenLinkMsg or DownloadFileMsg
-// depending on the kind recorded when the picker was opened; esc/q
-// closes.
+// depending on the kind recorded when the picker was opened; / filters
+// the list (esc clears the filter); esc/q closes.
 package ui
 
 import (
