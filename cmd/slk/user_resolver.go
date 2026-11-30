@@ -101,6 +101,41 @@ type userResolver struct {
 	// avatarTried is RequestAvatar's once-per-session set: userID ->
 	// struct{}. Entries are never removed.
 	avatarTried sync.Map
+
+	// identityTTL is how long a cached identity is trusted before the
+	// next sighting refetches it; <= 0 never refreshes. now is the
+	// clock for that check (nil: time.Now).
+	identityTTL time.Duration
+	now         func() time.Time
+}
+
+// identityFresh reports whether u needs no refetch. A row without a
+// stamp predates TTL tracking: it counts as fresh and is stamped now,
+// so it expires one TTL after upgrade instead of every legacy row
+// refetching on first launch.
+func (r *userResolver) identityFresh(u cache.User) bool {
+	if r.identityTTL <= 0 {
+		return true
+	}
+	now := time.Now
+	if r.now != nil {
+		now = r.now
+	}
+	if u.UpdatedAt == 0 {
+		_ = r.db.StampUserUpdatedAt(u.ID, now().Unix())
+		return true
+	}
+	return now().Sub(time.Unix(u.UpdatedAt, 0)) < r.identityTTL
+}
+
+// preloadAvatar loads userID's avatar, reloading it when the row being
+// replaced held a different URL (a refresh found a new picture).
+func (r *userResolver) preloadAvatar(userID, oldURL, newURL string) {
+	if oldURL != "" && newURL != "" && oldURL != newURL {
+		r.avatars.Refresh(userID, newURL)
+		return
+	}
+	r.avatars.Preload(userID, newURL)
 }
 
 func newUserResolver(
@@ -137,15 +172,14 @@ func (r *userResolver) Request(userID string) {
 	if _, exists := r.inflight.LoadOrStore(userID, struct{}{}); exists {
 		return
 	}
-	// Skip if already named (in cache.User); unnamed placeholder rows still
-	// need a first successful profile lookup. This is the hot path
+	// Skip if already named (in cache.User) and still within the identity
+	// TTL; unnamed placeholder rows still need a first successful lookup. This is the hot path
 	// for membership.Manager which calls Request for every channel
 	// member returned by conversations.members; without this, every
 	// channel-switch refetches users.info for each member, which is
 	// O(channel-size) API calls per switch (a 1000-member shared
-	// channel = 1000 calls). Stale-data refresh is the responsibility
-	// of an explicit re-resolution path (not implemented here); this
-	// gate is for "first time we see this user".
+	// channel = 1000 calls). Past the TTL (identityFresh) the next
+	// sighting refetches, picking up renames and new avatars.
 	//
 	// Order matters: inflight.LoadOrStore first (claim the slot),
 	// THEN the cache check (bail if cached), with inflight.Delete on
@@ -153,7 +187,7 @@ func (r *userResolver) Request(userID string) {
 	// both miss the cache, both then LoadOrStore (one wins, the loser
 	// silently returns). Store-first + check-second means at most one
 	// goroutine ever passes the cache check.
-	if u, err := r.db.GetUser(userID); err == nil && (u.DisplayName != "" || u.Name != "") {
+	if u, err := r.db.GetUser(userID); err == nil && (u.DisplayName != "" || u.Name != "") && r.identityFresh(u) {
 		r.inflight.Delete(userID)
 		return
 	}
@@ -221,7 +255,11 @@ func (r *userResolver) resolveOneContext(ctx context.Context, userID string) {
 	// Subsequent resolveUserCached misses fall back to the DB row we
 	// just upserted, so we don't re-fetch on every miss in the small
 	// window before UserResolvedMsg lands.
-	r.avatars.Preload(userID, u.Profile.Image32)
+	var oldURL string
+	if prev, err := r.db.GetUser(userID); err == nil {
+		oldURL = prev.AvatarURL
+	}
+	r.preloadAvatar(userID, oldURL, u.Profile.Image32)
 	wasDeleted := knownDeleted(r.db, userID)
 	_ = r.db.UpsertUser(cache.User{
 		ID:               userID,
@@ -477,7 +515,11 @@ func (r *userResolver) applyEdgeUser(u edge.User) {
 		name = u.Name
 	}
 	isExternal := u.TeamID != "" && u.TeamID != r.teamID
-	r.avatars.Preload(u.ID, u.Profile.ImageOriginal)
+	var oldURL string
+	if prev, err := r.db.GetUser(u.ID); err == nil {
+		oldURL = prev.AvatarURL
+	}
+	r.preloadAvatar(u.ID, oldURL, u.Profile.ImageOriginal)
 	wasDeleted := knownDeleted(r.db, u.ID)
 	_ = r.db.UpsertUserFromEdge(r.teamID, cache.EdgeUserUpdate{
 		ID:               u.ID,
@@ -545,9 +587,15 @@ func (r *userResolver) RequestBot(botID, username string) {
 	}
 	u, err := r.db.GetUser(authorID)
 	cached := err == nil
-	if cached && (iconURL == "" || u.AvatarURL == iconURL) {
+	fresh := cached && r.identityFresh(u)
+	if fresh && (iconURL == "" || u.AvatarURL == iconURL) {
 		r.inflight.Delete(authorID)
 		return
+	}
+	if cached && !fresh {
+		// Past the TTL: ask bots.info again rather than reuse its
+		// answer from earlier in this session.
+		r.botInfo.Delete(botID)
 	}
 	go func() {
 		defer r.inflight.Delete(authorID)

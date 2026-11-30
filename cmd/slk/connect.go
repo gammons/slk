@@ -147,6 +147,7 @@ func connectWorkspace(ctx context.Context, token slackclient.Token, db *cache.DB
 		wctx.Edge, wctx.EdgeHealth.Degraded,
 	)
 	wctx.UserResolver.names = wctx.UserNames
+	wctx.UserResolver.identityTTL = time.Duration(cfg.Cache.IdentityTTLDays) * 24 * time.Hour
 
 	wctx.Subteams = newSubteamResolver(ctx, client.GetUserGroupInfo, wctx.UserGroups, wctx.MergeUserGroups,
 		func(map[string]string) {

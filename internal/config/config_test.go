@@ -253,6 +253,9 @@ func TestConfig_ImageDefaults(t *testing.T) {
 	if d.Cache.MaxImageCacheMB != 200 {
 		t.Errorf("Default() max_image_cache_mb = %d, want 200", d.Cache.MaxImageCacheMB)
 	}
+	if d.Cache.IdentityTTLDays != 7 {
+		t.Errorf("Default() identity_ttl_days = %d, want 7", d.Cache.IdentityTTLDays)
+	}
 
 	if cfg.Appearance.EmojiImages != "on" {
 		t.Errorf("expected default emoji_images 'on', got %q", cfg.Appearance.EmojiImages)
@@ -330,6 +333,7 @@ max_image_rows = 10
 
 [cache]
 max_image_cache_mb = 50
+identity_ttl_days = 0
 `)
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		t.Fatal(err)
@@ -346,6 +350,9 @@ max_image_cache_mb = 50
 	}
 	if cfg.Cache.MaxImageCacheMB != 50 {
 		t.Errorf("expected max_image_cache_mb 50, got %d", cfg.Cache.MaxImageCacheMB)
+	}
+	if cfg.Cache.IdentityTTLDays != 0 {
+		t.Errorf("expected identity_ttl_days 0, got %d", cfg.Cache.IdentityTTLDays)
 	}
 }
 

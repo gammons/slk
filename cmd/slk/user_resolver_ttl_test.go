@@ -1,0 +1,164 @@
+package main
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gammons/slk/internal/cache"
+	"github.com/gammons/slk/internal/slack/edge"
+	_ "modernc.org/sqlite"
+)
+
+const identityTTLTestDays = 7
+
+// ttlResolver builds a batching resolver whose clock is fixed at now.
+func ttlResolver(t *testing.T, db *cache.DB, ttlDays int, now time.Time, batcher *fakeBatcher, watch *resolvedWatch) *userResolver {
+	t.Helper()
+	avc, _ := newReadyAvatarCache(t)
+	r := newUserResolver("T1", nil, db, avc, watch.send, batcher, nil)
+	r.identityTTL = time.Duration(ttlDays) * 24 * time.Hour
+	r.now = func() time.Time { return now }
+	return r
+}
+
+// newTTLDB is newTestDB plus a seeded named user U1 whose updated_at is
+// set to stamp (0: unstamped, as a row written before TTL tracking is).
+// The stamp is written through a second connection: UpsertUser and
+// UpsertUserFromEdge always stamp a zero one.
+func newTTLDB(t *testing.T, stamp int64) *cache.DB {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ttl.db")
+	db, err := cache.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := db.UpsertWorkspace(cache.Workspace{ID: "T1", Name: "T"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertUserFromEdge("T1", cache.EdgeUserUpdate{ID: "U1", Name: "alice", DisplayName: "Old Name"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec(`UPDATE users SET updated_at = ? WHERE id = 'U1'`, stamp); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func assertNoUserFetch(t *testing.T, r *userResolver, batcher *fakeBatcher) {
+	t.Helper()
+	r.pendingMu.Lock()
+	queued := len(r.pending)
+	r.pendingMu.Unlock()
+	if queued != 0 || len(batcher.calls()) != 0 {
+		t.Fatalf("a cached identity was queued for refetch (pending=%d calls=%v)", queued, batcher.calls())
+	}
+}
+
+func TestIdentityTTL_FreshEntryIsSkipped(t *testing.T) {
+	now := time.Now()
+	db := newTTLDB(t, now.Add(-(identityTTLTestDays*24-1)*time.Hour).Unix())
+	batcher := &fakeBatcher{}
+	r := ttlResolver(t, db, identityTTLTestDays, now, batcher, newResolvedWatch(1, nil))
+
+	r.Request("U1")
+
+	assertNoUserFetch(t, r, batcher)
+}
+
+func TestIdentityTTL_StaleEntryIsRefetched(t *testing.T) {
+	now := time.Now()
+	db := newTTLDB(t, now.Add(-(identityTTLTestDays*24+1)*time.Hour).Unix())
+	batcher := &fakeBatcher{res: []edge.User{edgeUserRecord("U1", "alice", "New Name", "", "T1", 5, false)}}
+	watch := newResolvedWatch(1, nil)
+	r := ttlResolver(t, db, identityTTLTestDays, now, batcher, watch)
+
+	r.Request("U1")
+	<-watch.done
+
+	u, err := db.GetUser("U1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.DisplayName != "New Name" {
+		t.Errorf("display name = %q, want the renamed %q", u.DisplayName, "New Name")
+	}
+	if u.UpdatedAt < now.Add(-time.Minute).Unix() {
+		t.Errorf("updated_at = %d, want it re-stamped after the refetch", u.UpdatedAt)
+	}
+}
+
+func TestIdentityTTL_ZeroNeverRefetches(t *testing.T) {
+	now := time.Now()
+	db := newTTLDB(t, now.Add(-1000*24*time.Hour).Unix())
+	batcher := &fakeBatcher{}
+	r := ttlResolver(t, db, 0, now, batcher, newResolvedWatch(1, nil))
+
+	r.Request("U1")
+
+	assertNoUserFetch(t, r, batcher)
+}
+
+// A row written before updated_at was stamped counts as fresh, and is
+// stamped so it expires one TTL from now rather than refetching on the
+// first launch after upgrade.
+func TestIdentityTTL_UnstampedRowIsFreshAndStamped(t *testing.T) {
+	now := time.Now()
+	db := newTTLDB(t, 0)
+	batcher := &fakeBatcher{}
+	r := ttlResolver(t, db, identityTTLTestDays, now, batcher, newResolvedWatch(1, nil))
+
+	r.Request("U1")
+
+	assertNoUserFetch(t, r, batcher)
+	u, _ := db.GetUser("U1")
+	if u.UpdatedAt != now.Unix() {
+		t.Errorf("updated_at = %d, want the legacy row stamped with now (%d)", u.UpdatedAt, now.Unix())
+	}
+}
+
+func TestIdentityTTL_BotFreshSkippedStaleRefetched(t *testing.T) {
+	now := time.Now()
+	const icon = "https://example.com/alice.png"
+	for _, tc := range []struct {
+		name    string
+		age     time.Duration
+		refetch bool
+	}{
+		{"fresh", time.Hour, false},
+		{"stale", (identityTTLTestDays*24 + 1) * time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newTestDB(t)
+			if err := db.UpsertUser(cache.User{ID: "B1/Alice", WorkspaceID: "T1", Name: "Alice", DisplayName: "Alice",
+				AvatarURL: icon, IsBot: true, UpdatedAt: now.Add(-tc.age).Unix()}); err != nil {
+				t.Fatal(err)
+			}
+			watch := newResolvedWatch(1, nil)
+			r := ttlResolver(t, db, identityTTLTestDays, now, &fakeBatcher{}, watch)
+			// The message icon matches the row's, so only age decides.
+			r.botIcon = func(string) string { return icon }
+
+			r.RequestBot("B1", "Alice")
+
+			if !tc.refetch {
+				if _, busy := r.inflight.Load("B1/Alice"); busy {
+					t.Fatal("a fresh bot with an unchanged icon was refetched")
+				}
+				return
+			}
+			<-watch.done
+			u, _ := db.GetUser("B1/Alice")
+			if u.UpdatedAt < now.Add(-time.Minute).Unix() {
+				t.Errorf("updated_at = %d, want a fresh stamp after the refetch", u.UpdatedAt)
+			}
+		})
+	}
+}

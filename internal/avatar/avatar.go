@@ -231,6 +231,15 @@ func (c *Cache) Preload(userID, avatarURL string) {
 	}
 }
 
+// Refresh reloads userID's avatar from avatarURL even though an earlier
+// Preload already claimed the user's inflight slot (which Preload never
+// releases on success). The old render stays until the new one lands.
+// The fetcher keys by URL, so a changed URL downloads fresh.
+func (c *Cache) Refresh(userID, avatarURL string) {
+	c.inflight.Delete(userID)
+	c.Preload(userID, avatarURL)
+}
+
 // PreloadSync downloads and renders synchronously. Unlike Preload, this
 // does NOT participate in the inflight dedup set — it's the worker
 // entry point and tests' deterministic path. Callers that want dedup
