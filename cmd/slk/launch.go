@@ -17,5 +17,12 @@ func launchOS(target string) error {
 	default:
 		cmd = exec.Command("xdg-open", target)
 	}
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// Reap the opener without blocking the caller.
+	go func() {
+		_ = cmd.Wait()
+	}()
+	return nil
 }
