@@ -12,7 +12,7 @@ import (
 
 // RichTextToPlain is RichTextToMrkdwn without markup, for text shown
 // verbatim (a table cell): styles are dropped, links show their label
-// (or URL), mentions their ID, and emoji their glyph — or their
+// (or URL), mentions their ID (@here for a broadcast), and emoji their glyph — or their
 // :shortcode: when the glyph is a multi-codepoint sequence whose width
 // terminals disagree on (emoji.ResolveShortcodesInText, the rule the
 // message body uses). Newlines become spaces, and the items of a list
@@ -62,12 +62,26 @@ func inlineToPlain(e slack.RichTextSectionElement) string {
 		return "@" + v.UserID
 	case *slack.RichTextSectionChannelElement:
 		return "#" + v.ChannelID
+	case *slack.RichTextSectionUserGroupElement:
+		return "@" + v.UsergroupID
+	case *slack.RichTextSectionBroadcastElement:
+		return "@" + v.Range
+	case *slack.RichTextSectionTeamElement:
+		return "@" + v.TeamID
 	case *slack.RichTextSectionEmojiElement:
 		// Skin tones are dropped, as in the body: a lone tone modifier
 		// would otherwise render as its own swatch.
 		return emoji.ResolveShortcodesInText(":" + v.Name + ":")
+	case *slack.RichTextSectionUnknownElement:
+		if m, ok := linkMention(v); ok {
+			if m.Text != "" {
+				return m.Text
+			}
+			return m.URL
+		}
+		return ""
 	}
-	// Everything else already has a plain wire form.
+	// Dates and colours: inlineToMrkdwn already gives their plain text.
 	return inlineToMrkdwn(e)
 }
 

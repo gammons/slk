@@ -188,6 +188,44 @@ func TestRenderMessage_TableAfterSectionKeepsOrder(t *testing.T) {
 	}
 }
 
+// The body is drawn above every Block Kit block, so it takes only the
+// leading rich_text and tables; anything after a section is drawn in
+// place. Every block shows once, in block order.
+func TestRenderMessage_RichTextAndTablesKeepBlockOrder(t *testing.T) {
+	rt := func(s string) blockkit.Block {
+		return blockkit.Parse(slack.Blocks{BlockSet: []slack.Block{richSection(s)}})[0]
+	}
+	table := blockkit.TableBlock{Rows: [][]string{{"k", "v"}, {"a", "1"}}}
+	for name, c := range map[string]struct {
+		blocks []blockkit.Block
+		order  []string
+	}{
+		"section, table, rich_text": {
+			[]blockkit.Block{blockkit.SectionBlock{Text: "Heading"}, table, rt("Explanation")},
+			[]string{"Heading", "a │ 1", "Explanation"},
+		},
+		"rich_text, section, rich_text, table": {
+			[]blockkit.Block{rt("Intro"), blockkit.SectionBlock{Text: "Heading"}, rt("Explanation"), table},
+			[]string{"Intro", "Heading", "Explanation", "a │ 1"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			joined := strings.Join(renderedRows(t, MessageItem{Blocks: c.blocks}, 60), "\n")
+			prev := -1
+			for _, want := range c.order {
+				if n := strings.Count(joined, want); n != 1 {
+					t.Fatalf("%q drawn %d times:\n%s", want, n, joined)
+				}
+				at := strings.Index(joined, want)
+				if at < prev {
+					t.Errorf("%q out of order, want %v:\n%s", want, c.order, joined)
+				}
+				prev = at
+			}
+		})
+	}
+}
+
 // A footer after the text that follows a table must not pull the table
 // out of the body: intro, table, outro and footer stay in block order,
 // and the table is drawn once.

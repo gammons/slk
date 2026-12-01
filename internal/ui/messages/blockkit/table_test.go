@@ -75,6 +75,28 @@ func TestRichTextToPlain(t *testing.T) {
 	}
 }
 
+// Mentions a table cell cannot resolve show as plain @tokens and link
+// mentions as their label, never as Slack's <!...> / <url|label> wire
+// form, which TableToText would draw verbatim.
+func TestRichTextToPlain_NoWireTokens(t *testing.T) {
+	rt := RichTextBlock{Elements: []slack.RichTextElement{
+		slack.NewRichTextSection(
+			slack.NewRichTextSectionBroadcastElement("here"),
+			slack.NewRichTextSectionTextElement(" ", nil),
+			slack.NewRichTextSectionUserGroupElement("S1"),
+			slack.NewRichTextSectionTextElement(" ", nil),
+			slack.NewRichTextSectionTeamElement("T1", nil),
+			slack.NewRichTextSectionTextElement(" ", nil),
+			&slack.RichTextSectionUnknownElement{Type: "message_mention", Raw: `{"type":"message_mention","url":"https://x.slack.com/archives/C1/p1","text":"that thread"}`},
+			slack.NewRichTextSectionTextElement(" ", nil),
+			&slack.RichTextSectionUnknownElement{Type: "attachment_mention", Raw: `{"type":"attachment_mention","url":"https://linear.app/x/1"}`},
+		),
+	}}
+	if got, want := RichTextToPlain(rt), "@here @S1 @T1 that thread https://linear.app/x/1"; got != want {
+		t.Errorf("RichTextToPlain = %q, want %q", got, want)
+	}
+}
+
 // Emoji resolve to glyphs here, not later in the mrkdwn pass, so the
 // width TableToText measures is the width drawn. A skin tone is
 // dropped; a multi-codepoint glyph (❤️ is ❤ + VS16) keeps its shortcode,
@@ -200,11 +222,10 @@ func TestTableToText_EmojiAlignInImageMode(t *testing.T) {
 	}
 }
 
-// A table stays in the body only while it follows the body's text:
-// first block, after rich_text, or after another body table. Any other
-// table is drawn in place, and none goes in a body the host does not
-// draw.
-func TestTablesInBody(t *testing.T) {
+// The body takes only the leading run of rich_text and tables, and only
+// when the host draws one; everything after another block is drawn in
+// place.
+func TestBodyBlocks(t *testing.T) {
 	rt := Parse(slack.Blocks{BlockSet: []slack.Block{slack.NewRichTextBlock("", slack.NewRichTextSection(slack.NewRichTextSectionTextElement("x", nil)))}})[0]
 	tb := TableBlock{Rows: [][]string{{"a"}}}
 	ctx := ContextBlock{Elements: []ContextElement{{Text: "footer"}}}
@@ -213,12 +234,14 @@ func TestTablesInBody(t *testing.T) {
 		blocks []Block
 		want   []bool
 	}{
-		"rich_text, table, rich_text, context":    {[]Block{rt, tb, rt, ctx}, []bool{false, true, false, false}},
-		"table, table, context, table":            {[]Block{tb, tb, ctx, tb}, []bool{false, false, false, false}},
-		"rich_text, table, table, section, table": {[]Block{rt, tb, tb, sec, tb}, []bool{false, true, true, false, false}},
-		"table only": {[]Block{tb}, []bool{true}},
+		"rich_text, table, rich_text, context":    {[]Block{rt, tb, rt, ctx}, []bool{true, true, true, false}},
+		"table, table, context, table":            {[]Block{tb, tb, ctx, tb}, []bool{true, true, false, false}},
+		"rich_text, table, table, section, table": {[]Block{rt, tb, tb, sec, tb}, []bool{true, true, true, false, false}},
+		"section, table, rich_text":               {[]Block{sec, tb, rt}, []bool{false, false, false}},
+		"rich_text, section, rich_text, table":    {[]Block{rt, sec, rt, tb}, []bool{true, false, false, false}},
+		"table only":                              {[]Block{tb}, []bool{true}},
 	} {
-		got := TablesInBody(c.blocks)
+		got := BodyBlocks(c.blocks)
 		if len(got) != len(c.want) {
 			t.Fatalf("%s: got %v, want %v", name, got, c.want)
 		}
