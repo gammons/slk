@@ -1,13 +1,16 @@
 package ui
 
 import (
+	goimage "image"
 	"reflect"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/emoji"
 	"github.com/gammons/slk/internal/ids"
+	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/statusbar"
 )
@@ -548,5 +551,118 @@ func TestDrag_MotionCoalescing_TickAllowsReschedule(t *testing.T) {
 	}
 	if !sawFlush {
 		t.Errorf("post-tick motion must schedule a new motionFlushTickMsg; cmd produced no flush tick")
+	}
+}
+
+// A copied selection is what a person sees, not the image painter's
+// cells: kitty placeholder graphemes (avatars, emoji images) and inline
+// sixel markers must not reach the clipboard.
+func TestApp_DragCopyDropsImagePlaceholders(t *testing.T) {
+	placeholder := "\U0010EEEE̅̍̎̐"
+	nerdFont := "\ue0a0"
+	a := newTestApp(t,
+		withSize(120, 30),
+		withMessages(messages.MessageItem{
+			TS: "1.0", UserName: "alice", UserID: "U1", Timestamp: "1:00 PM",
+			Text: placeholder + " hello world " + nerdFont,
+		}),
+		withRender(),
+	)
+	var gotData string
+	a.SetClipboardWriter(func(text string) tea.Cmd {
+		gotData = text
+		return nil
+	})
+	pressX := a.layout.sidebarEnd + 2
+	pressY := 4
+	_, _ = a.Update(tea.MouseClickMsg{X: pressX, Y: pressY, Button: tea.MouseLeft})
+	_, _ = a.Update(tea.MouseMotionMsg{X: pressX + 20, Y: pressY + 1, Button: tea.MouseLeft})
+	_, _ = a.Update(tea.MouseReleaseMsg{X: pressX + 20, Y: pressY + 1, Button: tea.MouseLeft})
+
+	if strings.ContainsRune(gotData, '\U0010EEEE') {
+		t.Errorf("clipboard carries a kitty placeholder: %q", gotData)
+	}
+	if strings.ContainsAny(gotData, "̅̍̎̐") {
+		t.Errorf("clipboard carries placeholder diacritics: %q", gotData)
+	}
+	if !strings.Contains(gotData, nerdFont) {
+		t.Errorf("clipboard lost a literal private-use glyph: %q", gotData)
+	}
+	if !strings.Contains(gotData, "hello world") {
+		t.Errorf("clipboard lost the message text: %q", gotData)
+	}
+}
+
+// A drag-copy starts at the message content: the blank avatar gutter at
+// the left of every row is not copied.
+func TestApp_DragCopyOmitsAvatarGutter(t *testing.T) {
+	a := newTestApp(t, withSize(120, 30), withMessages(
+		messages.MessageItem{TS: "1.0", UserName: "alice", UserID: "U1", Text: "hello world", Timestamp: "1:00 PM"},
+	))
+	a.messagepane.SetAvatarFunc(func(string) string { return "AVAV\nAVAV" })
+	a.messagepane.SetMessages(a.messagepane.Messages())
+	_ = a.View()
+
+	var gotData string
+	a.SetClipboardWriter(func(text string) tea.Cmd {
+		gotData = text
+		return nil
+	})
+	pressX := a.layout.sidebarEnd + 2
+	_, _ = a.Update(tea.MouseClickMsg{X: pressX, Y: 4, Button: tea.MouseLeft})
+	_, _ = a.Update(tea.MouseMotionMsg{X: pressX + 20, Y: 5, Button: tea.MouseLeft})
+	_, _ = a.Update(tea.MouseReleaseMsg{X: pressX + 20, Y: 5, Button: tea.MouseLeft})
+
+	if strings.HasPrefix(gotData, " ") {
+		t.Errorf("copied text starts with the avatar gutter: %q", gotData)
+	}
+	if !strings.Contains(gotData, "hello world") {
+		t.Errorf("copied text lost the message content: %q", gotData)
+	}
+}
+
+// A custom emoji drawn as a kitty image is copied as its shortcode, not
+// as blank image cells.
+func TestApp_DragCopyTurnsEmojiImageIntoShortcode(t *testing.T) {
+	emoji.SetImageMode(true, 2)
+	t.Cleanup(func() { emoji.SetImageMode(false, 2) })
+	const shortcode = "cat-roomba"
+	customs := map[string]string{shortcode: "https://example.test/cat.gif"}
+	url, ok := emoji.URLForShortcode(shortcode, customs)
+	if !ok {
+		t.Fatal("precondition: custom emoji has no URL")
+	}
+	// Image ID 4242 = 0x1092: SGR 38;2;0;16;146.
+	placeholder := string(imgpkg.PlaceholderRune)
+	placement := "\x1b[38;2;0;16;146m" + placeholder + placeholder + "\x1b[39m"
+	ff := sidebarEmojiFetcher{emoji.EmojiCacheKey(url): imgpkg.Render{
+		Cells: goimage.Pt(2, 1),
+		ID:    4242,
+		Lines: []string{placement},
+	}}
+
+	a := newTestApp(t, withSize(120, 30), withMessages(messages.MessageItem{
+		TS: "1.0", UserName: "alice", UserID: "U1", Timestamp: "1:00 PM",
+		Text: "great :" + shortcode + ": idea",
+	}))
+	a.SetEmojiContext(messages.EmojiContext{
+		PlaceCtx: emoji.PlaceContext{Fetcher: ff}, Cells: 2, Customs: customs,
+	})
+	a.messagepane.SetAvatarFunc(func(string) string { return "AVAV\nAVAV" })
+	a.messagepane.SetMessages(a.messagepane.Messages())
+	_ = a.View()
+
+	var gotData string
+	a.SetClipboardWriter(func(text string) tea.Cmd {
+		gotData = text
+		return nil
+	})
+	pressX := a.layout.sidebarEnd + 2
+	_, _ = a.Update(tea.MouseClickMsg{X: pressX, Y: 4, Button: tea.MouseLeft})
+	_, _ = a.Update(tea.MouseMotionMsg{X: pressX + 30, Y: 6, Button: tea.MouseLeft})
+	_, _ = a.Update(tea.MouseReleaseMsg{X: pressX + 30, Y: 6, Button: tea.MouseLeft})
+
+	if want := ":" + shortcode + ":"; !strings.Contains(gotData, want) {
+		t.Errorf("copied text = %q, want it to contain %q", gotData, want)
 	}
 }

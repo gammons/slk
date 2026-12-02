@@ -2,6 +2,7 @@ package messages
 
 import (
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/gammons/slk/internal/bubbles/entrylist"
 	"github.com/gammons/slk/internal/core"
+	emojiutil "github.com/gammons/slk/internal/emoji"
+	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/ui/styles"
 )
 
@@ -99,6 +102,13 @@ type WrappedRows struct {
 	// Plain mirrors the unbordered, filled content, so the border column
 	// never reaches clipboard text. Pair it with Entry.ColOffset = 1.
 	Plain []entrylist.PlainLine
+	// ContentCol is the avatar gutter width at the left of Plain, for
+	// Entry.ContentCol: the copied text starts at the message content.
+	ContentCol int
+	// ImageText names the text form of the emoji images in the rendered
+	// rows, for Entry.ImageText: a copied selection shows ":name:" or a
+	// glyph instead of the image's blank cells.
+	ImageText []entrylist.ImageTextSpan
 	// ShortSrc is the content the short-timestamp selected variant is
 	// built from, when that differs from SelSrc (a text selection
 	// splices the short form into the row). Empty when SelSrc already
@@ -167,7 +177,7 @@ func WrapRows(msg MessageItem, r RenderedMessage, width int, s WrapStyles) Wrapp
 	if s.stats != nil {
 		plT0 = time.Now()
 	}
-	plain := entrylist.PlainLines(filled)
+	plain := plainLines(filled)
 	if core.IsSystemNoticeSubtype(msg.Subtype) {
 		for i := range plain {
 			plain[i] = trimPlainPadding(plain[i])
@@ -182,11 +192,13 @@ func WrapRows(msg MessageItem, r RenderedMessage, width int, s WrapStyles) Wrapp
 		shortSrc = rendered
 	}
 	return WrappedRows{
-		Lines:    lines,
-		SelSrc:   renderedSel,
-		Plain:    plain,
-		ShortSrc: shortSrc,
-		LinkHits: HitsFromSpans(ScanOsc8Spans(lines), msg),
+		Lines:      lines,
+		SelSrc:     renderedSel,
+		Plain:      plain,
+		ContentCol: r.ContentCol,
+		ImageText:  imageTextSpans(filled, width-1, len(plain), r.ContentCol, r.hasEmojiImages(), r.SixelRows),
+		ShortSrc:   shortSrc,
+		LinkHits:   HitsFromSpans(ScanOsc8Spans(lines), msg),
 	}
 }
 
@@ -434,4 +446,61 @@ func borderLines(lines []string, glyph string, fg, bg color.Color) []string {
 func isNoColor(c color.Color) bool {
 	_, ok := c.(lipgloss.NoColor)
 	return ok
+}
+
+// imageTextSpans records the text form of every emoji image in filled:
+// a copied selection then says ":name:" or the emoji's glyph instead of
+// the image's blank cells. The rectangles are decoded by the same
+// placeholder pass the frame pipeline uses, so the columns match the
+// rendered rows; only images whose text the renderer registered (emoji,
+// not avatars or file thumbnails) get a span.
+func imageTextSpans(filled string, width, rows, contentCol int, hasEmoji bool, sixels []SixelImage) []entrylist.ImageTextSpan {
+	if !hasEmoji || rows <= 0 {
+		return nil
+	}
+	var out []entrylist.ImageTextSpan
+	if width > 0 && strings.Contains(filled, string(imgpkg.PlaceholderRune)) && emojiutil.HasImageTexts() {
+		for _, rect := range imgpkg.PlaceholderRects(filled, width, rows, ansi.GraphemeWidth) {
+			text, ok := emojiutil.ImageText(rect.ID)
+			if !ok {
+				continue
+			}
+			if contentCol > 0 && rect.X+rect.Cols <= contentCol {
+				continue // the avatar gutter is skipped on copy anyway
+			}
+			out = append(out, entrylist.ImageTextSpan{
+				Row: rect.Y, Col: rect.X, Cells: rect.Cols, Text: text,
+			})
+		}
+	}
+	// Inline sixel emoji were resolved out of the text before WrapRows;
+	// their copy text rides on the placement.
+	for _, img := range sixels {
+		if img.text == "" || img.height != 1 {
+			continue
+		}
+		// SixelImage.col is measured in Lines, which carry the pane's
+		// border column; Plain starts after it.
+		col := max(0, img.col-1)
+		if contentCol > 0 && col+img.width <= contentCol {
+			continue
+		}
+		out = append(out, entrylist.ImageTextSpan{
+			Row: img.row, Col: col, Cells: img.width, Text: img.text,
+		})
+	}
+	slices.SortFunc(out, func(a, b entrylist.ImageTextSpan) int {
+		if a.Row != b.Row {
+			return a.Row - b.Row
+		}
+		return a.Col - b.Col
+	})
+	return out
+}
+
+// ImageTextSpans is imageTextSpans for a pane that assembled its lines
+// outside WrapRows (the thread parent). width is the width the rows were
+// filled to; rows is their count.
+func ImageTextSpans(content string, width, rows, contentCol int, hasEmoji bool, sixels []SixelImage) []entrylist.ImageTextSpan {
+	return imageTextSpans(content, width, rows, contentCol, hasEmoji, sixels)
 }

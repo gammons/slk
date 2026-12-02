@@ -88,12 +88,28 @@ type RenderedMessage struct {
 	Content      string
 	Header       string // the wrapped author header (with "(edited)"), for SelectedHeader
 	HeaderBudget int
+	// ContentCol is the blank avatar gutter at the left of Content:
+	// AvatarGutterCols when an avatar was placed, 0 otherwise (a notice,
+	// compact mode, or a message with no avatar). Copied selections
+	// start at this column.
+	ContentCol   int
 	MentionsSelf bool            // someone else's message that mentions the user; WrapRows highlights it
 	Hits         []entrylist.Hit // image and file hits (when ImageHits), Block Kit buttons, then reaction pills
 	SixelRows    []SixelImage
 	// Kitty uploads by source: each pane keeps its own upload order.
 	// BodyFlushes also carries the author-status emoji's upload.
 	BodyFlushes, BlockFlushes, ReactionFlushes, AttachmentFlushes []func(io.Writer) error
+	// EmojiImages counts the emoji placed as images for this message.
+	// WrapRows locates those cells only when it is non-zero.
+	EmojiImages int
+}
+
+// hasEmojiImages reports whether rendering this message placed emoji
+// images: the uploads are collected per source, while avatars upload
+// separately. Only such a message pays for locating image cells when
+// building its copy text.
+func (r RenderedMessage) hasEmojiImages() bool {
+	return r.EmojiImages > 0
 }
 
 // BlockkitContext bundles the blockkit-package dependencies sourced
@@ -102,6 +118,16 @@ type RenderedMessage struct {
 // the image context (e.g., when image_protocol is reconfigured).
 // Warm-path emoji uploads in block text are appended to emojiFlushes.
 func BlockkitContext(msg MessageItem, rc *RenderContext, emojiFlushes *[]func(io.Writer) error) blockkit.Context {
+	return blockkitContext(msg, rc, emojiFlushes, nil)
+}
+
+// BlockkitContextCounting is BlockkitContext also counting the emoji it
+// places in block text, for the message's copy spans.
+func BlockkitContextCounting(msg MessageItem, rc *RenderContext, emojiFlushes *[]func(io.Writer) error, emojiImages *int) blockkit.Context {
+	return blockkitContext(msg, rc, emojiFlushes, emojiImages)
+}
+
+func blockkitContext(msg MessageItem, rc *RenderContext, emojiFlushes *[]func(io.Writer) error, emojiImages *int) blockkit.Context {
 	imgCtx := rc.Images.Context()
 	send := imgCtx.SendMsg
 	textOpts := RenderSlackMarkdownOpts{
@@ -113,6 +139,7 @@ func BlockkitContext(msg MessageItem, rc *RenderContext, emojiFlushes *[]func(io
 		EmojiCells:   rc.Emoji.Cells,
 		Customs:      rc.Emoji.Customs,
 		EmojiFlushes: emojiFlushes,
+		EmojiImages:  emojiImages,
 	}
 	return blockkit.Context{
 		Protocol:    imgCtx.Protocol,
@@ -299,8 +326,10 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 	// uses the sink; the header status emoji keeps the glyph/kitty
 	// path, so its marker cannot end up in the selected-header copy.
 	var inlineSixel *emojiutil.InlineSixel
+	var inlineText map[int]string
 	if opt.SixelRows && !opt.BodyOnly && rc.Images != nil {
 		inlineSixel = emojiutil.NewInlineSixel(rc.Emoji.PlaceCtx, rc.Emoji.Cells, rc.Images.Context().Protocol)
+		inlineText = map[int]string{}
 	}
 
 	// Emoji-image opts pass through the active EmojiContext; when
@@ -316,7 +345,9 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 		EmojiCells:   rc.Emoji.Cells,
 		Customs:      rc.Emoji.Customs,
 		EmojiFlushes: &out.BodyFlushes,
+		EmojiImages:  &out.EmojiImages,
 		InlineSixel:  inlineSixel,
+		InlineText:   inlineText,
 		Width:        contentWidth,
 	}
 	headerTimestamp := styles.Timestamp.Render(msg.Timestamp)
@@ -523,7 +554,7 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 	var allSixel []SixelImage
 
 	// Block Kit blocks render between the body text and file attachments.
-	bkCtx := BlockkitContext(msg, rc, &out.BlockFlushes)
+	bkCtx := BlockkitContextCounting(msg, rc, &out.BlockFlushes, &out.EmojiImages)
 	// Block and legacy-attachment text all passes through RenderText,
 	// so checking each string there keeps the row highlight in step
 	// with the mention styling wherever the mention sits.
@@ -830,13 +861,14 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 	// Resolve inline emoji while the content is still avatar-free: the
 	// cols are content-relative and the loop below adds contentColBase.
 	if inlineSixel != nil {
-		msgContent, allSixel = resolveInlineEmojiSixel(msgContent, inlineSixel, allSixel)
+		msgContent, allSixel = resolveInlineEmojiSixel(msgContent, inlineSixel, allSixel, inlineText)
 	}
 
 	// Place avatar next to message content (avatar is side-by-side, no
 	// extra rows; row indices for sixelRows remain valid).
 	if avatarStr != "" {
 		msgContent = placeAvatarBeside(avatarStr, msgContent)
+		out.ContentCol = AvatarGutterCols
 	}
 
 	if len(allSixel) == 0 {
