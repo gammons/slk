@@ -25,7 +25,11 @@ func inlineTestRender() imgpkg.Render {
 		Cells:    goimage.Pt(2, 1),
 		Fallback: []string{"  "},
 		OnFlush: func(w io.Writer) error {
-			_, err := io.WriteString(w, "\x1bPqsixel")
+			// The transparent-background introducer the real renderer
+			// emits (#548): unpainted pixels stay transparent, so a
+			// sixel cursor advance leaves the surrounding cells
+			// untouched instead of painting the terminal default.
+			_, err := io.WriteString(w, "\x1bP0;1;8q\x1b\\\\sixel")
 			return err
 		},
 	}

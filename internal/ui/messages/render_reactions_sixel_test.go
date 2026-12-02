@@ -1,6 +1,7 @@
 package messages
 
 import (
+	"bytes"
 	"errors"
 	"strings"
 	"testing"
@@ -63,6 +64,14 @@ func TestRenderMessage_ReactionPillCustomEmojiSixel(t *testing.T) {
 	}
 	if len(sx.bytes) == 0 {
 		t.Fatal("image carries no sixel payload")
+	}
+	// The payload carries the transparent-background introducer (#548):
+	// unpainted pixels stay transparent, so the sixel cursor advance
+	// leaves the count digit and the neighbouring pills untouched — the
+	// black square the avatar margins were built for does not reproduce
+	// on a themed pill.
+	if !bytes.HasPrefix(sx.bytes, []byte("\x1bP0;1;8q")) {
+		t.Errorf("pill payload header = %q, want the P2=1 transparent introducer", sx.bytes[:min(12, len(sx.bytes))])
 	}
 
 	plain := strings.Split(ansi.Strip(out.Content), "\n")
