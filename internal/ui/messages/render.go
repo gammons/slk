@@ -8,12 +8,14 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	bubblesansi "github.com/gammons/slk/internal/bubbles/ansi"
 	"github.com/gammons/slk/internal/bubbles/entrylist"
 	emojiutil "github.com/gammons/slk/internal/emoji"
+	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/linkscheme"
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/styles"
@@ -875,10 +877,17 @@ type RenderSlackMarkdownOpts struct {
 	EmojiCells   int                      // 0 falls back to 2
 	Customs      map[string]string        // workspace custom emoji map; may be nil
 	EmojiFlushes *[]func(io.Writer) error // append-only; may be nil
+	// EmojiImages counts emoji placed as images (kitty or sixel), so a
+	// message can tell WrapRows whether it needs to locate image cells
+	// for the copied text. May be nil.
+	EmojiImages *int
 	// InlineSixel places emoji as sixel images inside the text
 	// (message bodies on a sixel terminal). nil keeps the glyph/text or
 	// kitty path.
 	InlineSixel *emojiutil.InlineSixel
+	// InlineText maps a marker's image index to the emoji's text form,
+	// for the copy text. The renderer fills it; may be nil.
+	InlineText map[int]string
 
 	// Width is the content width the result will be wrapped to. A
 	// fenced code block is hard-wrapped and padded to exactly this width
@@ -1164,15 +1173,29 @@ func renderInlineFormattingWith(text string, opts RenderSlackMarkdownOpts) strin
 	return renderEmojiWith(text, opts)
 }
 
+// emojiTokenText is the text a copied selection shows for a placed emoji
+// token: the glyph for a standard Slack emoji, the typed :shortcode: for
+// a custom one (whose name can shadow a standard name, so the URL
+// decides, not the name).
+func emojiTokenText(tok emojiutil.Token) string {
+	if strings.Contains(tok.URL, "a.slack-edge.com/") &&
+		strings.HasPrefix(tok.Text, ":") && strings.HasSuffix(tok.Text, ":") {
+		if g, ok := emojiutil.ShortcodeGlyph(strings.Trim(tok.Text, ":")); ok {
+			return g
+		}
+	}
+	return tok.Text
+}
+
 // renderEmojiWith shares emoji placement between mrkdwn and plain-text labels.
 func renderEmojiWith(text string, opts RenderSlackMarkdownOpts) string {
 	render := func(s string) string {
 		if opts.InlineSixel != nil {
-			return renderEmojiTokensSixel(emojiutil.ResolveEmojiToTokens(s, opts.Customs), opts.InlineSixel, opts.Customs)
+			return renderEmojiTokensSixel(emojiutil.ResolveEmojiToTokens(s, opts.Customs), opts.InlineSixel, opts.Customs, opts.EmojiImages, opts.InlineText)
 		}
 		if emojiutil.ImageModeActive() && opts.PlaceCtx.Fetcher != nil {
 			tokens := emojiutil.ResolveEmojiToTokens(s, opts.Customs)
-			return renderEmojiTokensInline(tokens, opts.PlaceCtx, opts.EmojiCells, opts.EmojiFlushes)
+			return renderEmojiTokensInline(tokens, opts.PlaceCtx, opts.EmojiCells, opts.EmojiFlushes, opts.EmojiImages)
 		}
 		return emojiutil.ResolveShortcodesInText(emojiutil.StripSkinToneFromText(s))
 	}
@@ -1219,11 +1242,18 @@ func mapOutsideOsc8(s string, fn func(string) string) string {
 // can place as a sixel image. Everything else keeps its glyph or text:
 // standard emoji have Unicode glyphs and read better as glyphs, and an
 // unresolved name or failed image must stay readable.
-func renderEmojiTokensSixel(tokens []emojiutil.Token, sink *emojiutil.InlineSixel, customs map[string]string) string {
+func renderEmojiTokensSixel(tokens []emojiutil.Token, sink *emojiutil.InlineSixel, customs map[string]string, placed *int, inlineText map[int]string) string {
 	var b strings.Builder
 	for _, tok := range tokens {
 		if tok.Kind == emojiutil.TokenEmoji && isCustomEmojiToken(tok.Text, customs) {
 			if marker, ok := sink.Place(tok.URL); ok {
+				r, _ := utf8.DecodeLastRuneInString(marker)
+				if idx, ok := emojiutil.InlineMarkerIndex(r); ok && inlineText != nil {
+					inlineText[idx] = emojiTokenText(tok)
+				}
+				if placed != nil {
+					*placed++
+				}
 				b.WriteString(marker)
 				continue
 			}
@@ -1264,6 +1294,7 @@ func renderEmojiTokensInline(
 	placeCtx emojiutil.PlaceContext,
 	cells int,
 	flushes *[]func(io.Writer) error,
+	placed *int,
 ) string {
 	if cells <= 0 {
 		cells = 2
@@ -1277,8 +1308,15 @@ func renderEmojiTokensInline(
 			b.WriteString(tok.Text)
 		case emojiutil.TokenEmoji:
 			if imageOK && tok.URL != "" {
-				placement, flush, ok := emojiutil.Place(placeCtx, tok.URL, cells)
+				placement, flush, id, ok := emojiutil.PlaceWithID(placeCtx, tok.URL, cells)
 				if ok {
+					// Remember the emoji's text form for the image, so a
+					// copied selection shows the glyph or :shortcode:
+					// instead of the image's blank cells.
+					emojiutil.RegisterImageText(id, emojiTokenText(tok))
+					if placed != nil {
+						*placed++
+					}
 					b.WriteString(placement)
 					// The image ends in "default foreground", not a reset.
 					if strings.HasSuffix(placement, "\x1b[39m") {
@@ -1509,7 +1547,16 @@ func isItalicWordRune(r rune) bool {
 // remain for the messages package's existing callers.
 type plainLine = entrylist.PlainLine
 
-func plainLines(s string) []plainLine               { return entrylist.PlainLines(s) }
+// blankImageMarkers removes the image painter's private-use bookkeeping
+// from text headed for the plain mirror: kitty placeholder graphemes
+// (avatars and emoji drawn as kitty images) and inline sixel emoji
+// markers. Both are meaningless outside slk's frame, and copying a
+// selection would otherwise paste them.
+func blankImageMarkers(s string) string {
+	return emojiutil.BlankInlineMarkers(imgpkg.BlankPlaceholders(s))
+}
+
+func plainLines(s string) []plainLine               { return entrylist.PlainLines(blankImageMarkers(s)) }
 func displayWidthOfPlain(p plainLine) int           { return entrylist.DisplayWidth(p) }
 func sliceColumns(p plainLine, from, to int) string { return entrylist.SliceColumns(p, from, to) }
 
@@ -1517,7 +1564,7 @@ func sliceColumns(p plainLine, from, to int) string { return entrylist.SliceColu
 type PlainLine = entrylist.PlainLine
 
 // PlainLines is the exported form of plainLines.
-func PlainLines(s string) []PlainLine { return entrylist.PlainLines(s) }
+func PlainLines(s string) []PlainLine { return plainLines(s) }
 
 // DisplayWidthOfPlain is the exported form of displayWidthOfPlain.
 func DisplayWidthOfPlain(p PlainLine) int { return entrylist.DisplayWidth(p) }

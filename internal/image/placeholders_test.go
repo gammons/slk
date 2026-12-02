@@ -323,3 +323,19 @@ func TestPlaceholderResolver_ReuseMatchesFresh(t *testing.T) {
 		}
 	}
 }
+
+// Text that leaves the frame must not keep placeholder graphemes: a
+// copied selection would otherwise paste the private-use rune and its
+// combining diacritics.
+func TestBlankPlaceholders(t *testing.T) {
+	cell := string(PlaceholderRune) + string(diacritic(3)) + string(diacritic(7))
+	if got := BlankPlaceholders("a" + cell + cell + "b"); got != "a  b" {
+		t.Errorf("BlankPlaceholders = %q, want two spaces between a and b", got)
+	}
+	if got := BlankPlaceholders("x" + string(PlaceholderRune) + "y"); got != "x y" {
+		t.Errorf("bare placeholder = %q, want a space", got)
+	}
+	if got := BlankPlaceholders("plain"); got != "plain" {
+		t.Errorf("plain text changed: %q", got)
+	}
+}

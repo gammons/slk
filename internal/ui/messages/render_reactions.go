@@ -60,9 +60,14 @@ func renderReactionPills(msg MessageItem, rc *RenderContext, opt RenderOptions, 
 		var placedFlush func(io.Writer) error
 		if imageOK {
 			if url, ok := emojiutil.URLForShortcode(r.Emoji, rc.Emoji.Customs); ok {
-				if placement, flush, ok := emojiutil.Place(rc.Emoji.PlaceCtx, url, pillCells); ok {
+				if placement, flush, id, ok := emojiutil.PlaceWithID(rc.Emoji.PlaceCtx, url, pillCells); ok {
 					emojiStr = placement
 					placedFlush = flush
+					// The pill's image copies as the emoji's text too.
+					emojiutil.RegisterImageText(id, emojiTokenText(emojiutil.Token{
+						Text: ":" + r.Emoji + ":", URL: url,
+					}))
+					out.EmojiImages++
 				}
 			}
 		}

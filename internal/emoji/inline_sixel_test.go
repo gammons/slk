@@ -130,3 +130,16 @@ func TestNewInlineSixelGuards(t *testing.T) {
 		t.Error("no fetcher returned a sink")
 	}
 }
+
+// A marker is one rune per cell; blanking keeps the text's width while
+// removing the private-use runes a copied selection must not carry.
+func TestBlankInlineMarkers(t *testing.T) {
+	two := inlineMarker(0, 2)
+	one := inlineMarker(5, 1)
+	if got := BlankInlineMarkers("a" + two + one + "b"); got != "a   b" {
+		t.Errorf("BlankInlineMarkers = %q, want three spaces", got)
+	}
+	if got := BlankInlineMarkers("plain"); got != "plain" {
+		t.Errorf("plain text changed: %q", got)
+	}
+}

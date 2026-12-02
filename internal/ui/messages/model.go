@@ -139,6 +139,7 @@ type SixelImage struct {
 	row      int      // entry row of the image's top-left cell
 	col      int      // display column within the entry's rows where the image starts
 	margin   bool     // avatar: the cell right of and below the image is blank gutter
+	text     string   // inline custom emoji: the text a copy shows for it
 }
 
 // OpenImagePreviewMsg requests opening the full-screen preview overlay
@@ -1685,7 +1686,7 @@ func authorStatusEmoji(statuses map[string]peerstatus.Status, userID string, now
 			// Preserve the status policy's glyph when its image cannot be placed.
 			tokens[0].Text = g
 		}
-		if placed := renderEmojiTokensInline(tokens, opts.PlaceCtx, opts.EmojiCells, opts.EmojiFlushes); placed != g {
+		if placed := renderEmojiTokensInline(tokens, opts.PlaceCtx, opts.EmojiCells, opts.EmojiFlushes, opts.EmojiImages); placed != g {
 			return placed, true
 		}
 	}
@@ -2069,6 +2070,8 @@ func (m *Model) renderMessageEntry(i int, width int, cs cacheStyles, stats *entr
 		Selectable: true,
 		Lines:      linesN,
 		Plain:      linesP,
+		ContentCol: w.ContentCol,
+		ImageText:  w.ImageText,
 		ColOffset:  1, // thick left border ▌ occupies column 0 of Lines
 		Trail:      trail,
 		Hits:       append(r.Hits, w.LinkHits...),
@@ -2227,6 +2230,12 @@ func (m *Model) partialRebuild(width int) {
 	}
 }
 
+// AvatarGutterCols is the blank column placeAvatarBeside prepends to
+// every rendered line of a message: four cells of avatar image plus a
+// one-cell gap. Nothing textual is ever drawn there, so a copied
+// selection starts at this column (Entry.ContentCol).
+const AvatarGutterCols = 5
+
 // placeAvatarBeside renders the avatar to the left of the message content.
 // The avatar is 4 cols wide, 2 rows tall. Message content flows to the right.
 func placeAvatarBeside(avatar, content string) string {
@@ -2234,7 +2243,7 @@ func placeAvatarBeside(avatar, content string) string {
 	contentLines := strings.Split(content, "\n")
 
 	// Pad avatar to consistent width (4 visible chars + reset codes)
-	avatarWidth := 5 // 4 chars + 1 space gap
+	avatarWidth := AvatarGutterCols
 
 	var result []string
 	maxLines := len(contentLines)

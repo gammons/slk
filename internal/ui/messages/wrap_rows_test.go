@@ -412,3 +412,125 @@ func TestWrapRows_WrappedHeaderKeepsActionRowsAligned(t *testing.T) {
 		t.Fatal("file and reaction actions must both remain reachable")
 	}
 }
+
+// The plain mirror behind mouse selection and copy must not carry the
+// image painter's cells: a kitty placeholder grapheme (an avatar or an
+// emoji drawn as a kitty image) or an inline sixel marker rune. They
+// paste as private-use characters with combining marks.
+func TestWrapRows_PlainMirrorDropsImageMarkers(t *testing.T) {
+	placeholder := string(imgpkg.PlaceholderRune) + "̅̍̎̐"
+	sixel := string(emojiutil.InlineMarkerLead()) + string(rune(0xE100))
+	content := placeholder + " Alice  9:41 AM\n" + sixel + " hi"
+	msg := MessageItem{TS: "1.0", UserID: "U1", UserName: "Alice", Timestamp: "9:41 AM", Text: "hi"}
+	r := RenderedMessage{Content: content, Header: content, HeaderBudget: 80}
+
+	w := WrapRows(msg, r, 60, NewWrapStyles(true, false))
+	for i, p := range w.Plain {
+		if strings.ContainsRune(p.Text, imgpkg.PlaceholderRune) {
+			t.Errorf("plain row %d carries a kitty placeholder: %q", i, p.Text)
+		}
+		if strings.ContainsAny(p.Text, "̅̍̎̐") {
+			t.Errorf("plain row %d carries placeholder diacritics: %q", i, p.Text)
+		}
+		for _, ru := range p.Text {
+			if ru == emojiutil.InlineMarkerLead() {
+				t.Errorf("plain row %d carries a sixel marker lead: %q", i, p.Text)
+			}
+			if _, ok := emojiutil.InlineMarkerIndex(ru); ok {
+				t.Errorf("plain row %d carries a sixel index rune: %q", i, p.Text)
+			}
+		}
+	}
+}
+
+// The avatar gutter width travels from the renderer through the wrapped
+// rows to the entry, so a copy can start at the message content. A row
+// rendered without an avatar has no gutter.
+func TestWrapRows_ContentColFollowsAvatarGutter(t *testing.T) {
+	items := longTSItems()
+	m := New(items, "general")
+	withAvatar := RenderMessage(items[0], 60, m.renderContext(), RenderOptions{Avatar: "AVAV\nAVAV"})
+	if withAvatar.ContentCol != AvatarGutterCols {
+		t.Errorf("ContentCol with avatar = %d, want %d", withAvatar.ContentCol, AvatarGutterCols)
+	}
+	w := WrapRows(items[0], withAvatar, 60, NewWrapStyles(true, false))
+	if w.ContentCol != AvatarGutterCols {
+		t.Errorf("WrapRows ContentCol = %d, want %d", w.ContentCol, AvatarGutterCols)
+	}
+	without := RenderMessage(items[0], 60, m.renderContext(), RenderOptions{})
+	if without.ContentCol != 0 {
+		t.Errorf("ContentCol without avatar = %d, want 0", without.ContentCol)
+	}
+}
+
+// An emoji drawn as a kitty image copies as its text form: the span
+// pass finds the image cells and records the text the renderer
+// registered for the image ID. Unregistered images (avatars, file
+// thumbnails) and the avatar gutter get no span.
+func TestImageTextSpans(t *testing.T) {
+	const id = 9001 // 0x2329: SGR 38;2;0;35;41
+	emojiutil.RegisterImageText(id, ":cat-roomba-very-fast:")
+	placeholder := string(imgpkg.PlaceholderRune)
+	filled := "\x1b[38;2;0;35;41m" + placeholder + placeholder + "\x1b[39m hi"
+
+	spans := imageTextSpans(filled, 40, 1, 0, true, nil)
+	if len(spans) != 1 {
+		t.Fatalf("spans = %+v, want one", spans)
+	}
+	if got := spans[0]; got.Row != 0 || got.Col != 0 || got.Cells != 2 || got.Text != ":cat-roomba-very-fast:" {
+		t.Errorf("span = %+v", got)
+	}
+
+	// An image with no registered text stays blank.
+	unknown := "\x1b[38;2;0;0;99m" + placeholder + "\x1b[39m"
+	if spans := imageTextSpans(unknown, 40, 1, 0, true, nil); len(spans) != 0 {
+		t.Errorf("unregistered image spans = %+v, want none", spans)
+	}
+
+	// A message that placed no emoji images does not pay for the scan.
+	if spans := imageTextSpans(filled, 40, 1, 0, false, nil); spans != nil {
+		t.Errorf("spans without emoji = %+v, want nil", spans)
+	}
+
+	// Cells inside the avatar gutter are skipped on copy anyway.
+	if spans := imageTextSpans(filled, 40, 1, 5, true, nil); len(spans) != 0 {
+		t.Errorf("gutter spans = %+v, want none", spans)
+	}
+}
+
+// A custom emoji drawn as a kitty image copies as its shortcode: the
+// renderer records the token's text form for the image ID, and the wrap
+// pass turns the image cells into a copy span.
+func TestWrapRows_EmojiImageCarriesItsShortcode(t *testing.T) {
+	statusEmojiImages(t)
+	const id = 4242 // 0x1092
+	const shortcode = "cat-roomba"
+	customs := map[string]string{shortcode: "https://example.test/cat.gif"}
+	url, ok := emojiutil.URLForShortcode(shortcode, customs)
+	if !ok {
+		t.Fatal("precondition: custom emoji has no URL")
+	}
+	placeholder := string(imgpkg.PlaceholderRune)
+	placement := "\x1b[38;2;0;16;146m" + placeholder + placeholder + "\x1b[39m"
+	f := newFakePlaceFetcher()
+	f.setPrerendered(emojiutil.EmojiCacheKey(url), goimage.Pt(2, 1), imgpkg.Render{
+		Cells: goimage.Pt(2, 1),
+		ID:    id,
+		Lines: []string{placement},
+	})
+
+	msg := MessageItem{TS: "1.0", UserID: "U1", UserName: "alice", Timestamp: "1:00 PM",
+		Text: "great :" + shortcode + ": idea"}
+	m := New([]MessageItem{msg}, "general")
+	m.SetEmojiContext(EmojiContext{PlaceCtx: emojiutil.PlaceContext{Fetcher: f}, Cells: 2, Customs: customs})
+	r := RenderMessage(msg, 60, m.renderContext(), RenderOptions{Avatar: "AVAV\nAVAV"})
+	w := WrapRows(msg, r, 60, NewWrapStyles(true, false))
+
+	want := ":" + shortcode + ":"
+	for _, sp := range w.ImageText {
+		if sp.Text == want {
+			return
+		}
+	}
+	t.Fatalf("ImageText = %+v, want a span with %q", w.ImageText, want)
+}

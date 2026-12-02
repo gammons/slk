@@ -60,7 +60,7 @@ func TestResolveInlineEmojiSixel(t *testing.T) {
 	m2, _ := sink.Place(url)
 
 	content := "hi " + m1 + " and " + m2 + "!"
-	out, images := resolveInlineEmojiSixel(content, sink, nil)
+	out, images := resolveInlineEmojiSixel(content, sink, nil, nil)
 	if containsInlineMarker(out) {
 		t.Fatalf("markers leaked into the content: %q", out)
 	}
@@ -84,7 +84,7 @@ func TestResolveInlineEmojiSixel_ColdReservesOnly(t *testing.T) {
 	sink := emojiutil.NewInlineSixel(emojiutil.PlaceContext{Fetcher: newFakePlaceFetcher()}, 2, imgpkg.ProtoSixel)
 	marker, _ := sink.Place(url)
 
-	out, images := resolveInlineEmojiSixel("a "+marker+" b", sink, nil)
+	out, images := resolveInlineEmojiSixel("a "+marker+" b", sink, nil, nil)
 	if out != "a    b" {
 		t.Errorf("resolved content = %q, want the marker as spaces", out)
 	}
@@ -234,7 +234,7 @@ func TestResolveInlineEmojiSixel_LiteralLeadRune(t *testing.T) {
 	sink := emojiutil.NewInlineSixel(emojiutil.PlaceContext{Fetcher: warmInlineFetcher(url)}, 2, imgpkg.ProtoSixel)
 	marker, _ := sink.Place(url)
 	literal := string(emojiutil.InlineMarkerLead())
-	out, images := resolveInlineEmojiSixel("a"+literal+"b "+marker, sink, nil)
+	out, images := resolveInlineEmojiSixel("a"+literal+"b "+marker, sink, nil, nil)
 
 	if !strings.ContainsRune(out, emojiutil.InlineMarkerLead()) {
 		t.Errorf("the literal rune was removed: %q", out)
@@ -262,7 +262,7 @@ func TestResolveInlineEmojiSixel_SplitMarker(t *testing.T) {
 	rs := []rune(m0)
 	content := "a " + string(rs[0]) + "\n" + string(rs[1]) + " b " + m1
 
-	out, images := resolveInlineEmojiSixel(content, sink, nil)
+	out, images := resolveInlineEmojiSixel(content, sink, nil, nil)
 	if containsInlineMarker(out) {
 		t.Errorf("marker runes leaked into the content: %q", out)
 	}
@@ -292,7 +292,7 @@ func TestResolveInlineEmojiSixel_SplitMarkerInQuote(t *testing.T) {
 	content := "a " + string(rs[0]) + "\n" +
 		"\x1b[38;5;245m┃\x1b[0m " + string(rs[1]) + " b " + m1
 
-	out, images := resolveInlineEmojiSixel(content, sink, nil)
+	out, images := resolveInlineEmojiSixel(content, sink, nil, nil)
 	if containsInlineMarker(out) {
 		t.Errorf("marker runes leaked into the quoted content: %q", out)
 	}
@@ -312,7 +312,7 @@ func TestResolveInlineEmojiSixel_TwoLiteralLeadRunes(t *testing.T) {
 	sink := emojiutil.NewInlineSixel(emojiutil.PlaceContext{Fetcher: warmInlineFetcher(url)}, 2, imgpkg.ProtoSixel)
 	marker, _ := sink.Place(url)
 	literal := string(emojiutil.InlineMarkerLead())
-	out, images := resolveInlineEmojiSixel("x"+literal+literal+" "+marker, sink, nil)
+	out, images := resolveInlineEmojiSixel("x"+literal+literal+" "+marker, sink, nil, nil)
 
 	if got := strings.Count(out, literal); got != 2 {
 		t.Errorf("literal runes kept = %d, want 2: %q", got, out)
@@ -360,11 +360,39 @@ func TestResolveInlineEmojiSixel_OneCell(t *testing.T) {
 	f.setPrerendered(emojiutil.EmojiCacheKey(url), goimage.Pt(1, 1), inlineTestRender())
 	sink := emojiutil.NewInlineSixel(emojiutil.PlaceContext{Fetcher: f}, 1, imgpkg.ProtoSixel)
 	marker, _ := sink.Place(url)
-	out, images := resolveInlineEmojiSixel("x"+marker+"y", sink, nil)
+	out, images := resolveInlineEmojiSixel("x"+marker+"y", sink, nil, nil)
 	if out != "x y" {
 		t.Errorf("resolved content = %q, want one blank cell", out)
 	}
 	if len(images) != 1 || images[0].width != 1 || images[0].col != 1 {
 		t.Fatalf("images = %+v, want one of width 1 at column 1", images)
 	}
+}
+
+// A custom emoji drawn as an inline sixel copies as its shortcode: the
+// renderer records the marker index's text and the wrap pass turns the
+// marker cells into a copy span.
+func TestRenderMessage_InlineEmojiCopiesAsShortcode(t *testing.T) {
+	enableInlineSixel(t)
+	const url = "https://emoji.slack-edge.com/T1/thanks/abc.png"
+	f := warmInlineFetcher(url)
+	renderer := imgrender.NewRenderer()
+	renderer.SetContext(imgrender.ImageContext{Protocol: imgpkg.ProtoSixel})
+	rc := &RenderContext{
+		Emoji: EmojiContext{
+			PlaceCtx: emojiutil.PlaceContext{Fetcher: f},
+			Cells:    2,
+			Customs:  map[string]string{"thanks-ty": url},
+		},
+		Images: renderer,
+	}
+	msg := MessageItem{TS: "1.0", UserID: "U1", UserName: "alice", Text: ":thanks-ty: thanks"}
+	out := RenderMessage(msg, 60, rc, RenderOptions{SixelRows: true})
+	w := WrapRows(msg, out, 60, NewWrapStyles(true, false))
+	for _, sp := range w.ImageText {
+		if sp.Text == ":thanks-ty:" {
+			return
+		}
+	}
+	t.Fatalf("ImageText = %+v, want a :thanks-ty: span", w.ImageText)
 }

@@ -3,6 +3,7 @@ package emoji
 import (
 	"bytes"
 	goimage "image"
+	"strings"
 	"sync/atomic"
 
 	imgpkg "github.com/gammons/slk/internal/image"
@@ -39,6 +40,33 @@ func InlineMarkerIndex(r rune) (int, bool) {
 		return 0, false
 	}
 	return i, true
+}
+
+// isInlineMarkerRune reports whether r is part of an inline sixel marker:
+// the lead rune, or an index rune.
+func isInlineMarkerRune(r rune) bool {
+	return r == inlineMarkerLead || (r >= inlineMarkerBase && r < inlineMarkerBase+inlineMarkerLimit)
+}
+
+// BlankInlineMarkers replaces every inline sixel marker rune in s with a
+// single space. A marker is the painter's bookkeeping for a custom emoji
+// drawn as a sixel; one rune is one cell, so the text keeps its width.
+// Plain text that leaves the frame (copy, selection) must not carry the
+// private-use runes.
+func BlankInlineMarkers(s string) string {
+	if !strings.ContainsFunc(s, isInlineMarkerRune) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if isInlineMarkerRune(r) {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // inlineMarker is the text a sink writes for image idx: cells wide.
