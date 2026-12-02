@@ -108,7 +108,11 @@ func render(blocks []Block, ctx Context, width int, inBody []bool) RenderResult 
 		case RichTextBlock:
 			if inBody != nil {
 				if s := RichTextToMrkdwn(v); s != "" {
-					out.Lines = append(out.Lines, renderTextLines(s, ctx, width)...)
+					if ctx.RenderBody != nil {
+						out.Lines = append(out.Lines, strings.Split(ctx.RenderBody(s, width), "\n")...)
+					} else {
+						out.Lines = append(out.Lines, renderTextLines(s, ctx, width)...)
+					}
 				}
 			}
 			continue

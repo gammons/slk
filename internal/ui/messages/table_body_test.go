@@ -9,7 +9,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/slack-go/slack"
 
+	"github.com/gammons/slk/internal/config"
 	"github.com/gammons/slk/internal/ui/messages/blockkit"
+	"github.com/gammons/slk/internal/ui/styles"
 )
 
 func richSection(s string) *slack.RichTextBlock {
@@ -223,6 +225,43 @@ func TestRenderMessage_RichTextAndTablesKeepBlockOrder(t *testing.T) {
 				prev = at
 			}
 		})
+	}
+}
+
+// Rich text drawn in place after a section renders as the body does: a
+// code line wider than the pane keeps its spaces (styled at the width,
+// not collapsed by WordWrap), and search matches are highlighted.
+func TestRenderMessage_InPlaceRichTextRendersLikeBody(t *testing.T) {
+	styles.Apply("dark", config.Theme{})
+	t.Cleanup(func() { styles.Apply("dark", config.Theme{}) })
+	code := "x  :=  1        // a comment that runs well past the pane width"
+	msg := MessageItem{
+		TS: "1.0", UserID: "U1", UserName: "bot", Timestamp: "3:40 PM",
+		Blocks: blockkit.Parse(slack.Blocks{BlockSet: []slack.Block{
+			slack.NewSectionBlock(slack.NewTextBlockObject("mrkdwn", "Heading", false, false), nil, nil),
+			slack.NewRichTextBlock("", &slack.RichTextPreformatted{
+				Type:     slack.RTEPreformatted,
+				Elements: []slack.RichTextSectionElement{slack.NewRichTextSectionTextElement(code, nil)},
+			}),
+			richSection("find the needle here"),
+		}}),
+	}
+	if in := blockkit.BodyBlocks(msg.Blocks); in[1] || in[2] {
+		t.Fatalf("BodyBlocks = %v; the rich_text must be drawn in place for this test", in)
+	}
+	m := New([]MessageItem{msg}, "general")
+	rc := m.renderContext()
+	rc.SearchTerms = []string{"needle"}
+	got := RenderMessage(msg, 40, rc, RenderOptions{}).Content
+	if plain := ansi.Strip(got); !strings.Contains(plain, "x  :=  1        //") {
+		t.Errorf("code lost its spacing:\n%s", plain)
+	}
+	hlStart, _, ok := SearchHighlightSGR()
+	if !ok {
+		t.Fatal("no search highlight SGR")
+	}
+	if !strings.Contains(got, hlStart+"needle") {
+		t.Errorf("search match not highlighted: %q", got)
 	}
 }
 

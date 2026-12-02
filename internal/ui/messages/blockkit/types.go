@@ -183,6 +183,13 @@ type Context struct {
 	// to width.
 	RenderCode func(code string, width int) string
 
+	// RenderBody renders mrkdwn the way the host renders the message
+	// body, wrapped to width: code blocks styled at that width, search
+	// matches highlighted. Render draws rich_text the body does not
+	// take (BodyBlocks) with it. When nil, RenderText and WrapText are
+	// used instead.
+	RenderBody func(s string, width int) string
+
 	// WrapText word-wraps an ANSI-styled string to the given display
 	// width. The host wires this to internal/ui/messages.WordWrap.
 	// When nil, text passes through unchanged.

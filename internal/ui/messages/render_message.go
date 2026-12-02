@@ -138,6 +138,21 @@ func BlockkitContext(msg MessageItem, rc *RenderContext, emojiFlushes *[]func(io
 		RenderPlainText: func(s string) string {
 			return renderEmojiWith(s, textOpts)
 		},
+		// Rich text Block Kit draws in place (after a section) renders
+		// as the body does: code blocks styled at the width (WordWrap
+		// would otherwise collapse their spaces) and search matches
+		// highlighted.
+		RenderBody: func(s string, width int) string {
+			opts := textOpts
+			opts.Width = width
+			out := RenderSlackMarkdownWith(s, opts)
+			if len(rc.SearchTerms) > 0 {
+				if hlStart, hlEnd, ok := SearchHighlightSGR(); ok {
+					out = HighlightSearchTerms(out, rc.SearchTerms, hlStart, hlEnd)
+				}
+			}
+			return WordWrap(out, width)
+		},
 		WrapText: WordWrap,
 		SendMsg: func(v any) {
 			// tea.Msg is interface{}, so any non-nil v satisfies the inner
