@@ -46,7 +46,7 @@ func TestCmdDrafts_OpensAndReloads(t *testing.T) {
 	}
 	v := ansi.Strip(a.draftList.View(a.width, a.height))
 	// Dr3 is saved but has no recipient: its label says so, no marker.
-	for _, want := range []string{"hello there", "5m", "2h", "scheduled Dec 1 9:00 AM", "(no recipient)"} {
+	for _, want := range []string{"hello there", "5m ago", "2h ago", "scheduled Dec 1 9:00 AM", "(no recipient)"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("list lacks %q", want)
 		}

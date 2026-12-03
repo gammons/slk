@@ -2,7 +2,6 @@ package threadsview
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/gammons/slk/internal/cache"
@@ -45,28 +44,8 @@ func referenceView(m *Model, height, width int) string {
 		// Not under test here: these branches don't depend on windowing.
 		panic("referenceView: only covers the non-empty, no-banner body")
 	}
-	lay := m.prepareLayout(width)
-	separator := blankLine(width)
-	var lines []string
-	for i, s := range m.summaries {
-		if i > 0 {
-			lines = append(lines, separator)
-		}
-		lines = append(lines, m.renderCard(s, width, i == m.selected)...)
-	}
-	if len(lines) != lay.total {
-		panic(fmt.Sprintf("layout total %d != rendered lines %d", lay.total, len(lines)))
-	}
-	m.placeViewport(height, lay)
-	end := m.yOffset + height
-	if end > len(lines) {
-		end = len(lines)
-	}
-	visible := append([]string(nil), lines[m.yOffset:end]...)
-	for len(visible) < height {
-		visible = append(visible, blankLine(width))
-	}
-	return strings.Join(visible, "\n")
+	m.bind()
+	return m.rows.Reference(height, width, m.selected, m.focused)
 }
 
 // TestView_MatchesUnwindowedReference drives two identical models through
@@ -119,8 +98,8 @@ func TestView_MatchesUnwindowedReference(t *testing.T) {
 						if g != w {
 							t.Fatalf("after %q: View differs from reference\n got: %q\nwant: %q", o.name, g, w)
 						}
-						if got.yOffset != want.yOffset {
-							t.Fatalf("after %q: yOffset = %d, reference %d", o.name, got.yOffset, want.yOffset)
+						if got.rows.Offset() != want.rows.Offset() {
+							t.Fatalf("after %q: yOffset = %d, reference %d", o.name, got.rows.Offset(), want.rows.Offset())
 						}
 					}
 				})

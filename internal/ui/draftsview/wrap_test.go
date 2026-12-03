@@ -23,22 +23,28 @@ func plainLines(view string) []string {
 	return strings.Split(ansi.Strip(view), "\n")
 }
 
-func TestView_ShortPreviewStaysOnTheHeaderLine(t *testing.T) {
+func TestView_ShortPreviewIsACardLikeThreads(t *testing.T) {
 	m := New()
 	m.SetFocused(true)
 	m.SetRows([]draftlist.Row{
-		{Destination: "#general", Age: "5m", Preview: "hello there"},
-		{Destination: "#random", Age: "2h", Marker: "saved", Preview: "later"},
+		{Destination: "#general", Age: "5m ago", Preview: "hello there"},
+		{Destination: "#random", Age: "2h ago", Marker: "saved", Preview: "later"},
 	})
-	lines := plainLines(m.View(6, 60))
-	if !strings.Contains(lines[0], "#general") || !strings.Contains(lines[0], "5m") || !strings.Contains(lines[0], "hello there") {
-		t.Fatalf("short draft = %q, want destination, age, and preview on one line", lines[0])
+	lines := plainLines(m.View(8, 60))
+	if !strings.Contains(lines[0], "#general") || !strings.Contains(lines[0], "5m ago") {
+		t.Fatalf("header = %q, want the recipient and relative time", lines[0])
 	}
-	if strings.Contains(lines[0], ">") {
-		t.Fatalf("short draft grew a quote marker: %q", lines[0])
+	if strings.Contains(lines[0], "hello there") || strings.Contains(lines[0], ">") {
+		t.Fatalf("header swallowed the preview or kept a quote marker: %q", lines[0])
 	}
-	if strings.Contains(lines[1], ">") || !strings.Contains(lines[1], "#random") {
-		t.Fatalf("second short draft = %q, want it on the next line", lines[1])
+	if !strings.Contains(lines[1], "hello there") || strings.Contains(lines[1], ">") {
+		t.Fatalf("body = %q, want the draft text with no > prefix", lines[1])
+	}
+	if strings.TrimSpace(strings.TrimPrefix(lines[2], "▌")) != "" {
+		t.Fatalf("line between cards = %q, want a blank separator", lines[2])
+	}
+	if !strings.Contains(lines[3], "#random") || !strings.Contains(lines[3], "[saved]") {
+		t.Fatalf("next card = %q, want #random after the blank line", lines[3])
 	}
 }
 
@@ -91,8 +97,8 @@ func TestView_ResizeRewraps(t *testing.T) {
 	m := New()
 	m.SetRows([]draftlist.Row{{Destination: "#general", Age: "5m", Preview: longPreview(8)}})
 	wide := plainLines(m.View(8, 80))
-	if !strings.Contains(wide[0], "wxxxa") {
-		t.Fatalf("wide row did not keep the preview on the header: %q", wide[0])
+	if strings.Contains(wide[0], "wxxxa") || !strings.Contains(wide[1], "wxxxa") {
+		t.Fatalf("wide card header %q body %q, want the preview under the header", wide[0], wide[1])
 	}
 	narrow := plainLines(m.View(8, 24))
 	if strings.Contains(narrow[0], "wxxxa") {
@@ -135,7 +141,7 @@ func TestView_ScrollThenMoveKeepsSelection(t *testing.T) {
 	if i, _ := m.Selected(); i != 0 {
 		t.Fatalf("scroll moved selection to %d", i)
 	}
-	if m.yOffset == 0 {
+	if m.list.Offset() == 0 {
 		t.Fatal("ScrollDown left the viewport at the top")
 	}
 	m.MoveDown()
@@ -144,13 +150,13 @@ func TestView_ScrollThenMoveKeepsSelection(t *testing.T) {
 	if !strings.Contains(back, "ch-c") {
 		t.Fatalf("selection move did not bring the tall row back:\n%s", back)
 	}
-	start := m.laid.starts[2]
-	end := start + m.laid.heights[2]
-	if start < m.yOffset {
-		t.Fatalf("selected start %d is above yOffset %d", start, m.yOffset)
+	start := m.list.Start(2)
+	end := start + m.list.Height(2)
+	if start < m.list.Offset() {
+		t.Fatalf("selected start %d is above yOffset %d", start, m.list.Offset())
 	}
-	if m.laid.heights[2] <= 8 && end > m.yOffset+8 {
-		t.Fatalf("selected row [%d,%d) does not fit in the viewport at %d", start, end, m.yOffset)
+	if m.list.Height(2) <= 8 && end > m.list.Offset()+8 {
+		t.Fatalf("selected row [%d,%d) does not fit in the viewport at %d", start, end, m.list.Offset())
 	}
 }
 
@@ -191,19 +197,26 @@ func TestClickAt_WrappedPreviewLine(t *testing.T) {
 func TestRenderRow_SelectionHighlightCoversWrappedLines(t *testing.T) {
 	m := New()
 	m.SetFocused(true)
-	r := draftlist.Row{Destination: "#general", Age: "5m", Preview: longPreview(20)}
-	on := m.renderRow(r, 28, true)
-	off := m.renderRow(r, 28, false)
-	if len(on) < 3 || len(on) != len(off) {
-		t.Fatalf("wrapped row lines selected=%d unselected=%d", len(on), len(off))
+	m.SetRows([]draftlist.Row{{Destination: "#general", Age: "5m ago", Preview: longPreview(20)}})
+	on := ansi.Strip(m.View(12, 28))
+	m.SetFocused(false)
+	// A focused and unfocused selection both cover every content line.
+	lines := strings.Split(on, "\n")
+	content := 0
+	for _, ln := range lines {
+		if strings.TrimSpace(strings.TrimPrefix(ln, "▌")) == "" {
+			break
+		}
+		content++
+		if !strings.Contains(ln, "▌") {
+			t.Fatalf("selected line has no ▌ bar: %q", ln)
+		}
+		if strings.Contains(ln, ">") {
+			t.Fatalf("draft preview still has a quote marker: %q", ln)
+		}
 	}
-	for i := range on {
-		if on[i] == off[i] {
-			t.Fatalf("line %d is identical with and without selection", i)
-		}
-		if !strings.Contains(ansi.Strip(on[i]), "▌") {
-			t.Fatalf("selected line %d has no ▌ bar: %q", i, ansi.Strip(on[i]))
-		}
+	if content < 3 {
+		t.Fatalf("wrapped card has %d content lines:\n%s", content, on)
 	}
 }
 

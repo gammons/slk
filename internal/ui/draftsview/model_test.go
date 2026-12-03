@@ -39,9 +39,16 @@ func TestView_ShowsTheRowAndTheSelectionBar(t *testing.T) {
 	if i, ok := m.Selected(); !ok || i != 1 {
 		t.Fatalf("Selected = %d %v, want 1", i, ok)
 	}
-	second := strings.Split(ansi.Strip(m.View(6, 60)), "\n")[1]
-	if !strings.Contains(second, "#random") || !strings.Contains(second, "[saved]") {
-		t.Fatalf("second row = %q, want #random and its marker", second)
+	lines := strings.Split(ansi.Strip(m.View(8, 60)), "\n")
+	var random string
+	for _, ln := range lines {
+		if strings.Contains(ln, "#random") {
+			random = ln
+			break
+		}
+	}
+	if !strings.Contains(random, "[saved]") {
+		t.Fatalf("second card header = %q, want #random and its marker\n%s", random, strings.Join(lines, "\n"))
 	}
 }
 

@@ -182,7 +182,7 @@ func TestView_ScrollThenMoveKeepsSelection(t *testing.T) {
 		t.Fatalf("scroll moved selection to %d", m.SelectedIndex())
 	}
 	scrolled := m.View(8, 30)
-	if m.yOffset == 0 {
+	if m.rows.Offset() == 0 {
 		t.Fatal("ScrollDown left the viewport at the top")
 	}
 	// A pure scroll may move the selection off screen. The next move
@@ -193,13 +193,13 @@ func TestView_ScrollThenMoveKeepsSelection(t *testing.T) {
 	if !strings.Contains(back, "ch-c") {
 		t.Fatalf("selection move did not bring the tall card back:\nscroll was:\n%s\n\nnow:\n%s", ansi.Strip(scrolled), back)
 	}
-	start := m.cards.starts[m.selected]
-	end := start + m.cards.heights[m.selected]
-	if start < m.yOffset {
-		t.Fatalf("selected start %d is above yOffset %d", start, m.yOffset)
+	start := m.rows.Start(m.selected)
+	end := start + m.rows.Height(m.selected)
+	if start < m.rows.Offset() {
+		t.Fatalf("selected start %d is above yOffset %d", start, m.rows.Offset())
 	}
-	if m.cards.heights[m.selected] <= 8 && end > m.yOffset+8 {
-		t.Fatalf("selected card [%d,%d) does not fit in the viewport at %d", start, end, m.yOffset)
+	if m.rows.Height(m.selected) <= 8 && end > m.rows.Offset()+8 {
+		t.Fatalf("selected card [%d,%d) does not fit in the viewport at %d", start, end, m.rows.Offset())
 	}
 }
 
@@ -210,25 +210,24 @@ func TestClickAt_WrappedLinesAndSeparator(t *testing.T) {
 		summary("second", "short"),
 	})
 	_ = m.View(20, 28)
-	lay := m.cards
-	if lay.heights[0] <= cardContentLines {
-		t.Fatalf("first card height %d, want a wrapped preview", lay.heights[0])
+	if m.rows.Height(0) <= cardContentLines {
+		t.Fatalf("first card height %d, want a wrapped preview", m.rows.Height(0))
 	}
-	if !m.ClickAt(lay.starts[0] + lay.heights[0] - 1) {
+	if !m.ClickAt(m.rows.Start(0) + m.rows.Height(0) - 1) {
 		t.Fatal("click on the last line of a wrapped card missed")
 	}
 	if m.SelectedIndex() != 0 {
 		t.Fatalf("footer click selected %d", m.SelectedIndex())
 	}
-	mid := lay.starts[0] + 2 // a continuation of the preview
+	mid := m.rows.Start(0) + 2 // a continuation of the preview
 	if !m.ClickAt(mid) {
 		t.Fatal("click on a wrapped preview line missed")
 	}
-	sep := lay.starts[0] + lay.heights[0]
+	sep := m.rows.Start(0) + m.rows.Height(0)
 	if m.ClickAt(sep) {
 		t.Fatal("click on the separator between variable-height cards hit")
 	}
-	if !m.ClickAt(lay.starts[1]) {
+	if !m.ClickAt(m.rows.Start(1)) {
 		t.Fatal("click on the next card missed")
 	}
 	if m.SelectedIndex() != 1 {
@@ -270,8 +269,8 @@ func TestPatchUserName_BareUserLinkRemeasures(t *testing.T) {
 	m := New(nil, "USELF")
 	m.SetSummaries([]cache.ThreadSummary{summary("general", "hello <slack://user?id=U9>")})
 	_ = m.View(8, 24)
-	if m.cards.heights[0] != cardContentLines {
-		t.Fatalf("unresolved id height %d, want one preview line", m.cards.heights[0])
+	if m.rows.Height(0) != cardContentLines {
+		t.Fatalf("unresolved id height %d, want one preview line", m.rows.Height(0))
 	}
 	gen := m.layoutGen
 	m.PatchUserName("U9", "supercalifragilistic")
@@ -282,8 +281,8 @@ func TestPatchUserName_BareUserLinkRemeasures(t *testing.T) {
 	if !strings.Contains(out, "supercalifragilistic") {
 		t.Fatalf("resolved name missing:\n%s", out)
 	}
-	if m.cards.heights[0] <= cardContentLines {
-		t.Fatalf("height %d, the longer name should wrap the preview", m.cards.heights[0])
+	if m.rows.Height(0) <= cardContentLines {
+		t.Fatalf("height %d, the longer name should wrap the preview", m.rows.Height(0))
 	}
 }
 
@@ -306,9 +305,9 @@ func TestPreviewLines_FollowTheme(t *testing.T) {
 	t.Cleanup(func() { styles.Apply("dark", config.Theme{}) })
 	m := New(nil, "USELF")
 	s := summary("general", "hello `code` and *bold words here*")
-	before := strings.Join(m.previewLines(s, 24), "\n")
+	before := m.styledBody(s)
 	styles.Apply("light", config.Theme{})
-	after := strings.Join(m.previewLines(s, 24), "\n")
+	after := m.styledBody(s)
 	if after == before {
 		t.Fatal("preview kept the previous theme's colors")
 	}
