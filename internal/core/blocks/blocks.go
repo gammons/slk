@@ -93,6 +93,21 @@ type UnknownBlock struct {
 
 func (b UnknownBlock) blockType() string { return b.Type }
 
+// TableBlock is the Slack `table` block, which Slack also produces
+// when a `markdown` block contains a Markdown table. Rows holds each
+// cell's plain text, row 0 being the header; Align holds each column's
+// "left" / "center" / "right" (missing or "" means left). When it is
+// in the message's leading run of rich_text and table blocks, it
+// renders, like RichTextBlock, through the host body, keeping its place
+// among the rich_text; otherwise blockkit.Render draws it in place (see
+// blockkit.BodyBlocks).
+type TableBlock struct {
+	Rows  [][]string
+	Align []string
+}
+
+func (TableBlock) blockType() string { return "table" }
+
 // RichTextBlock is the Slack `rich_text` block: an ordered list of
 // rich_text_section / rich_text_list / rich_text_preformatted /
 // rich_text_quote elements that together describe a fully-styled

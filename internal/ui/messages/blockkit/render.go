@@ -22,12 +22,101 @@ const narrowBreakpoint = 60
 // Render produces a RenderResult for a slice of blocks at the given
 // content width. Width is the available content width AFTER the
 // caller has subtracted avatar gutter and border columns.
+//
+// The rich_text and table blocks the host draws in the message body
+// (BodyBlocks) are skipped; every other one is drawn here, in its
+// place among the other blocks.
 func Render(blocks []Block, ctx Context, width int) RenderResult {
+	return render(blocks, ctx, width, BodyBlocks(blocks))
+}
+
+// HostBody reports whether the host draws a message body row for
+// blocks: they start with a non-empty rich_text or table block (see
+// BodyBlocks), or they render nothing in place of the body
+// (RendersBody), so the text fallback keeps its row.
+func HostBody(blocks []Block) bool {
+	for _, b := range blocks {
+		if !bodyBlock(b) {
+			break
+		}
+		if hasContent(b) {
+			return true
+		}
+	}
+	return !RendersBody(blocks)
+}
+
+// BodyBlocks reports, for each block, whether the host draws it in the
+// message body row rather than Render drawing it in place. The body
+// takes the leading run of rich_text and table blocks, and only when
+// the host draws a body (HostBody). The body is drawn above every
+// other block, so a rich_text or table block after the first other
+// block (a section, say) is drawn in place to keep its order. The body
+// and Render both read this, so each block is drawn exactly once.
+func BodyBlocks(blocks []Block) []bool {
+	in := make([]bool, len(blocks))
+	if !HostBody(blocks) {
+		return in
+	}
+	for i, b := range blocks {
+		if !bodyBlock(b) {
+			break
+		}
+		in[i] = true
+	}
+	return in
+}
+
+// bodyBlock reports whether b is a kind the message body can draw.
+func bodyBlock(b Block) bool {
+	switch b.(type) {
+	case RichTextBlock, TableBlock:
+		return true
+	}
+	return false
+}
+
+// hasContent reports whether a rich_text or table block draws anything.
+func hasContent(b Block) bool {
+	switch v := b.(type) {
+	case RichTextBlock:
+		return RichTextToMrkdwn(v) != ""
+	case TableBlock:
+		return TableToText(v) != ""
+	}
+	return false
+}
+
+// render is Render with the body decision made by the caller: the
+// blocks marked in inBody are left to the host body. Blocks nested in a
+// legacy attachment have no host body, so their caller passes nil:
+// every table is drawn here and rich_text is left to the attachment's
+// text (legacyAttachmentText).
+func render(blocks []Block, ctx Context, width int, inBody []bool) RenderResult {
 	if len(blocks) == 0 || width <= 0 {
 		return RenderResult{}
 	}
 	var out RenderResult
-	for _, b := range blocks {
+	for i, b := range blocks {
+		if inBody != nil && inBody[i] {
+			continue
+		}
+		switch v := b.(type) {
+		case TableBlock:
+			appendTable(&out, v, ctx, width)
+			continue
+		case RichTextBlock:
+			if inBody != nil {
+				if s := RichTextToMrkdwn(v); s != "" {
+					if ctx.RenderBody != nil {
+						out.Lines = append(out.Lines, strings.Split(ctx.RenderBody(s, width), "\n")...)
+					} else {
+						out.Lines = append(out.Lines, renderTextLines(s, ctx, width)...)
+					}
+				}
+			}
+			continue
+		}
 		appendBlock(&out, b, ctx, width, true)
 	}
 	out.Height = len(out.Lines)
@@ -35,8 +124,9 @@ func Render(blocks []Block, ctx Context, width int) RenderResult {
 }
 
 // RendersBody reports whether blocks render content in place of the
-// message text fallback. RichTextBlock renders through the host body
-// row, UnknownBlock renders only a compatibility marker, and a lone
+// message text fallback. A non-empty rich_text or table block counts:
+// HostBody asks only once the body holds none, so Render draws it in
+// place. UnknownBlock renders only a compatibility marker, and a lone
 // DividerBlock does not carry the author's body; none suppress text.
 // Empty blocks likewise preserve the fallback rather than blanking the
 // message.
@@ -69,6 +159,10 @@ func RendersBody(blocks []Block) bool {
 			if v.Label != "" || v.Placeholder != "" || v.Value != "" {
 				return true
 			}
+		case RichTextBlock, TableBlock:
+			if hasContent(v) {
+				return true
+			}
 		}
 	}
 	return false
@@ -97,12 +191,9 @@ func appendBlock(out *RenderResult, b Block, ctx Context, width int, recordHits 
 		appendInput(out, v, ctx, width)
 	case ImageBlock:
 		appendImageBlock(out, v, ctx, width)
-	case RichTextBlock:
-		// rich_text content is rendered through Message.Text by the
-		// host (after RichTextToMrkdwn reconstructs the newline
-		// structure that Slack's text fallback strips), so the
-		// block renderer itself emits zero lines to avoid
-		// double-rendering.
+	case RichTextBlock, TableBlock:
+		// render decides these: the host body draws the leading ones
+		// (BodyBlocks) and render draws the rest in place.
 		return
 	case UnknownBlock:
 		out.Lines = append(out.Lines, renderUnsupported(v.Type, width))

@@ -193,7 +193,7 @@ func TestMessageLinks(t *testing.T) {
 			want: []Link{{URL: "https://example.com/body", Label: "body label"}},
 		},
 		{
-			name: "section drawn after the rich_text body: body link comes first and wins dedup",
+			name: "rich_text after a section is drawn in place below it: section link comes first and wins dedup",
 			msg: MessageItem{Blocks: []blocks.Block{
 				blocks.SectionBlock{Text: "<https://example.com/same|section label>"},
 				blocks.RichTextBlock{Elements: []slack.RichTextElement{
@@ -204,7 +204,7 @@ func TestMessageLinks(t *testing.T) {
 					}},
 				}},
 			}},
-			want: []Link{{URL: "https://example.com/same", Label: "body label"}},
+			want: []Link{{URL: "https://example.com/same", Label: "section label"}},
 		},
 		{
 			name: "blocks carry the body: msg.Text fallback links are not drawn, skipped",
@@ -243,7 +243,7 @@ func TestMessageLinks(t *testing.T) {
 			want: nil,
 		},
 		{
-			name: "top-level rich_text: only the first non-empty block renders, later links invisible",
+			name: "top-level rich_text: the leading block renders in the body row, the one after the section in place below it",
 			msg: MessageItem{Blocks: []blocks.Block{
 				blocks.RichTextBlock{Elements: []slack.RichTextElement{
 					&slack.RichTextSection{Elements: []slack.RichTextSectionElement{
@@ -264,6 +264,7 @@ func TestMessageLinks(t *testing.T) {
 			want: []Link{
 				{URL: "https://example.com/first", Label: "first"},
 				{URL: "https://example.com/section", Label: "section"},
+				{URL: "https://example.com/second", Label: "second"},
 			},
 		},
 		{
