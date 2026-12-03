@@ -129,8 +129,17 @@ func EmojiCacheKey(url string) string {
 // completion, dispatches EmojiImageReadyMsg{URL: url} via
 // ctx.SendMsg.
 func Place(ctx PlaceContext, url string, cells int) (string, func(io.Writer) error, bool) {
+	placement, flush, _, ok := PlaceWithID(ctx, url, cells)
+	return placement, flush, ok
+}
+
+// PlaceWithID is Place returning the kitty image ID the placement names
+// (0 when it placed no kitty placeholder: a sixel fallback or a cold
+// reservation). The ID lets a caller record the emoji's text form for
+// copied selections.
+func PlaceWithID(ctx PlaceContext, url string, cells int) (string, func(io.Writer) error, uint32, bool) {
 	if url == "" || ctx.Fetcher == nil || cells < 1 {
-		return "", nil, false
+		return "", nil, 0, false
 	}
 
 	// Negative-cache short-circuit. If this URL's fetch has failed earlier
@@ -138,7 +147,7 @@ func Place(ctx PlaceContext, url string, cells int) (string, func(io.Writer) err
 	// asset), bail out so the caller falls back to the legacy glyph/text
 	// rendering instead of showing a blank cold-cache reservation forever.
 	if isEmojiURLFailed(url) {
-		return "", nil, false
+		return "", nil, 0, false
 	}
 
 	target := goimage.Pt(cells, 1)
@@ -149,7 +158,7 @@ func Place(ctx PlaceContext, url string, cells int) (string, func(io.Writer) err
 	// off the UI thread when the fetch completed.
 	if r, ok := ctx.Fetcher.Prerendered(key, target, imgpkg.ProtoKitty); ok {
 		if len(r.Lines) > 0 {
-			return r.Lines[0], r.OnFlush, true
+			return r.Lines[0], r.OnFlush, r.ID, true
 		}
 	}
 
@@ -158,7 +167,7 @@ func Place(ctx PlaceContext, url string, cells int) (string, func(io.Writer) err
 	// thumbnail the selector can put inline in a text row.
 	if r, ok := ctx.Fetcher.Prerendered(key, target, imgpkg.ProtoSixel); ok {
 		if len(r.Fallback) > 0 && r.Fallback[0] != "" {
-			return r.Fallback[0], nil, true
+			return r.Fallback[0], nil, 0, true
 		}
 	}
 
@@ -168,7 +177,60 @@ func Place(ctx PlaceContext, url string, cells int) (string, func(io.Writer) err
 	// the warm and cold output, so the eventual swap doesn't shift
 	// layout.
 	spawnEmojiFetch(ctx, key, url, target)
-	return strings.Repeat(" ", cells), nil, true
+	return strings.Repeat(" ", cells), nil, 0, true
+}
+
+// imageTexts maps a kitty image ID to the text a copied selection shows
+// in place of that image (":name:" for a custom emoji, the glyph for a
+// standard one). The image ID is encoded in the placeholder cell's
+// foreground and is stable per (URL, cells); it is never reused, so a
+// session-wide map is safe. Populated when an emoji is placed, so only
+// images that were actually drawn have an entry.
+var imageTexts sync.Map
+
+// RegisterImageText records the text form of a placed kitty image.
+func RegisterImageText(id uint32, text string) {
+	if id == 0 || text == "" {
+		return
+	}
+	imageTexts.Store(id, text)
+}
+
+// ImageText returns the recorded text form of a placed kitty image.
+func ImageText(id uint32) (string, bool) {
+	v, ok := imageTexts.Load(id)
+	if !ok {
+		return "", false
+	}
+	return v.(string), true
+}
+
+// HasImageTexts reports whether any placed image has a text form. The
+// plain mirror only pays for locating placeholders when one can.
+func HasImageTexts() bool {
+	found := false
+	imageTexts.Range(func(_, _ any) bool {
+		found = true
+		return false
+	})
+	return found
+}
+
+// shortcodeText is the text a copied selection shows for the emoji a
+// shortcode names: ":name:" for a workspace custom emoji (including an
+// alias, which is spelled as typed), else the Unicode glyph, falling
+// back to the shortcode.
+func shortcodeText(name string, customs map[string]string) string {
+	if _, custom := customs[name]; custom {
+		return ":" + name + ":"
+	}
+	if g, ok := ShortcodeGlyph(name); ok {
+		return g
+	}
+	if rs, ok := CodepointsFromName(name); ok {
+		return string(rs)
+	}
+	return ":" + name + ":"
 }
 
 // PlaceShortcode places the emoji a Slack shortcode names (no colons,
@@ -187,7 +249,11 @@ func PlaceShortcode(ctx PlaceContext, name string, customs map[string]string, ce
 	if !ok {
 		return "", nil, false
 	}
-	return Place(ctx, url, cells)
+	placement, flush, id, ok := PlaceWithID(ctx, url, cells)
+	if ok {
+		RegisterImageText(id, shortcodeText(name, customs))
+	}
+	return placement, flush, ok
 }
 
 // spawnEmojiFetch starts (at most) one fetch goroutine per URL. On

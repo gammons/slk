@@ -146,7 +146,16 @@ func (m *Model) SelectionText() string {
 			if abs == hiLine {
 				to = hiCol
 			}
-			b.WriteString(strings.TrimRight(SliceColumns(plain, from, to), " "))
+			// Rows start with a gutter that holds no text (the avatar);
+			// a copy starts at the content, so a selection that begins
+			// in the gutter still yields the message text.
+			if e.ContentCol > from {
+				from = e.ContentCol
+			}
+			if to < from {
+				to = from
+			}
+			b.WriteString(selectedRowText(e, j, plain, from, to))
 			if abs != hiLine {
 				b.WriteByte('\n')
 			}
@@ -290,4 +299,42 @@ func (m *Model) Resolve(a selection.Anchor) (abs, col int, ok bool) {
 		return 0, 0, false
 	}
 	return m.offsets[i] + a.Line, a.Col, true
+}
+
+// selectedRowText returns the copy text of one row between display
+// columns from and to. Image cell runs with a known text form (an emoji
+// drawn as an image) are replaced by that text wherever the selection
+// touches them, so the copy says ":cat:" or the emoji's glyph instead of
+// blank image cells. The plain mirror itself stays column-aligned.
+func selectedRowText(e *Entry, row int, plain PlainLine, from, to int) string {
+	if len(e.ImageText) == 0 {
+		return strings.TrimRight(SliceColumns(plain, from, to), " ")
+	}
+	var b strings.Builder
+	b.Grow(to - from)
+	pos := from
+	for _, sp := range e.ImageText {
+		if sp.Row != row {
+			continue
+		}
+		if sp.Col >= to {
+			continue
+		}
+		end := sp.Col + sp.Cells
+		if end <= pos {
+			continue
+		}
+		if sp.Col > pos {
+			b.WriteString(SliceColumns(plain, pos, min(sp.Col, to)))
+		}
+		b.WriteString(sp.Text)
+		pos = max(pos, end)
+		if pos >= to {
+			break
+		}
+	}
+	if pos < to {
+		b.WriteString(SliceColumns(plain, pos, to))
+	}
+	return strings.TrimRight(b.String(), " ")
 }

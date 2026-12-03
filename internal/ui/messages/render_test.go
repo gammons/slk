@@ -828,7 +828,7 @@ func TestRenderEmojiTokensInline_ImageModeOff(t *testing.T) {
 	}
 
 	var flushes []func(io.Writer) error
-	got := renderEmojiTokensInline(tokens, emojiutil.PlaceContext{}, 2, &flushes)
+	got := renderEmojiTokensInline(tokens, emojiutil.PlaceContext{}, 2, &flushes, nil)
 	want := "hi :thumbsup: bye"
 	if got != want {
 		t.Errorf("renderEmojiTokensInline image-off = %q, want %q", got, want)
@@ -854,7 +854,7 @@ func TestRenderEmojiTokensInline_ImageModeOn_ColdPath(t *testing.T) {
 	pctx := emojiutil.PlaceContext{Fetcher: ff, SendMsg: func(any) {}}
 
 	var flushes []func(io.Writer) error
-	got := renderEmojiTokensInline(tokens, pctx, 2, &flushes)
+	got := renderEmojiTokensInline(tokens, pctx, 2, &flushes, nil)
 	want := "hi   " // text + 2 spaces for cold-cache emoji
 	if got != want {
 		t.Errorf("renderEmojiTokensInline cold-path = %q, want %q", got, want)
@@ -883,7 +883,7 @@ func TestRenderEmojiTokensInline_ImageModeOn_WarmPath(t *testing.T) {
 	pctx := emojiutil.PlaceContext{Fetcher: ff}
 
 	var flushes []func(io.Writer) error
-	got := renderEmojiTokensInline(tokens, pctx, 2, &flushes)
+	got := renderEmojiTokensInline(tokens, pctx, 2, &flushes, nil)
 	want := "\U0010EEEE\U0010EEEE!"
 	if got != want {
 		t.Errorf("renderEmojiTokensInline warm = %q, want %q", got, want)
@@ -1179,5 +1179,18 @@ func TestEphemeralLabel(t *testing.T) {
 	m = New([]MessageItem{msg}, "general")
 	if out := ansi.Strip(m.View(20, 60)); strings.Contains(out, labelText) {
 		t.Errorf("regular message rendered the ephemeral label:\n%s", out)
+	}
+}
+
+// A standard Slack emoji copies as its glyph, a custom emoji as its
+// typed shortcode, even when the custom name shadows a standard one.
+func TestEmojiTokenText(t *testing.T) {
+	standard := emojiutil.Token{Text: ":thumbsup:", URL: "https://a.slack-edge.com/production-standard-emoji-assets/16.0/google-small/1f44d.png"}
+	if got := emojiTokenText(standard); got == "" || got == ":thumbsup:" {
+		t.Errorf("standard emoji text = %q, want a glyph", got)
+	}
+	custom := emojiutil.Token{Text: ":thumbsup:", URL: "https://emoji.slack-edge.com/T1/thumbsup/abc.png"}
+	if got := emojiTokenText(custom); got != ":thumbsup:" {
+		t.Errorf("custom emoji text = %q, want the shortcode", got)
 	}
 }
