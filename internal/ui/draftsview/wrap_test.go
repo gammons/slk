@@ -54,8 +54,11 @@ func TestView_LongPreviewWrapsUnderTheHeader(t *testing.T) {
 	if !strings.Contains(lines[0], "#general") || !strings.Contains(lines[0], "5m") {
 		t.Fatalf("header = %q, want the destination and age", lines[0])
 	}
-	if !strings.Contains(lines[1], "> ") || !strings.Contains(lines[1], "wxxxa") {
-		t.Fatalf("first preview = %q, want the > marker and the start of the text", lines[1])
+	if strings.Contains(lines[1], ">") {
+		t.Fatalf("preview kept a quote marker: %q", lines[1])
+	}
+	if !strings.Contains(lines[1], "wxxxa") {
+		t.Fatalf("first preview = %q, want the start of the text", lines[1])
 	}
 	// Quote lines then blank filler. The preview runs until a line with no words.
 	var quote []string
@@ -95,8 +98,8 @@ func TestView_ResizeRewraps(t *testing.T) {
 	if strings.Contains(narrow[0], "wxxxa") {
 		t.Fatalf("narrow header still holds the preview: %q", narrow[0])
 	}
-	if !strings.Contains(narrow[1], "> ") || !strings.Contains(narrow[1], "wxxxa") {
-		t.Fatalf("narrow preview = %q, want a wrapped quote line", narrow[1])
+	if strings.Contains(narrow[1], ">") || !strings.Contains(narrow[1], "wxxxa") {
+		t.Fatalf("narrow preview = %q, want the wrapped text without a quote marker", narrow[1])
 	}
 }
 
@@ -207,7 +210,7 @@ func TestRenderRow_SelectionHighlightCoversWrappedLines(t *testing.T) {
 func textColumn(line string) int {
 	line = strings.TrimPrefix(line, "▌")
 	i := 0
-	for i < len(line) && (line[i] == ' ' || line[i] == '>') {
+	for i < len(line) && line[i] == ' ' {
 		i++
 	}
 	return i

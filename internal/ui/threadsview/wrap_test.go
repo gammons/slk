@@ -50,8 +50,11 @@ func TestView_ShortPreviewStaysOneLine(t *testing.T) {
 	if foot != 2 {
 		t.Fatalf("footer on line %d, want 2 (header, one preview, footer):\n%s", foot, strings.Join(lines, "\n"))
 	}
-	if !strings.Contains(lines[1], "> hello world") {
-		t.Fatalf("preview line = %q, want the > marker and the full text", lines[1])
+	if !strings.Contains(lines[1], "hello world") {
+		t.Fatalf("preview line = %q, want the full text", lines[1])
+	}
+	if strings.Contains(lines[1], ">") {
+		t.Fatalf("preview kept a quote marker: %q", lines[1])
 	}
 	if strings.Contains(lines[1], "…") {
 		t.Fatalf("short preview was ellipsized: %q", lines[1])
@@ -68,13 +71,13 @@ func TestView_LongPreviewWrapsUpToTheCap(t *testing.T) {
 	if foot != 1+messages.QuotedPreviewLines {
 		t.Fatalf("footer on line %d, want %d wrapped preview lines:\n%s", foot, messages.QuotedPreviewLines, strings.Join(lines, "\n"))
 	}
-	if !strings.Contains(lines[1], "> ") {
-		t.Fatalf("first preview = %q, want the > marker", lines[1])
+	if strings.Contains(lines[1], ">") {
+		t.Fatalf("preview kept a quote marker: %q", lines[1])
 	}
 	if !strings.Contains(lines[1], "wxxxa") {
 		t.Fatalf("first preview dropped the start of the message: %q", lines[1])
 	}
-	// Continuation text starts in the same column as the text after "> ".
+	// The continuation starts in the same column as the first line of text.
 	if col := textColumn(lines[1]); col != textColumn(lines[2]) {
 		t.Fatalf("continuation column %d, first text column %d\n%s\n%s", textColumn(lines[2]), col, lines[1], lines[2])
 	}
@@ -251,12 +254,74 @@ func TestRenderCard_SelectionHighlightCoversWrappedLines(t *testing.T) {
 }
 
 // textColumn is the column where the preview words start, after the
-// border and the "> " marker or the continuation indent.
+// border and the shared indent.
 func textColumn(line string) int {
 	line = strings.TrimPrefix(line, "▌")
 	i := 0
-	for i < len(line) && (line[i] == ' ' || line[i] == '>') {
+	for i < len(line) && line[i] == ' ' {
 		i++
 	}
 	return i
+}
+
+func TestPatchUserName_BareUserLinkRemeasures(t *testing.T) {
+	m := New(nil, "USELF")
+	m.SetSummaries([]cache.ThreadSummary{summary("general", "hello <slack://user?id=U9>")})
+	_ = m.View(8, 24)
+	if m.cards.heights[0] != cardContentLines {
+		t.Fatalf("unresolved id height %d, want one preview line", m.cards.heights[0])
+	}
+	gen := m.layoutGen
+	m.PatchUserName("U9", "supercalifragilistic")
+	if m.layoutGen == gen {
+		t.Fatal("a bare slack://user link did not mark the preview stale")
+	}
+	out := ansi.Strip(m.View(8, 24))
+	if !strings.Contains(out, "supercalifragilistic") {
+		t.Fatalf("resolved name missing:\n%s", out)
+	}
+	if m.cards.heights[0] <= cardContentLines {
+		t.Fatalf("height %d, the longer name should wrap the preview", m.cards.heights[0])
+	}
+}
+
+func TestPatchUserName_LabeledUserLinkKeepsPreviewGeometry(t *testing.T) {
+	m := New(nil, "USELF")
+	m.SetSummaries([]cache.ThreadSummary{summary("general", "hello <slack://user?id=U9|@Ada>")})
+	_ = m.View(8, 40)
+	gen := m.layoutGen
+	m.PatchUserName("U9", "supercalifragilistic")
+	if m.layoutGen != gen {
+		t.Fatal("a labeled slack://user link changed the preview geometry")
+	}
+	if !strings.Contains(ansi.Strip(m.View(8, 40)), "@Ada") {
+		t.Fatal("the link label was replaced by the resolved name")
+	}
+}
+
+func TestPatchUserName_AuthorOnlyKeepsPreviewGeometry(t *testing.T) {
+	m := New(nil, "USELF")
+	m.SetSummaries([]cache.ThreadSummary{summary("general", "hello world")})
+	_ = m.View(8, 40)
+	gen := m.layoutGen
+	m.PatchUserName("U1", "a-very-long-author-name")
+	if m.layoutGen != gen {
+		t.Fatal("an author name changed the preview geometry")
+	}
+}
+
+func TestRenderCard_WrappedBoldSurvivesEachLine(t *testing.T) {
+	m := New(nil, "USELF")
+	s := summary("general", "*alpha beta gamma delta epsilon zeta*")
+	lines := m.renderCard(s, 22, false)
+	if len(lines) <= cardContentLines {
+		t.Fatalf("bold message did not wrap: %d lines", len(lines))
+	}
+	// Drop the header and the footer. Every preview line keeps bold,
+	// because each is drawn through its own style reset.
+	for i, ln := range lines[1 : len(lines)-1] {
+		if !strings.Contains(ln, "\x1b[1m") && !strings.Contains(ln, "\x1b[1;") {
+			t.Fatalf("preview line %d lost bold: %q", i, ln)
+		}
+	}
 }

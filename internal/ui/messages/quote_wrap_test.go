@@ -10,21 +10,21 @@ import (
 
 func TestWrapQuoted_ShortTextStaysOneLine(t *testing.T) {
 	got := WrapQuoted("hello world", 40, QuotedPreviewLines)
-	if len(got) != 1 || got[0] != QuotePrefix+"hello world" {
-		t.Fatalf("WrapQuoted = %#v, want one unwrapped %q line", got, QuotePrefix+"hello world")
+	if len(got) != 1 || got[0] != PreviewPad+"hello world" {
+		t.Fatalf("WrapQuoted = %#v, want one unwrapped %q line", got, PreviewPad+"hello world")
+	}
+	if strings.Contains(got[0], ">") {
+		t.Fatalf("preview kept a quote marker: %q", got[0])
 	}
 }
 
-func TestWrapQuoted_BreaksOnWordsAndIndentsContinuations(t *testing.T) {
-	// "  > " is 4 columns. text width at 12 is 8, so "alpha beta" (10)
-	// does not fit beside the marker and "beta" moves to the next line.
-	got := WrapQuoted("alpha beta", 12, QuotedPreviewLines)
-	want := []string{QuotePrefix + "alpha", QuoteIndent + "beta"}
+func TestWrapQuoted_BreaksOnWordsAndAlignsContinuations(t *testing.T) {
+	// PreviewPad is 2 columns. text width at 10 is 8, so "alpha beta"
+	// (10) wraps, and the continuation uses the same pad as the first line.
+	got := WrapQuoted("alpha beta", 10, QuotedPreviewLines)
+	want := []string{PreviewPad + "alpha", PreviewPad + "beta"}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("WrapQuoted = %#v, want %#v", got, want)
-	}
-	if lipgloss.Width(QuotePrefix) != lipgloss.Width(QuoteIndent) {
-		t.Fatalf("prefix width %d, indent width %d", lipgloss.Width(QuotePrefix), lipgloss.Width(QuoteIndent))
 	}
 }
 
@@ -36,8 +36,8 @@ func TestWrapQuoted_FoldsNewlines(t *testing.T) {
 }
 
 func TestWrapQuoted_CapsAndEllipsizes(t *testing.T) {
-	// text width 5: each of "one".."five" is its own line.
-	got := WrapQuoted("one two three four five", 9, 3)
+	// Pad is 2, so text width at 7 is 5: each of "one".."five" is its own line.
+	got := WrapQuoted("one two three four five", 7, 3)
 	if len(got) != 3 {
 		t.Fatalf("len = %d, want 3: %#v", len(got), got)
 	}
@@ -51,6 +51,9 @@ func TestWrapQuoted_CapsAndEllipsizes(t *testing.T) {
 	if !strings.Contains(got[0], "one") || !strings.Contains(got[1], "two") {
 		t.Fatalf("dropped the head of the message: %#v", got)
 	}
+	if strings.Contains(plain, ">") {
+		t.Fatalf("capped preview has a quote marker:\n%s", plain)
+	}
 }
 
 func TestWrapQuoted_WideCharactersStayWithinWidth(t *testing.T) {
@@ -58,7 +61,7 @@ func TestWrapQuoted_WideCharactersStayWithinWidth(t *testing.T) {
 	for _, text := range []string{
 		strings.Repeat("你", 20),
 		strings.Repeat("👍", 20),
-		"alpha " + strings.Repeat("你", 8) + " omega",
+		"alpha " + strings.Repeat("你", 20) + " omega",
 	} {
 		got := WrapQuoted(text, width, QuotedPreviewLines)
 		if len(got) == 0 || len(got) > QuotedPreviewLines {
@@ -70,7 +73,6 @@ func TestWrapQuoted_WideCharactersStayWithinWidth(t *testing.T) {
 			}
 		}
 		joined := ansi.Strip(strings.Join(got, ""))
-		// The cap cut this string; the last line has to say so.
 		if !strings.Contains(got[len(got)-1], "…") {
 			t.Fatalf("capped %q did not ellipsize: %#v", text, got)
 		}
@@ -82,13 +84,33 @@ func TestWrapQuoted_WideCharactersStayWithinWidth(t *testing.T) {
 
 func TestWrapQuoted_HardBreaksALongWord(t *testing.T) {
 	got := WrapQuoted("abcdefghij", 8, QuotedPreviewLines)
-	// text width is 4. The word cannot sit on one line unbroken.
+	// Pad is 2, so the text width is 6. The word cannot sit on one line.
 	if len(got) < 2 {
 		t.Fatalf("long word stayed on one line: %#v", got)
 	}
 	for _, line := range got {
 		if lipgloss.Width(line) > 8 {
 			t.Fatalf("line width %d: %q", lipgloss.Width(line), line)
+		}
+	}
+}
+
+func TestWrapQuoted_CarriesStyleOntoEachLine(t *testing.T) {
+	// A bold run that covers several words. WordWrap leaves the opener
+	// on the first word and the closer on the last; each continuation
+	// has to repeat the opener because the line is drawn on its own.
+	in := "\x1b[1malpha beta gamma delta\x1b[m"
+	got := WrapQuoted(in, 12, 4)
+	if len(got) < 2 {
+		t.Fatalf("expected a wrap, got %#v", got)
+	}
+	for i, line := range got {
+		if !strings.Contains(line, "\x1b[1m") {
+			t.Fatalf("line %d lost bold: %q\nall: %#v", i, line, got)
+		}
+		plain := ansi.Strip(line)
+		if strings.HasPrefix(strings.TrimPrefix(plain, PreviewPad), " ") {
+			t.Fatalf("line %d indents past the shared pad: %q", i, plain)
 		}
 	}
 }

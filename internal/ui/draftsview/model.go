@@ -6,7 +6,7 @@
 // Navigation matches the Threads view: j/k move the selection, paging
 // and the wheel scroll, and the selected row carries the ▌ bar. A
 // preview that fits stays on the header line. A longer one wraps under
-// it, up to messages.QuotedPreviewLines lines.
+// it, up to messages.QuotedPreviewLines lines, indented together.
 package draftsview
 
 import (
@@ -25,7 +25,7 @@ import (
 // rowLayout is the line geometry of the current rows at one width.
 // starts[i] is the absolute line of row i. heights[i] is that row's
 // line count: one when the preview fits beside the header, otherwise
-// the header plus up to messages.QuotedPreviewLines quote lines.
+// the header plus up to messages.QuotedPreviewLines preview lines.
 type rowLayout struct {
 	width   int
 	gen     int
@@ -359,9 +359,9 @@ func (m *Model) renderRow(r draftlist.Row, width int, selected bool) []string {
 
 // rowContent is the text lines of one draft. A preview that fits on the
 // header line stays there, so a short draft looks the way it did when
-// every row was one line. A longer preview wraps under the header with
-// the same "> " marker the Threads view uses. Selection changes colour,
-// not the line count.
+// every row was one line. A longer preview wraps under the header, each
+// line indented the same way as a thread preview. Selection changes
+// colour, not the line count.
 func (m *Model) rowContent(r draftlist.Row, contentWidth int, selected bool) []string {
 	dest := lipgloss.NewStyle().Foreground(styles.Primary).Bold(true)
 	muted := lipgloss.NewStyle().Foreground(styles.TextMuted)

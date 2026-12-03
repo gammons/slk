@@ -109,17 +109,17 @@ func messageShowsUser(msg MessageItem, userID string) bool {
 	needle := "<@" + userID
 	found := false
 	walkMessageText(msg, func(text string) {
-		if !found && (strings.Contains(text, needle) || namesDeepLink(text, "user", userID)) {
+		if !found && (strings.Contains(text, needle) || NamesDeepLink(text, "user", userID)) {
 			found = true
 		}
 	})
 	return found
 }
 
-// namesDeepLink reports whether text holds a bare slack:// link of kind
+// NamesDeepLink reports whether text holds a bare slack:// link of kind
 // to id: one with no label, so it draws a name from the maps. A
 // labeled link draws its label and never changes with a name.
-func namesDeepLink(text, kind, id string) bool {
+func NamesDeepLink(text, kind, id string) bool {
 	if !strings.Contains(text, "slack://") {
 		return false
 	}
@@ -141,7 +141,7 @@ func messageMentionsChannel(msg MessageItem, channelID string) bool {
 	needle := "<#" + channelID
 	found := false
 	walkMessageText(msg, func(text string) {
-		if !found && (strings.Contains(text, needle) || namesDeepLink(text, "channel", channelID)) {
+		if !found && (strings.Contains(text, needle) || NamesDeepLink(text, "channel", channelID)) {
 			found = true
 		}
 	})

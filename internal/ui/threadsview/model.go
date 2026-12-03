@@ -37,13 +37,28 @@ const (
 // starts[i] is the absolute line of card i. heights[i] is that card's
 // content lines (header, wrapped preview, footer) and does not include
 // the separator after it. total counts separators too, except there is
-// no separator after the last card.
+// no separator after the last card. gen and sums are the name-input and
+// summary-list generations the geometry was built from.
 type cardLayout struct {
 	width   int
 	gen     int
+	sums    int
 	starts  []int
 	heights []int
 	total   int
+}
+
+// previewID is one thread. measuredPreview is the wrapped parent text
+// for one width and one generation of the name maps.
+type previewID struct {
+	channel, ts string
+}
+
+type measuredPreview struct {
+	text  string
+	width int
+	names int
+	lines []string
 }
 
 // Local styles (kept package-private so we don't pollute the shared styles
@@ -125,11 +140,17 @@ type Model struct {
 	subscriptionsAvailable bool
 
 	// cards is the wrapped line geometry. It is stale when gen !=
-	// layoutGen. drawnWidth is the width of the last View; ClickAt
-	// maps a click through it.
+	// layoutGen or sums != sumGen. drawnWidth is the width of the last
+	// View; ClickAt maps a click through it.
+	//
+	// measured keeps a thread's wrapped preview across summary reloads.
+	// A reply changes the count and the footer, not the parent text, so
+	// the next frame reuses the lines and only rebuilds card positions.
 	cards      cardLayout
 	layoutGen  int
+	sumGen     int
 	drawnWidth int
+	measured   map[previewID]measuredPreview
 
 	version int64
 }
@@ -156,10 +177,10 @@ func (m *Model) Version() int64 { return m.version }
 
 func (m *Model) dirty() { m.version++ }
 
-// invalidateLayout drops the cached line geometry. The next View
-// re-wraps previews. Call it when anything the preview text depends on
-// changes; selection, focus, and unread do not, and a needless drop
-// would re-render every card.
+// invalidateLayout marks the name maps stale. Cached preview lines are
+// keyed by this generation, so the next layout remeasures them. A reply
+// does not call it: the parent text is unchanged, and only the card
+// positions are rebuilt.
 func (m *Model) invalidateLayout() { m.layoutGen++ }
 
 // SetUserNames replaces the user id -> display name map. No-op (no version
@@ -196,7 +217,11 @@ func (m *Model) PatchUserName(userID, displayName string) {
 	shown := false
 	mentioned := false
 	for _, s := range m.summaries {
-		if strings.Contains(s.ParentText, mention) {
+		// A <@id> mention and a bare slack://user link both draw the
+		// resolved name, so a longer name can change the wrap. A
+		// labeled link keeps its label. An author or replier name
+		// only changes the one-line header or footer.
+		if strings.Contains(s.ParentText, mention) || messages.NamesDeepLink(s.ParentText, "user", userID) {
 			mentioned = true
 			shown = true
 			break
@@ -208,9 +233,6 @@ func (m *Model) PatchUserName(userID, displayName string) {
 	if !shown {
 		return
 	}
-	// A resolved mention changes the preview's width, so the wrap
-	// has to be measured again. An author or replier name only
-	// changes the one-line header or footer.
 	if mentioned {
 		m.invalidateLayout()
 	}
@@ -325,7 +347,9 @@ func (m *Model) SetSummaries(s []core.ThreadSummary) {
 	m.selected = newSel
 	m.clampSelection()
 	m.hasSnapped = false // force re-snap on next render
-	m.invalidateLayout()
+	// Positions are rebuilt from the cached previews. The parent text
+	// did not change, so the lines are not measured again.
+	m.sumGen++
 	m.dirty()
 }
 
@@ -707,7 +731,7 @@ func (m *Model) prepareLayout(width int) cardLayout {
 // offsets. The result is cached, so a later View at the same width
 // renders only the cards in the viewport.
 func (m *Model) ensureLayout(width int) cardLayout {
-	if m.cards.width == width && m.cards.gen == m.layoutGen && m.cards.starts != nil {
+	if m.cards.width == width && m.cards.gen == m.layoutGen && m.cards.sums == m.sumGen && m.cards.starts != nil {
 		return m.cards
 	}
 	n := len(m.summaries)
@@ -724,7 +748,7 @@ func (m *Model) ensureLayout(width int) cardLayout {
 			total++ // separator
 		}
 	}
-	m.cards = cardLayout{width: width, gen: m.layoutGen, starts: starts, heights: heights, total: total}
+	m.cards = cardLayout{width: width, gen: m.layoutGen, sums: m.sumGen, starts: starts, heights: heights, total: total}
 	return m.cards
 }
 
@@ -831,14 +855,28 @@ func contentWidth(width int) int {
 	return 1
 }
 
-// previewLines is the wrapped "  > " body of a card, one display line
-// each, already within contentWidth. A missing parent is a single
-// placeholder line. The line count is what ensureLayout stores, so this
-// and renderCard stay the same length.
+// previewLines is the wrapped body of a card, one display line each,
+// already within contentWidth. A missing parent is a single placeholder
+// line. Lines are cached per thread, width, and name-map generation, so
+// a later frame that only changed a reply reuses them. The caller must
+// not write into the returned slice.
 func (m *Model) previewLines(s core.ThreadSummary, contentWidth int) []string {
+	if m.measured == nil {
+		m.measured = make(map[previewID]measuredPreview)
+	}
+	id := previewID{s.ChannelID, s.ThreadTS}
+	if e, ok := m.measured[id]; ok && e.text == s.ParentText && e.width == contentWidth && e.names == m.layoutGen {
+		return e.lines
+	}
+	lines := m.measurePreview(s, contentWidth)
+	m.measured[id] = measuredPreview{text: s.ParentText, width: contentWidth, names: m.layoutGen, lines: lines}
+	return lines
+}
+
+func (m *Model) measurePreview(s core.ThreadSummary, contentWidth int) []string {
 	if s.ParentText == "" && s.ParentUserID == "" {
 		body := mutedStyle().Render("(parent not loaded)")
-		return []string{clipToWidth(messages.QuotePrefix+body, contentWidth)}
+		return []string{clipToWidth(messages.PreviewPad+body, contentWidth)}
 	}
 	preview := messages.RenderSlackMarkdownWith(s.ParentText, messages.RenderSlackMarkdownOpts{
 		UserNames:    m.userNames,
@@ -901,11 +939,14 @@ func (m *Model) renderCard(s core.ThreadSummary, width int, selected bool) []str
 		// background escapes for the tint and put the tint back after
 		// every reset. The opaque card has the same gap (theme
 		// background), left as it is so the off path stays unchanged.
+		// The tinted copy is local: preview is the cached slice.
 		tint := messages.SelectionTintBgANSI(m.focused)
 		header = messages.ReapplyBgAfterResets(header, tint)
+		tinted := make([]string, len(preview))
 		for i, line := range preview {
-			preview[i] = messages.RepaintBgToSelectionTint(line, m.focused)
+			tinted[i] = messages.RepaintBgToSelectionTint(line, m.focused)
 		}
+		preview = tinted
 	}
 	out := make([]string, 0, len(preview)+2)
 	out = append(out, borderStyle.Render(fill.Render(header)))

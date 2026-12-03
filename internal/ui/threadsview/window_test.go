@@ -153,6 +153,30 @@ func TestView_CostIndependentOfListLength(t *testing.T) {
 	}
 }
 
+// A reply changes the footer, not the parent text. The next View must
+// reuse the measured previews, so a long list costs about the same as
+// one that just fills the screen.
+func TestView_ReplyUpdateDoesNotRemeasurePreviews(t *testing.T) {
+	const height, width = 119, 120
+	screenful := (height + 1) / cardStride
+	allocs := func(n int) float64 {
+		m := New(map[string]string{"U1": "alice", "U2": "bob"}, "USELF")
+		m.SetSummaries(manySummaries(n))
+		_ = m.View(height, width)
+		return testing.AllocsPerRun(3, func() {
+			next := append([]cache.ThreadSummary(nil), m.Summaries()...)
+			next[0].ReplyCount++
+			m.SetSummaries(next)
+			_ = m.View(height, width)
+		})
+	}
+	small, large := allocs(screenful), allocs(1000)
+	if large > 2*small {
+		t.Errorf("reply update of 1000 threads allocates %.0f, vs %.0f for a screenful (%d); want < 2x — previews are being measured again",
+			large, small, screenful)
+	}
+}
+
 // TestSetSummaries_IdenticalListDoesNotBumpVersion: the threads list is
 // reloaded on every thread reply and mark-read, usually unchanged. An
 // unconditional dirty() there forces a full panel re-render on each
