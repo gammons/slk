@@ -17,10 +17,11 @@ import (
 
 // Row is one draft as the dialog draws it.
 type Row struct {
+	ID          string // stable draft id; the card list caches the wrapped preview under it
 	Destination string // "#general", "#general › thread", "alice"
-	Age         string // "5m", "3h", "Jan 2"
+	Age         string // "5m ago", "3h ago", "8d ago"
 	Marker      string // hands-off kind: "scheduled …", "2 files", "saved"
-	Preview     string // one line of the draft's text
+	Preview     string // the draft's text
 }
 
 // Action is what a key asked of the highlighted row.

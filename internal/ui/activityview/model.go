@@ -16,13 +16,12 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/ui/cardlist"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/styles"
 )
@@ -913,30 +912,7 @@ func (m *Model) resolveUser(uid string) string {
 // formatRelTime parses a Slack-style "1700000000.000000" timestamp and
 // returns a coarse "Nm ago" / "Nh ago" / "Nd ago" string. Empty /
 // unparseable inputs return "".
-func formatRelTime(ts string) string {
-	if ts == "" {
-		return ""
-	}
-	secStr := ts
-	if dot := strings.IndexByte(ts, '.'); dot >= 0 {
-		secStr = ts[:dot]
-	}
-	sec, err := strconv.ParseInt(secStr, 10, 64)
-	if err != nil {
-		return ""
-	}
-	d := time.Since(time.Unix(sec, 0))
-	switch {
-	case d < time.Minute:
-		return "now"
-	case d < time.Hour:
-		return strconv.Itoa(int(d/time.Minute)) + "m ago"
-	case d < 24*time.Hour:
-		return strconv.Itoa(int(d/time.Hour)) + "h ago"
-	default:
-		return strconv.Itoa(int(d/(24*time.Hour))) + "d ago"
-	}
-}
+func formatRelTime(ts string) string { return cardlist.RelTimeTS(ts) }
 
 // clipToWidth cuts s to width display columns. ansi.Truncate keeps
 // escape sequences (SGR and OSC 8) whole, so a clipped card keeps its

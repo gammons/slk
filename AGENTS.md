@@ -107,6 +107,8 @@ scrollbars, date formatting, case folding, or ID formatting: it already exists.
 | Need | Use |
 |---|---|
 | Word wrap to a width | `messages.WordWrap(s, limit)` |
+| Wrap a Threads or Drafts preview (every line indented the same, no `>` marker, display-width aware, capped) | `messages.WrapQuoted(text, width, maxLines)`. Both lists pass `messages.QuotedPreviewLines` (4); a longer message ends the last line with an ellipsis. A style or link still open at a line break is put back by `carryPen` (`internal/ui/messages/wrap_rows.go`). A bare `slack://` link whose label comes from a name map is `messages.NamesDeepLink` |
+| Threads and Drafts card list (header, wrapped body, optional footer, blank line between cards, variable-height scroll and click) | `internal/ui/cardlist`. Relative ages ("8d ago", never a calendar date) are `cardlist.RelTimeAt` / `cardlist.RelTimeTS` |
 | Plain-text line segmentation (grapheme-correct) | `entrylist.PlainLines`, `entrylist.DisplayWidth`, `entrylist.SliceColumns` (`bubbles/entrylist`; `messages.PlainLines`/`DisplayWidthOfPlain`/`SliceColumns` delegate for existing callers) |
 | Display width of a string (emoji-aware) | `emoji.Width(s)` |
 | The renderer's cell width method: frames are composed with lipgloss (grapheme widths), so bubbletea's renderer must use the same method or a partial row update on a row holding an emoji whose wcwidth and grapheme widths differ (`🗓️` is 1 vs 2) lands a column off. `App.Init` sends `tea.ModeReportMsg{Mode: ansi.ModeUnicodeCore, Value: ansi.ModeSet}`; do not remove it | `declareGraphemeWidths` (`internal/ui/app.go`) |

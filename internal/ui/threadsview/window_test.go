@@ -2,7 +2,6 @@ package threadsview
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/gammons/slk/internal/cache"
@@ -45,38 +44,8 @@ func referenceView(m *Model, height, width int) string {
 		// Not under test here: these branches don't depend on windowing.
 		panic("referenceView: only covers the non-empty, no-banner body")
 	}
-	separator := blankLine(width)
-	var lines []string
-	for i, s := range m.summaries {
-		if i > 0 {
-			lines = append(lines, separator)
-		}
-		lines = append(lines, m.renderCard(s, width, i == m.selected)...)
-	}
-	if !m.hasSnapped || m.snappedSelection != m.selected {
-		m.snapToSelected(height, len(lines))
-		m.snappedSelection = m.selected
-		m.hasSnapped = true
-	}
-	maxOffset := len(lines) - height
-	if maxOffset < 0 {
-		maxOffset = 0
-	}
-	if m.yOffset > maxOffset {
-		m.yOffset = maxOffset
-	}
-	if m.yOffset < 0 {
-		m.yOffset = 0
-	}
-	end := m.yOffset + height
-	if end > len(lines) {
-		end = len(lines)
-	}
-	visible := append([]string(nil), lines[m.yOffset:end]...)
-	for len(visible) < height {
-		visible = append(visible, blankLine(width))
-	}
-	return strings.Join(visible, "\n")
+	m.bind()
+	return m.rows.Reference(height, width, m.selected, m.focused)
 }
 
 // TestView_MatchesUnwindowedReference drives two identical models through
@@ -106,8 +75,9 @@ func TestView_MatchesUnwindowedReference(t *testing.T) {
 		{"bottom", func(m *Model) { m.GoToBottom() }},
 		{"top", func(m *Model) { m.GoToTop() }},
 	}
-	// Heights straddle a card boundary (3 content lines, stride 4) and
-	// include viewports taller than the whole list (n<=10 at h=40).
+	// Width 20 wraps the parent preview, so cards are taller than the
+	// one-line stride. Width 80 keeps it on one line. Heights include
+	// viewports taller than the whole list (n<=10 at h=40).
 	for _, n := range []int{1, 2, 10, 57} {
 		for _, height := range []int{1, 3, 4, 7, 40} {
 			for _, width := range []int{20, 80} {
@@ -128,8 +98,8 @@ func TestView_MatchesUnwindowedReference(t *testing.T) {
 						if g != w {
 							t.Fatalf("after %q: View differs from reference\n got: %q\nwant: %q", o.name, g, w)
 						}
-						if got.yOffset != want.yOffset {
-							t.Fatalf("after %q: yOffset = %d, reference %d", o.name, got.yOffset, want.yOffset)
+						if got.rows.Offset() != want.rows.Offset() {
+							t.Fatalf("after %q: yOffset = %d, reference %d", o.name, got.rows.Offset(), want.rows.Offset())
 						}
 					}
 				})
@@ -158,6 +128,30 @@ func TestView_CostIndependentOfListLength(t *testing.T) {
 	small, large := allocs(screenful), allocs(1000)
 	if large > 2*small {
 		t.Errorf("View with 1000 threads allocates %.0f, vs %.0f for a screenful (%d); want < 2x — View is rendering off-screen cards",
+			large, small, screenful)
+	}
+}
+
+// A reply changes the footer, not the parent text. The next View must
+// reuse the measured previews, so a long list costs about the same as
+// one that just fills the screen.
+func TestView_ReplyUpdateDoesNotRemeasurePreviews(t *testing.T) {
+	const height, width = 119, 120
+	screenful := (height + 1) / cardStride
+	allocs := func(n int) float64 {
+		m := New(map[string]string{"U1": "alice", "U2": "bob"}, "USELF")
+		m.SetSummaries(manySummaries(n))
+		_ = m.View(height, width)
+		return testing.AllocsPerRun(3, func() {
+			next := append([]cache.ThreadSummary(nil), m.Summaries()...)
+			next[0].ReplyCount++
+			m.SetSummaries(next)
+			_ = m.View(height, width)
+		})
+	}
+	small, large := allocs(screenful), allocs(1000)
+	if large > 2*small {
+		t.Errorf("reply update of 1000 threads allocates %.0f, vs %.0f for a screenful (%d); want < 2x — previews are being measured again",
 			large, small, screenful)
 	}
 }
