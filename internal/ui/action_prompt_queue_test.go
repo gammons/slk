@@ -506,8 +506,9 @@ func TestEphemeralQueuedBehindFinderDoesNotOpenAfterChannelSwitch(t *testing.T) 
 		t.Fatalf("queue = %d, want 1", len(a.actionQueue))
 	}
 
-	a.channelFinder.HandleKey("down")
-	a.channelFinder.HandleKey("down")
+	a.channelFinder.HandleKey("down") // Drafts
+	a.channelFinder.HandleKey("down") // general
+	a.channelFinder.HandleKey("down") // random
 	pressKey(t, a, keyCode(tea.KeyEnter))
 
 	if a.activeChannelID != "C2" {
