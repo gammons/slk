@@ -49,7 +49,7 @@ type cardLayout struct {
 }
 
 // previewID is one thread. measuredPreview is the wrapped parent text
-// for one width and one generation of the name maps.
+// for one width, one generation of the name maps, and one theme version.
 type previewID struct {
 	channel, ts string
 }
@@ -58,6 +58,7 @@ type measuredPreview struct {
 	text  string
 	width int
 	names int
+	theme int64
 	lines []string
 }
 
@@ -857,19 +858,21 @@ func contentWidth(width int) int {
 
 // previewLines is the wrapped body of a card, one display line each,
 // already within contentWidth. A missing parent is a single placeholder
-// line. Lines are cached per thread, width, and name-map generation, so
-// a later frame that only changed a reply reuses them. The caller must
-// not write into the returned slice.
+// line. Lines are cached per thread, width, name-map generation, and
+// theme version, so a later frame that only changed a reply reuses them
+// and a theme change draws the new colors. The caller must not write
+// into the returned slice.
 func (m *Model) previewLines(s core.ThreadSummary, contentWidth int) []string {
 	if m.measured == nil {
 		m.measured = make(map[previewID]measuredPreview)
 	}
 	id := previewID{s.ChannelID, s.ThreadTS}
-	if e, ok := m.measured[id]; ok && e.text == s.ParentText && e.width == contentWidth && e.names == m.layoutGen {
+	theme := styles.Version()
+	if e, ok := m.measured[id]; ok && e.text == s.ParentText && e.width == contentWidth && e.names == m.layoutGen && e.theme == theme {
 		return e.lines
 	}
 	lines := m.measurePreview(s, contentWidth)
-	m.measured[id] = measuredPreview{text: s.ParentText, width: contentWidth, names: m.layoutGen, lines: lines}
+	m.measured[id] = measuredPreview{text: s.ParentText, width: contentWidth, names: m.layoutGen, theme: theme, lines: lines}
 	return lines
 }
 

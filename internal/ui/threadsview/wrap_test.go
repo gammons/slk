@@ -8,7 +8,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gammons/slk/internal/cache"
+	"github.com/gammons/slk/internal/config"
 	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/ui/styles"
 )
 
 func longParent(n int) string {
@@ -296,6 +298,19 @@ func TestPatchUserName_LabeledUserLinkKeepsPreviewGeometry(t *testing.T) {
 	}
 	if !strings.Contains(ansi.Strip(m.View(8, 40)), "@Ada") {
 		t.Fatal("the link label was replaced by the resolved name")
+	}
+}
+
+func TestPreviewLines_FollowTheme(t *testing.T) {
+	styles.Apply("dark", config.Theme{})
+	t.Cleanup(func() { styles.Apply("dark", config.Theme{}) })
+	m := New(nil, "USELF")
+	s := summary("general", "hello `code` and *bold words here*")
+	before := strings.Join(m.previewLines(s, 24), "\n")
+	styles.Apply("light", config.Theme{})
+	after := strings.Join(m.previewLines(s, 24), "\n")
+	if after == before {
+		t.Fatal("preview kept the previous theme's colors")
 	}
 }
 
