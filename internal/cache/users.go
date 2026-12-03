@@ -170,6 +170,34 @@ func (db *DB) ListUsers(workspaceID string) ([]User, error) {
 	return users, rows.Err()
 }
 
+// UserHandles returns handle -> display name for every cached user, not
+// only those attributed to one workspace. users.workspace_id records the
+// workspace that first cached the row; on an Enterprise Grid a user met
+// in one workspace is the same person in every workspace, and an mpdm
+// channel name carries handles from whichever workspaces its members
+// came from. A user with no display name falls back to the handle; a row
+// with no handle is skipped.
+func (db *DB) UserHandles() (map[string]string, error) {
+	rows, err := db.conn.Query(`SELECT name, display_name FROM users WHERE name != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("listing user handles: %w", err)
+	}
+	defer rows.Close()
+
+	handles := map[string]string{}
+	for rows.Next() {
+		var handle, display string
+		if err := rows.Scan(&handle, &display); err != nil {
+			return nil, fmt.Errorf("scanning user handle: %w", err)
+		}
+		if display == "" {
+			display = handle
+		}
+		handles[handle] = display
+	}
+	return handles, rows.Err()
+}
+
 // ExternalUsers returns a caller-owned set of cached users external to
 // workspaceID. Known home teams can be classified in any workspace, regardless
 // of which workspace first inserted the profile. Old rows without a home team

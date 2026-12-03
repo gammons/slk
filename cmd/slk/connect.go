@@ -126,6 +126,7 @@ func connectWorkspace(ctx context.Context, token slackclient.Token, db *cache.DB
 			wctx.AvatarURLs.Store(u.ID, u.AvatarURL)
 		}
 	}
+	seedUserHandles(wctx, db)
 
 	// Construct the per-workspace async user resolver. It writes
 	// resolved display names to the cache DB and the name store, and
@@ -704,4 +705,28 @@ func startupChannelID(db *cache.DB, teamID, defaultName string, visits map[strin
 		}
 	}
 	return mostRecentlyVisitedChannel(visits)
+}
+
+// seedUserHandles fills wctx.UserNamesByHandle from every cached user,
+// across workspaces. users.workspace_id records the workspace that first
+// cached a row, so ListUsers for this workspace misses a Grid user whose
+// row was cached elsewhere; their handle still has to resolve when an
+// mpdm channel name is drawn. Names already seeded from this workspace
+// win.
+func seedUserHandles(wctx *WorkspaceContext, db *cache.DB) {
+	if wctx == nil || db == nil {
+		return
+	}
+	handles, err := db.UserHandles()
+	if err != nil {
+		return
+	}
+	if wctx.UserNamesByHandle == nil {
+		wctx.UserNamesByHandle = map[string]string{}
+	}
+	for handle, name := range handles {
+		if _, ok := wctx.UserNamesByHandle[handle]; !ok {
+			wctx.UserNamesByHandle[handle] = name
+		}
+	}
 }
