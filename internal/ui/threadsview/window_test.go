@@ -45,6 +45,7 @@ func referenceView(m *Model, height, width int) string {
 		// Not under test here: these branches don't depend on windowing.
 		panic("referenceView: only covers the non-empty, no-banner body")
 	}
+	lay := m.prepareLayout(width)
 	separator := blankLine(width)
 	var lines []string
 	for i, s := range m.summaries {
@@ -53,21 +54,10 @@ func referenceView(m *Model, height, width int) string {
 		}
 		lines = append(lines, m.renderCard(s, width, i == m.selected)...)
 	}
-	if !m.hasSnapped || m.snappedSelection != m.selected {
-		m.snapToSelected(height, len(lines))
-		m.snappedSelection = m.selected
-		m.hasSnapped = true
+	if len(lines) != lay.total {
+		panic(fmt.Sprintf("layout total %d != rendered lines %d", lay.total, len(lines)))
 	}
-	maxOffset := len(lines) - height
-	if maxOffset < 0 {
-		maxOffset = 0
-	}
-	if m.yOffset > maxOffset {
-		m.yOffset = maxOffset
-	}
-	if m.yOffset < 0 {
-		m.yOffset = 0
-	}
+	m.placeViewport(height, lay)
 	end := m.yOffset + height
 	if end > len(lines) {
 		end = len(lines)
@@ -106,8 +96,9 @@ func TestView_MatchesUnwindowedReference(t *testing.T) {
 		{"bottom", func(m *Model) { m.GoToBottom() }},
 		{"top", func(m *Model) { m.GoToTop() }},
 	}
-	// Heights straddle a card boundary (3 content lines, stride 4) and
-	// include viewports taller than the whole list (n<=10 at h=40).
+	// Width 20 wraps the parent preview, so cards are taller than the
+	// one-line stride. Width 80 keeps it on one line. Heights include
+	// viewports taller than the whole list (n<=10 at h=40).
 	for _, n := range []int{1, 2, 10, 57} {
 		for _, height := range []int{1, 3, 4, 7, 40} {
 			for _, width := range []int{20, 80} {

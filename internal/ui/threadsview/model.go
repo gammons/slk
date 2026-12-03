@@ -9,6 +9,7 @@ package threadsview
 
 import (
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -21,14 +22,29 @@ import (
 	"github.com/muesli/reflow/truncate"
 )
 
-// cardStride is the number of lines a single rendered thread card occupies
-// in the flat line list, including the trailing blank separator. The very
-// last card has no trailing separator, so the last card occupies
-// cardContentLines lines instead.
+// cardContentLines is the height of a card whose preview fits on one
+// line: header, preview, footer. cardStride adds the blank separator
+// that sits between cards. Wrapped previews are taller; cards holds
+// the real line positions. The fixed stride is the geometry ClickAt
+// uses before the first View, which is also what every card had when
+// previews were always one line.
 const (
-	cardContentLines = 3 // header + preview + footer
+	cardContentLines = 3
 	cardStride       = cardContentLines + 1
 )
+
+// cardLayout is the line geometry of the current summaries at one width.
+// starts[i] is the absolute line of card i. heights[i] is that card's
+// content lines (header, wrapped preview, footer) and does not include
+// the separator after it. total counts separators too, except there is
+// no separator after the last card.
+type cardLayout struct {
+	width   int
+	gen     int
+	starts  []int
+	heights []int
+	total   int
+}
 
 // Local styles (kept package-private so we don't pollute the shared styles
 // package for one panel). Built from the shared color tokens so theme
@@ -108,6 +124,13 @@ type Model struct {
 	// banner above the list/empty-state. Default is true (optimistic).
 	subscriptionsAvailable bool
 
+	// cards is the wrapped line geometry. It is stale when gen !=
+	// layoutGen. drawnWidth is the width of the last View; ClickAt
+	// maps a click through it.
+	cards      cardLayout
+	layoutGen  int
+	drawnWidth int
+
 	version int64
 }
 
@@ -133,6 +156,12 @@ func (m *Model) Version() int64 { return m.version }
 
 func (m *Model) dirty() { m.version++ }
 
+// invalidateLayout drops the cached line geometry. The next View
+// re-wraps previews. Call it when anything the preview text depends on
+// changes; selection, focus, and unread do not, and a needless drop
+// would re-render every card.
+func (m *Model) invalidateLayout() { m.layoutGen++ }
+
 // SetUserNames replaces the user id -> display name map. No-op (no version
 // bump) when the new map has the same length and the same key/value pairs as
 // the current one — required so the App-level panel cache (app.go:4068-4093)
@@ -145,6 +174,7 @@ func (m *Model) SetUserNames(names map[string]string) {
 		return
 	}
 	m.userNames = names
+	m.invalidateLayout()
 	m.dirty()
 }
 
@@ -163,12 +193,28 @@ func (m *Model) PatchUserName(userID, displayName string) {
 	}
 	m.userNames[userID] = displayName
 	mention := "<@" + userID
+	shown := false
+	mentioned := false
 	for _, s := range m.summaries {
-		if s.ParentUserID == userID || s.LastReplyBy == userID || strings.Contains(s.ParentText, mention) {
-			m.dirty()
-			return
+		if strings.Contains(s.ParentText, mention) {
+			mentioned = true
+			shown = true
+			break
+		}
+		if s.ParentUserID == userID || s.LastReplyBy == userID {
+			shown = true
 		}
 	}
+	if !shown {
+		return
+	}
+	// A resolved mention changes the preview's width, so the wrap
+	// has to be measured again. An author or replier name only
+	// changes the one-line header or footer.
+	if mentioned {
+		m.invalidateLayout()
+	}
+	m.dirty()
 }
 
 // stringMapsEqual reports whether two map[string]string have identical
@@ -201,6 +247,7 @@ func (m *Model) SetChannelNames(names map[string]string) {
 		return
 	}
 	m.channelNames = names
+	m.invalidateLayout()
 	m.dirty()
 }
 
@@ -216,6 +263,7 @@ func (m *Model) SetUserGroups(groups map[string]string) {
 		copied = map[string]string{}
 	}
 	m.userGroups = copied
+	m.invalidateLayout()
 	m.dirty()
 }
 
@@ -277,6 +325,7 @@ func (m *Model) SetSummaries(s []core.ThreadSummary) {
 	m.selected = newSel
 	m.clampSelection()
 	m.hasSnapped = false // force re-snap on next render
+	m.invalidateLayout()
 	m.dirty()
 }
 
@@ -392,15 +441,16 @@ func (m *Model) ViewportAtTop() bool {
 // "Threads list unavailable" banner row, on inter-card separator rows,
 // on the blank-fill region past the last card, and for negative rowY.
 //
-// Layout reference: the body is rendered by renderLines which emits
-// cardContentLines (3) rows per card with one blank separator row between
-// adjacent cards — so cardStride is 4 and card i starts at absolute line
-// i*cardStride. When subscriptionsAvailable=false, View prepends a single
-// banner row above the body, so rowY=0 is the banner and the body starts
-// at rowY=1. yOffset is added to rowY (after banner adjustment) to map
-// from viewport coordinates to absolute line index.
+// Once View has drawn the list, positions come from cards: a wrapped
+// preview makes that card taller than cardContentLines, and card i starts
+// at cards.starts[i]. Before the first View every preview is treated as
+// one line, so cardStride still describes the list. When
+// subscriptionsAvailable=false, View prepends a single banner row above
+// the body, so rowY=0 is the banner and the body starts at rowY=1.
+// yOffset is added to rowY (after banner adjustment) to map from viewport
+// coordinates to absolute line index.
 func (m *Model) ClickAt(rowY int) bool {
-	if rowY < 0 {
+	if rowY < 0 || len(m.summaries) == 0 {
 		return false
 	}
 	bodyY := rowY
@@ -411,15 +461,8 @@ func (m *Model) ClickAt(rowY int) bool {
 		bodyY--
 	}
 	absLine := m.yOffset + bodyY
-	if absLine < 0 {
-		return false
-	}
-	// Inter-card separator rows have absLine % cardStride == cardContentLines.
-	if absLine%cardStride >= cardContentLines {
-		return false
-	}
-	idx := absLine / cardStride
-	if idx < 0 || idx >= len(m.summaries) {
+	idx, hit := m.cardAt(absLine)
+	if !hit {
 		return false
 	}
 	if m.selected != idx {
@@ -427,6 +470,39 @@ func (m *Model) ClickAt(rowY int) bool {
 		m.dirty()
 	}
 	return true
+}
+
+// cardAt reports the card that contains absolute line. A separator, a
+// line past the last card, and a negative line miss.
+func (m *Model) cardAt(absLine int) (int, bool) {
+	if absLine < 0 {
+		return 0, false
+	}
+	if m.drawnWidth < 1 {
+		if absLine%cardStride >= cardContentLines {
+			return 0, false
+		}
+		idx := absLine / cardStride
+		if idx >= len(m.summaries) {
+			return 0, false
+		}
+		return idx, true
+	}
+	lay := m.ensureLayout(m.drawnWidth)
+	return lay.indexAt(absLine)
+}
+
+// indexAt reports the card containing line. Separators and lines outside
+// the list miss.
+func (l cardLayout) indexAt(line int) (int, bool) {
+	if line < 0 || line >= l.total || len(l.starts) == 0 {
+		return 0, false
+	}
+	i := sort.Search(len(l.starts), func(i int) bool { return l.starts[i] > line }) - 1
+	if i < 0 || line >= l.starts[i]+l.heights[i] {
+		return 0, false
+	}
+	return i, true
 }
 
 // MarkSelectedRead clears the local Unread flag on the currently selected
@@ -540,6 +616,7 @@ func (m *Model) View(height, width int) string {
 	if height < 1 {
 		height = 1
 	}
+	m.drawnWidth = width
 
 	// Reserve one line for the banner when subscriptions are
 	// unavailable. The banner is muted-style, truncated to width if
@@ -577,31 +654,17 @@ func (m *Model) View(height, width int) string {
 		empty := mutedStyle().Render("no threads")
 		body = lipgloss.Place(width, bodyHeight, lipgloss.Center, lipgloss.Center, empty)
 	} else {
-		// Every card is cardContentLines tall with a separator between
-		// cards, so the scroll math needs only the line count; render
-		// just the cards in the viewport. The list can hold ~1000
-		// threads, and rendering all of them made each View ~300ms.
-		totalLines := len(m.summaries)*cardStride - 1
-		if !m.hasSnapped || m.snappedSelection != m.selected {
-			m.snapToSelected(bodyHeight, totalLines)
-			m.snappedSelection = m.selected
-			m.hasSnapped = true
-		}
-		maxOffset := totalLines - bodyHeight
-		if maxOffset < 0 {
-			maxOffset = 0
-		}
-		if m.yOffset > maxOffset {
-			m.yOffset = maxOffset
-		}
-		if m.yOffset < 0 {
-			m.yOffset = 0
-		}
+		// Previews wrap, so cards differ in height. The geometry is
+		// cached for this width; render just the cards in the viewport.
+		// The list can hold ~1000 threads, and rendering all of them
+		// made each View ~300ms.
+		lay := m.prepareLayout(width)
+		m.placeViewport(bodyHeight, lay)
 		end := m.yOffset + bodyHeight
-		if end > totalLines {
-			end = totalLines
+		if end > lay.total {
+			end = lay.total
 		}
-		visible := m.renderLines(m.yOffset, end, width)
+		visible := m.renderLines(lay, m.yOffset, end, width)
 		if pad := bodyHeight - len(visible); pad > 0 {
 			filler := blankLine(width)
 			out := make([]string, 0, bodyHeight)
@@ -623,13 +686,78 @@ func (m *Model) View(height, width int) string {
 	return bannerLine + "\n" + body
 }
 
-// snapToSelected adjusts yOffset so the entire selected card (3 content
-// lines) is inside the viewport. The selected card occupies absolute lines
-// [start, start+cardContentLines) inside the flat line list. If the card
-// is taller than `height`, prefer pinning its top edge to the viewport top.
-func (m *Model) snapToSelected(height, totalLines int) {
-	start := m.selected * cardStride
-	end := start + cardContentLines
+// prepareLayout rebuilds the wrapped geometry when the width or the
+// preview inputs changed. A width change, or a height change at the
+// same width, drops the snap so the next placeViewport keeps the
+// selected card on screen. The first layout does not: a scroll that
+// landed before the first View keeps its offset.
+func (m *Model) prepareLayout(width int) cardLayout {
+	prevW, prevH := m.cards.width, m.cards.heights
+	lay := m.ensureLayout(width)
+	if prevW > 0 && (prevW != width || !slices.Equal(prevH, lay.heights)) {
+		m.hasSnapped = false
+	}
+	return lay
+}
+
+// ensureLayout returns the line geometry for width, rebuilding it when
+// the cached one was wrapped at another width or before the previews
+// changed. Every card is measured, including ones off screen: a wrapped
+// preview changes that card's height, and scrolling needs the real
+// offsets. The result is cached, so a later View at the same width
+// renders only the cards in the viewport.
+func (m *Model) ensureLayout(width int) cardLayout {
+	if m.cards.width == width && m.cards.gen == m.layoutGen && m.cards.starts != nil {
+		return m.cards
+	}
+	n := len(m.summaries)
+	starts := make([]int, n)
+	heights := make([]int, n)
+	cw := contentWidth(width)
+	total := 0
+	for i, s := range m.summaries {
+		starts[i] = total
+		// header + wrapped preview + footer. previewLines is at least one.
+		heights[i] = len(m.previewLines(s, cw)) + 2
+		total += heights[i]
+		if i+1 < n {
+			total++ // separator
+		}
+	}
+	m.cards = cardLayout{width: width, gen: m.layoutGen, starts: starts, heights: heights, total: total}
+	return m.cards
+}
+
+// placeViewport snaps yOffset onto the selected card when the selection
+// moved or the geometry changed, then clamps it to the list.
+func (m *Model) placeViewport(height int, lay cardLayout) {
+	if !m.hasSnapped || m.snappedSelection != m.selected {
+		m.snapToSelected(height, lay)
+		m.snappedSelection = m.selected
+		m.hasSnapped = true
+	}
+	maxOffset := lay.total - height
+	if maxOffset < 0 {
+		maxOffset = 0
+	}
+	if m.yOffset > maxOffset {
+		m.yOffset = maxOffset
+	}
+	if m.yOffset < 0 {
+		m.yOffset = 0
+	}
+}
+
+// snapToSelected adjusts yOffset so the entire selected card is inside
+// the viewport. If the card is taller than height, its top edge pins to
+// the viewport top.
+func (m *Model) snapToSelected(height int, lay cardLayout) {
+	if len(lay.starts) == 0 || m.selected < 0 || m.selected >= len(lay.starts) {
+		m.yOffset = 0
+		return
+	}
+	start := lay.starts[m.selected]
+	end := start + lay.heights[m.selected]
 
 	if end > m.yOffset+height {
 		m.yOffset = end - height
@@ -640,7 +768,7 @@ func (m *Model) snapToSelected(height, totalLines int) {
 	if m.yOffset < 0 {
 		m.yOffset = 0
 	}
-	maxOffset := totalLines - height
+	maxOffset := lay.total - height
 	if maxOffset < 0 {
 		maxOffset = 0
 	}
@@ -653,24 +781,36 @@ func (m *Model) snapToSelected(height, totalLines int) {
 // current summaries -- cards with one width-padded blank separator
 // between them -- rendering only the cards that overlap that range.
 // All emitted lines are exactly `width` columns wide.
-func (m *Model) renderLines(start, end, width int) []string {
-	if end <= start {
+func (m *Model) renderLines(lay cardLayout, start, end, width int) []string {
+	if end <= start || len(lay.starts) == 0 {
 		return nil
 	}
+	i := sort.Search(len(lay.starts), func(i int) bool {
+		cardEnd := lay.starts[i] + lay.heights[i]
+		if i+1 < len(lay.starts) {
+			cardEnd++ // the separator belongs to this card's block
+		}
+		return cardEnd > start
+	})
 	out := make([]string, 0, end-start)
 	var separator string
-	for i := start / cardStride; i < len(m.summaries) && i*cardStride < end; i++ {
-		base := i * cardStride
+	for ; i < len(m.summaries) && i < len(lay.starts); i++ {
+		base := lay.starts[i]
+		if base >= end {
+			break
+		}
 		for j, line := range m.renderCard(m.summaries[i], width, i == m.selected) {
 			if abs := base + j; abs >= start && abs < end {
 				out = append(out, line)
 			}
 		}
-		if sep := base + cardContentLines; i < len(m.summaries)-1 && sep >= start && sep < end {
-			if separator == "" {
-				separator = blankLine(width)
+		if i+1 < len(m.summaries) {
+			if sep := base + lay.heights[i]; sep >= start && sep < end {
+				if separator == "" {
+					separator = blankLine(width)
+				}
+				out = append(out, separator)
 			}
-			out = append(out, separator)
 		}
 	}
 	return out
@@ -683,17 +823,43 @@ func blankLine(width int) string {
 	return lipgloss.NewStyle().Width(width).Render("")
 }
 
-// renderCard returns the 3 lines of a single thread row: header, preview,
-// footer. Selection is indicated by a green left border (▌) — the same
+// contentWidth is the columns left for card text after the selection border.
+func contentWidth(width int) int {
+	if w := width - 1; w > 0 {
+		return w
+	}
+	return 1
+}
+
+// previewLines is the wrapped "  > " body of a card, one display line
+// each, already within contentWidth. A missing parent is a single
+// placeholder line. The line count is what ensureLayout stores, so this
+// and renderCard stay the same length.
+func (m *Model) previewLines(s core.ThreadSummary, contentWidth int) []string {
+	if s.ParentText == "" && s.ParentUserID == "" {
+		body := mutedStyle().Render("(parent not loaded)")
+		return []string{clipToWidth(messages.QuotePrefix+body, contentWidth)}
+	}
+	preview := messages.RenderSlackMarkdownWith(s.ParentText, messages.RenderSlackMarkdownOpts{
+		UserNames:    m.userNames,
+		ChannelNames: m.channelNames,
+		UserGroups:   m.userGroups,
+	})
+	lines := messages.WrapQuoted(preview, contentWidth, messages.QuotedPreviewLines)
+	for i, line := range lines {
+		lines[i] = clipToWidth(line, contentWidth)
+	}
+	return lines
+}
+
+// renderCard returns one thread row: header, wrapped preview, footer.
+// Selection is indicated by a green left border (▌) — the same
 // mechanism used for messages and thread replies. Non-selected rows
 // reserve the same 1-column gutter with a background-colored (invisible)
-// border so column alignment is uniform.
+// border so column alignment is uniform. A short preview is one line,
+// so the card stays header + preview + footer.
 func (m *Model) renderCard(s core.ThreadSummary, width int, selected bool) []string {
-	// The left border occupies 1 column; content fills the remainder.
-	contentWidth := width - 1
-	if contentWidth < 1 {
-		contentWidth = 1
-	}
+	cw := contentWidth(width)
 
 	// Header: <glyph><channel> · <author> · <relTime>  [• if unread]
 	glyph := channelGlyph(s.ChannelType)
@@ -703,28 +869,9 @@ func (m *Model) renderCard(s core.ThreadSummary, width int, selected bool) []str
 	if s.Unread {
 		header += "  " + unreadDotStyle().Render("●")
 	}
-	header = clipToWidth(header, contentWidth)
+	header = clipToWidth(header, cw)
 
-	// Preview: "  > <parent text>"; falls back to "(parent not loaded)"
-	// when both ParentText and ParentUserID are empty (cache hasn't seen
-	// the parent yet).
-	var previewBody string
-	if s.ParentText == "" && s.ParentUserID == "" {
-		previewBody = mutedStyle().Render("(parent not loaded)")
-	} else {
-		preview := messages.RenderSlackMarkdownWith(s.ParentText, messages.RenderSlackMarkdownOpts{
-			UserNames:    m.userNames,
-			ChannelNames: m.channelNames,
-			UserGroups:   m.userGroups,
-		})
-		preview = strings.ReplaceAll(preview, "\n", " ")
-		previewMax := contentWidth - 4
-		if previewMax < 0 {
-			previewMax = 0
-		}
-		previewBody = truncate.StringWithTail(preview, uint(previewMax), "…")
-	}
-	previewLine := clipToWidth("  > "+previewBody, contentWidth)
+	preview := m.previewLines(s, cw)
 
 	// Footer: "  N replies · last by <user> <relTime>".
 	replyWord := "replies"
@@ -733,19 +880,19 @@ func (m *Model) renderCard(s core.ThreadSummary, width int, selected bool) []str
 	}
 	lastBy := m.resolveUser(s.LastReplyBy)
 	footerText := "  " + strconv.Itoa(s.ReplyCount) + " " + replyWord + " · last by " + lastBy + " " + formatRelTime(s.LastReplyTS)
-	footerText = clipToWidth(footerText, contentWidth)
+	footerText = clipToWidth(footerText, cw)
 
 	// Pick border + fill (themed Background for unselected; tinted
 	// SelectionTintColor for selected so trailing whitespace carries
 	// the tint to the right edge — same per-variant fill pattern used
 	// in internal/ui/messages/model.go).
 	borderStyle := borderInvisStyle()
-	fill := borderFillStyle().Width(contentWidth)
+	fill := borderFillStyle().Width(cw)
 	if selected {
 		borderStyle = borderSelectStyle(m.focused)
 		fill = lipgloss.NewStyle().
 			Background(styles.SelectionTintColor(m.focused)).
-			Width(contentWidth)
+			Width(cw)
 	}
 
 	if selected && styles.TransparentBackground() {
@@ -756,13 +903,17 @@ func (m *Model) renderCard(s core.ThreadSummary, width int, selected bool) []str
 		// background), left as it is so the off path stays unchanged.
 		tint := messages.SelectionTintBgANSI(m.focused)
 		header = messages.ReapplyBgAfterResets(header, tint)
-		previewLine = messages.RepaintBgToSelectionTint(previewLine, m.focused)
+		for i, line := range preview {
+			preview[i] = messages.RepaintBgToSelectionTint(line, m.focused)
+		}
 	}
-	headerOut := borderStyle.Render(fill.Render(header))
-	previewOut := borderStyle.Render(fill.Render(previewLine))
-	footerOut := borderStyle.Render(fill.Foreground(styles.TextMuted).Render(footerText))
-
-	return []string{headerOut, previewOut, footerOut}
+	out := make([]string, 0, len(preview)+2)
+	out = append(out, borderStyle.Render(fill.Render(header)))
+	for _, line := range preview {
+		out = append(out, borderStyle.Render(fill.Render(line)))
+	}
+	out = append(out, borderStyle.Render(fill.Foreground(styles.TextMuted).Render(footerText)))
+	return out
 }
 
 // channelGlyph returns the leading glyph for a channel row, matching the
