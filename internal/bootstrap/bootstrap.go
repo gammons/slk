@@ -247,6 +247,11 @@ type Result struct {
 	// through rather than dropped.
 	LegacyMutedRaw string
 
+	// ChannelSort and BoostUnreads are the user's sidebar sort prefs
+	// (see boot.Prefs).
+	ChannelSort  string
+	BoostUnreads bool
+
 	// Counts is the unread state. It is the zero value when
 	// client.counts failed, which on its own is not distinguishable
 	// from a workspace with nothing unread — hence CountsOK.
@@ -422,6 +427,8 @@ func Run(ctx context.Context, deps Deps) (*Result, error) {
 		EmojiCacheTS:     bootRes.EmojiCacheTS,
 		MutePrefsRaw:     bootRes.Prefs.AllNotificationsPrefs,
 		LegacyMutedRaw:   bootRes.Prefs.MutedChannels,
+		ChannelSort:      bootRes.Prefs.ChannelSort,
+		BoostUnreads:     bootRes.Prefs.BoostUnreads,
 	}
 
 	// Unread state. Non-fatal: badges are cosmetic and a workspace

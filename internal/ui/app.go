@@ -761,6 +761,12 @@ type App struct {
 	// sidebarResizeFrom is the width a drag started at, 0 when none is on.
 	sidebarMouseResize bool
 	sidebarResizeFrom  int
+	// sortChannels is [sidebar] sort_channels, and slackChannelSort and
+	// slackBoostUnreads the active workspace's Slack prefs it follows
+	// when "auto" (see applyChannelSort).
+	sortChannels      string
+	slackChannelSort  string
+	slackBoostUnreads bool
 
 	// settings persists the theme choice and sidebar width. Nil until wired.
 	settings core.SettingsService
@@ -4341,6 +4347,7 @@ type SidebarStyle struct {
 	ActiveOnly       bool   // active_only
 	MouseResize      bool   // mouse_resize
 	SortDMsByRecency bool   // sort_dms_by_recency
+	SortChannels     string // sort_channels: auto, recent or alphabetical
 }
 
 // SetSidebarStyle applies the [sidebar] switches.
@@ -4349,7 +4356,27 @@ func (a *App) SetSidebarStyle(s SidebarStyle) {
 	a.sidebar.SetPrivateGlyph(s.PrivateGlyph)
 	a.sidebar.SetActiveOnly(s.ActiveOnly)
 	a.sidebar.SetSortDMsByRecency(s.SortDMsByRecency)
+	a.sortChannels = s.SortChannels
+	a.applyChannelSort()
 	a.sidebarMouseResize = s.MouseResize
+}
+
+// setSlackChannelSort records the active workspace's Slack sidebar sort
+// prefs and applies them.
+func (a *App) setSlackChannelSort(channelSort string, boostUnreads bool) {
+	a.slackChannelSort = channelSort
+	a.slackBoostUnreads = boostUnreads
+	a.applyChannelSort()
+}
+
+// applyChannelSort orders channels by recent activity when [sidebar]
+// sort_channels is "recent", or when it is "auto" and the workspace's
+// Slack channel_sort pref is "recent". Unread channels go first when
+// Slack's boost_unreads pref is on.
+func (a *App) applyChannelSort() {
+	recent := a.sortChannels == "recent" ||
+		(a.sortChannels != "alphabetical" && a.slackChannelSort == "recent")
+	a.sidebar.SetChannelSort(recent, a.slackBoostUnreads)
 }
 
 // SetSidebarStartCollapsed starts every sidebar section collapsed.

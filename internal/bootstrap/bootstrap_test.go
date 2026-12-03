@@ -119,6 +119,8 @@ func cannedBootResult() *boot.Result {
 		Prefs: boot.Prefs{
 			MutedChannels:         "C_LEGACY_MUTED,C_LEGACY_MUTED_2",
 			AllNotificationsPrefs: `{"channels":{"C_PRIVATE":{"muted":true}}}`,
+			ChannelSort:           "recent",
+			BoostUnreads:          true,
 			Raw:                   json.RawMessage(`{"muted_channels":"C_LEGACY_MUTED,C_LEGACY_MUTED_2"}`),
 		},
 		Self: boot.Self{
@@ -773,6 +775,8 @@ func TestRun_CarriesEveryMappedFieldFromUserBoot(t *testing.T) {
 		{"EmojiCacheTS", res.EmojiCacheTS, want.EmojiCacheTS},
 		{"MutePrefsRaw", res.MutePrefsRaw, want.Prefs.AllNotificationsPrefs},
 		{"LegacyMutedRaw", res.LegacyMutedRaw, want.Prefs.MutedChannels},
+		{"ChannelSort", res.ChannelSort, want.Prefs.ChannelSort},
+		{"BoostUnreads", res.BoostUnreads, want.Prefs.BoostUnreads},
 	} {
 		if !reflect.DeepEqual(tc.got, tc.want) {
 			t.Errorf("Result.%s = %#v; want %#v", tc.field, tc.got, tc.want)

@@ -92,6 +92,10 @@ type WorkspaceContext struct {
 	// foreground for muted channels. Nil when the bootstrap fetch
 	// failed or hasn't run yet — callers must nil-check before use.
 	MuteStore *service.MuteStore
+	// ChannelSort and BoostUnreads are the user's sidebar sort prefs
+	// from client.userBoot, set once at connect.
+	ChannelSort  string
+	BoostUnreads bool
 	// ThreadsHasUnreads is the workspace-wide threads-have-any-unread
 	// signal returned by client.counts on startup. The local SQLite
 	// heuristic for per-thread unread state can produce false positives

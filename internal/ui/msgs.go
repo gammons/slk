@@ -483,6 +483,10 @@ type (
 		// SectionDefaults are the workspace's [sections] ordering and
 		// collapse defaults, read-only, for the sidebar's config mode.
 		SectionDefaults map[string]sidebar.SectionDefault
+		// ChannelSort and BoostUnreads are the workspace's Slack sidebar
+		// sort prefs, which [sidebar] sort_channels = "auto" follows.
+		ChannelSort  string
+		BoostUnreads bool
 		// DefaultChannel is the workspace's configured default_channel,
 		// matched by matchChannelByName. It is opened on the first switch
 		// to the workspace in a session, and when the channel last viewed
@@ -597,6 +601,10 @@ type (
 		// SectionDefaults are the workspace's [sections] ordering and
 		// collapse defaults, read-only, for the sidebar's config mode.
 		SectionDefaults map[string]sidebar.SectionDefault
+		// ChannelSort and BoostUnreads are the workspace's Slack sidebar
+		// sort prefs, which [sidebar] sort_channels = "auto" follows.
+		ChannelSort  string
+		BoostUnreads bool
 		// InitialActive is true for exactly one WorkspaceReadyMsg per
 		// program run: the workspace whose team ID matches the configured
 		// default_workspace, or — if no default is configured — the first
