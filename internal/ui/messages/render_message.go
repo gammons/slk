@@ -218,7 +218,9 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 		// Reactions on a notice (people do react to "joined the channel"):
 		// the same pills and hit rects as a chat message, left-aligned
 		// under the notice, whose rows start at column 1 (after the border).
-		if block, n, specs := renderReactionPills(msg, rc, opt, noticeWidth, &out); n > 0 {
+		// No sink: the notice branch returns before the shared resolve
+		// pass runs, so notice pills keep the glyph/text path.
+		if block, n, specs := renderReactionPills(msg, rc, opt, noticeWidth, nil, &out); n > 0 {
 			rowBase := lipgloss.Height(out.Content)
 			out.Content += block
 			out.Hits = reactionHits(specs, rowBase, 1)
@@ -467,8 +469,11 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 
 	// reactionLineCount is the number of rendered reaction rows below the
 	// body / attachments; pillSpecs become absolute hit rects below once
-	// the row layout is known.
-	reactionLine, reactionLineCount, pillSpecs := renderReactionPills(msg, rc, opt, contentWidth, &out)
+	// the row layout is known. The inline sink covers pills too: a custom
+	// reaction's marker is written here and resolved with the body's,
+	// since resolveInlineEmojiSixel runs over the assembled content
+	// (label rows + header + body + attachments + reactions).
+	reactionLine, reactionLineCount, pillSpecs := renderReactionPills(msg, rc, opt, contentWidth, inlineSixel, &out)
 
 	// Pre-attachment row count, so attachment rows can compute their
 	// absolute row index (the sixel entry's row).

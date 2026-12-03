@@ -28,7 +28,15 @@ type pillSpec struct {
 // image-emoji flushes to out.ReactionFlushes. Shared by the chat-message and
 // system-notice branches of RenderMessage so both draw (and hit-test)
 // reactions the same way.
-func renderReactionPills(msg MessageItem, rc *RenderContext, opt RenderOptions, contentWidth int, out *RenderedMessage) (block string, lineCount int, specs []pillSpec) {
+//
+// sink is the inline-sixel sink (#523) on a sixel terminal, nil elsewhere.
+// With one, a workspace custom emoji becomes a marker the render resolves
+// into a SixelRow; a standard emoji keeps its glyph — markers are for the
+// emoji a glyph cannot draw. A declined Place (a fetch that failed before)
+// falls through to the legacy glyph/text. System-notice pills pass nil and
+// stay on the glyph path: the notice branch returns before the shared
+// resolve pass runs.
+func renderReactionPills(msg MessageItem, rc *RenderContext, opt RenderOptions, contentWidth int, sink *emojiutil.InlineSixel, out *RenderedMessage) (block string, lineCount int, specs []pillSpec) {
 	if len(msg.Reactions) == 0 {
 		return "", 0, nil
 	}
@@ -58,7 +66,20 @@ func renderReactionPills(msg MessageItem, rc *RenderContext, opt RenderOptions, 
 		// sequences. See internal/emoji/shouldrender.go for the rule.
 		var emojiStr string
 		var placedFlush func(io.Writer) error
-		if imageOK {
+		if sink != nil {
+			// Sixel terminal: a workspace custom emoji rides the inline
+			// sink as a marker the render resolves into a SixelRow; a
+			// standard emoji keeps its glyph (#523's split — markers are
+			// for the emoji a glyph cannot draw). A declined Place (a
+			// fetch that failed before) falls through to the legacy text.
+			name := emojiutil.StripSkinTone(r.Emoji)
+			if url, ok := emojiutil.URLForShortcode(name, rc.Emoji.Customs); ok &&
+				isCustomEmojiToken(":"+name+":", rc.Emoji.Customs) {
+				if marker, ok := sink.Place(url); ok {
+					emojiStr = marker
+				}
+			}
+		} else if imageOK {
 			if url, ok := emojiutil.URLForShortcode(r.Emoji, rc.Emoji.Customs); ok {
 				if placement, flush, ok := emojiutil.Place(rc.Emoji.PlaceCtx, url, pillCells); ok {
 					emojiStr = placement
