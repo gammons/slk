@@ -66,6 +66,38 @@ func TestView_WrapsToTheSharedCap(t *testing.T) {
 	}
 }
 
+func TestWrapCache_ReplacesBodyAndDropsRemovedRows(t *testing.T) {
+	var m Model
+	items := []Item{{Key: "d1", Body: strings.Repeat("alpha ", 30)}}
+	set := func(n int) {
+		m.SetSource(n, false, func(i int) Item {
+			if i >= len(items) {
+				return Item{}
+			}
+			return items[i]
+		}, func(int, int, bool) string { return "h" }, nil)
+	}
+	set(1)
+	m.Note(1, 0)
+	_ = m.View(8, 20, 0, false)
+	if len(m.wraps) != 1 {
+		t.Fatalf("entries = %d, want 1", len(m.wraps))
+	}
+	items[0].Body = strings.Repeat("beta ", 30)
+	m.Note(2, 0)
+	_ = m.View(8, 20, 0, false)
+	if len(m.wraps) != 1 {
+		t.Fatalf("an edit stored %d entries, want 1", len(m.wraps))
+	}
+	if m.wraps["d1"].body != items[0].Body {
+		t.Fatal("cache kept the previous preview")
+	}
+	set(0)
+	if len(m.wraps) != 0 {
+		t.Fatalf("clearing the list left %d cached previews", len(m.wraps))
+	}
+}
+
 func TestClickAt_SeparatorMisses(t *testing.T) {
 	var m Model
 	m.SetSource(2, true, func(i int) Item {

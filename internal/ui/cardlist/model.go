@@ -70,6 +70,10 @@ func (m *Model) SetSource(n int, hasFooter bool, item func(i int) Item, header, 
 	m.item = item
 	m.header = header
 	m.footer = footer
+	if n == 0 {
+		m.wraps = nil
+		m.lay = layout{}
+	}
 }
 
 // Resnap makes the next View pull the viewport onto the selection.
@@ -256,11 +260,15 @@ func (m *Model) ensure(width int) layout {
 	n := m.n
 	starts := make([]int, n)
 	heights := make([]int, n)
+	live := make(map[string]struct{}, n)
 	cw := contentWidth(width)
 	total := 0
 	for i := 0; i < n; i++ {
 		starts[i] = total
 		it := m.item(i)
+		if it.Key != "" {
+			live[it.Key] = struct{}{}
+		}
 		body := m.wrapped(it, cw)
 		h := 1 + len(body)
 		if it.HasFooter {
@@ -270,6 +278,11 @@ func (m *Model) ensure(width int) layout {
 		total += h
 		if i+1 < n {
 			total++
+		}
+	}
+	for key := range m.wraps {
+		if _, ok := live[key]; !ok {
+			delete(m.wraps, key)
 		}
 	}
 	m.lay = layout{

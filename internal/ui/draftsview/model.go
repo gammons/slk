@@ -163,10 +163,14 @@ func (m *Model) bind() {
 
 func (m *Model) item(i int) cardlist.Item {
 	r := m.rows[i]
-	return cardlist.Item{
-		Key:  r.Destination + "\x00" + r.Preview,
-		Body: r.Preview,
+	// The draft id stays put across edits, so a new preview replaces the
+	// cached wrap instead of adding another entry. Rows built without an
+	// id (tests) key on the destination alone.
+	key := r.ID
+	if key == "" {
+		key = r.Destination
 	}
+	return cardlist.Item{Key: key, Body: r.Preview}
 }
 
 func (m *Model) headerLine(i, _ int, selected bool) string {

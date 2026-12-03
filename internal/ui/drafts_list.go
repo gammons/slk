@@ -75,6 +75,7 @@ func (a *App) refreshDraftList() {
 	rows := make([]draftlist.Row, 0, len(items))
 	for _, d := range items {
 		rows = append(rows, draftlist.Row{
+			ID:          d.ID,
 			Destination: a.draftLabel(d.Key),
 			Age:         draftAge(now, d.Updated),
 			Marker:      draftMarker(d),
