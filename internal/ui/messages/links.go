@@ -5,7 +5,6 @@
 package messages
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 
@@ -13,9 +12,6 @@ import (
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/messages/blockkit"
 )
-
-// anyUserMentionRe matches <@U…> with or without a |name label.
-var anyUserMentionRe = regexp.MustCompile(`<@([A-Z0-9]+)(?:\|([^>]+))?>`)
 
 // Link is one link found in a message's text.
 type Link struct {
