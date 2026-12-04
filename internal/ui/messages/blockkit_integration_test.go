@@ -202,7 +202,7 @@ func TestRenderMessagePlainAppendsHintWhenInteractive(t *testing.T) {
 		},
 	}
 	plain := renderedFor(t, msg, 100)
-	if !strings.Contains(plain, "↗ open in Slack to interact") {
+	if !strings.Contains(plain, "↗ B to open in Slack") {
 		t.Errorf("expected hint line, got %q", plain)
 	}
 }
@@ -403,7 +403,7 @@ func TestRenderMessagePlainOmitsHintWhenNotInteractive(t *testing.T) {
 		},
 	}
 	plain := renderedFor(t, msg, 100)
-	if strings.Contains(plain, "↗ open in Slack to interact") {
+	if strings.Contains(plain, "open in Slack") {
 		t.Errorf("hint should not appear for non-interactive message: %q", plain)
 	}
 }
@@ -632,8 +632,8 @@ func TestEphemeralButtonsHintSaysPressB(t *testing.T) {
 		t.Errorf("want the b hint instead of the Slack one: %q", plain)
 	}
 	msg.Ephemeral = false
-	if plain := renderedFor(t, msg, 100); !strings.Contains(plain, "↗ open in Slack to interact") {
-		t.Errorf("a non-ephemeral keeps the Slack hint: %q", plain)
+	if plain := renderedFor(t, msg, 100); !strings.Contains(plain, "↗ B to open in Slack") {
+		t.Errorf("a non-ephemeral points at B: %q", plain)
 	}
 }
 

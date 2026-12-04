@@ -1375,6 +1375,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		reduceFocus,
 		reduceSend,
 		reduceRemovePreview,
+		reduceOpenInBrowser,
 		reduceLoadImages,
 		reduceSuppress,
 		reduceActionPrompt,
@@ -1833,28 +1834,12 @@ func (a *App) copyMessageText(text string) tea.Cmd {
 // reply, calls the permalink fetcher, and returns a tea.Cmd that writes the
 // URL to the clipboard and emits a status-bar toast.
 func (a *App) copyPermalinkOfSelected() tea.Cmd {
-	p, channelID, ok := a.focusedContentPane()
+	permalink, ok := a.selectedPermalink()
 	if !ok {
 		return nil
 	}
-	msg, ok := p.SelectedMessage()
-	if !ok {
-		return nil
-	}
-	ts := msg.TS
-	if channelID == "" || ts == "" {
-		return nil
-	}
-	messageSvc := a.messageSvc
-	cID := ids.ChannelID(channelID)
-	mTS := ids.MessageTS(ts)
-	tTS := a.selectedThreadTS()
-
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		url, err := messageSvc.Permalink(ctx, cID, mTS, tTS)
+		url, err := permalink()
 		if err != nil {
 			log.Printf("copy permalink: %v", err)
 			return statusbar.PermalinkCopyFailedMsg{}
@@ -1870,6 +1855,35 @@ func (a *App) copyPermalinkOfSelected() tea.Cmd {
 			func() tea.Msg { return statusbar.PermalinkCopiedMsg{} },
 		)()
 	}
+}
+
+// selectedPermalink returns a function that fetches the permalink of the
+// selected message or thread reply in the focused pane, for Y (copy) and
+// B (open in the browser). It captures the selection now, so the result
+// is the message the key was pressed on; the returned function blocks on
+// the MessageService (5s timeout) and must run inside a tea.Cmd. ok is
+// false when no pane is focused or nothing is selected.
+func (a *App) selectedPermalink() (func() (string, error), bool) {
+	p, channelID, ok := a.focusedContentPane()
+	if !ok {
+		return nil, false
+	}
+	msg, ok := p.SelectedMessage()
+	if !ok {
+		return nil, false
+	}
+	if channelID == "" || msg.TS == "" {
+		return nil, false
+	}
+	messageSvc := a.messageSvc
+	cID := ids.ChannelID(channelID)
+	mTS := ids.MessageTS(msg.TS)
+	tTS := a.selectedThreadTS()
+	return func() (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return messageSvc.Permalink(ctx, cID, mTS, tTS)
+	}, true
 }
 
 // openLinksOfSelected implements the `o` keybinding: collect the
