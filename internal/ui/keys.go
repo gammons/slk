@@ -42,6 +42,7 @@ type KeyMap struct {
 	RemovePreview       key.Binding
 	CopyMessage         key.Binding
 	CopyPermalink       key.Binding
+	OpenInBrowser       key.Binding
 	ForwardMessage      key.Binding
 	OpenPreview         key.Binding
 	LoadImages          key.Binding
@@ -134,6 +135,7 @@ func DefaultKeyMap() KeyMap {
 		RemovePreview:   key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "remove link preview")),
 		CopyMessage:     key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy message")),
 		CopyPermalink:   key.NewBinding(key.WithKeys("Y", "C"), key.WithHelp("Y/C", "copy permalink")),
+		OpenInBrowser:   key.NewBinding(key.WithKeys("B"), key.WithHelp("B", "open message in browser")),
 		ForwardMessage:  key.NewBinding(key.WithKeys("F"), key.WithHelp("F", "forward message")),
 		OpenPreview:     key.NewBinding(key.WithKeys("O", "v"), key.WithHelp("O/v", "open image preview")),
 		LoadImages:      key.NewBinding(key.WithKeys("I"), key.WithHelp("I", "load images the image_loading policy held back")),

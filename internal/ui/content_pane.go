@@ -73,6 +73,23 @@ func (a *App) focusedContentPane() (contentPane, string, bool) {
 	return nil, "", false
 }
 
+// channelPaneBehindList reports whether the focused messages panel shows
+// a list view (Activity, Threads, Drafts) drawn over the channel pane.
+// focusedContentPane still returns the channel pane then, and its
+// selection is a message the user cannot see: keys that act on the
+// selected message (b, B) must refuse it. A focused thread pane is on
+// screen beside such a list, so it is not covered.
+func (a *App) channelPaneBehindList() bool {
+	if a.focusedPanel != PanelMessages {
+		return false
+	}
+	switch a.view {
+	case ViewActivity, ViewThreads, ViewDrafts:
+		return true
+	}
+	return false
+}
+
 // selectedThreadTS is the thread the selected message belongs to, for a
 // permalink: the thread pane's parent when that pane has focus, else the
 // channel message's own thread_ts (set on a parent, where it equals its

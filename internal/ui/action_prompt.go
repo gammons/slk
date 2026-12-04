@@ -429,7 +429,7 @@ func toastCmd(text string) tea.Cmd { return func() tea.Msg { return ToastMsg{Tex
 // messages-pane slot shows a list, so there is no selected message.
 func (a *App) selectedMessageInFocus() (messages.MessageItem, actionPromptRef, bool) {
 	p, channelID, ok := a.focusedContentPane()
-	if !ok || (a.focusedPanel == PanelMessages && (a.view == ViewActivity || a.view == ViewThreads || a.view == ViewDrafts)) {
+	if !ok || a.channelPaneBehindList() {
 		return messages.MessageItem{}, actionPromptRef{}, false
 	}
 	msg, ok := p.SelectedMessage()
@@ -458,7 +458,7 @@ func (a *App) respondToSelected() tea.Cmd {
 func (a *App) isMessageOpKey(msg tea.KeyMsg) bool {
 	k := a.keys
 	for _, b := range []key.Binding{k.Enter, k.Reaction, k.ReactionNav, k.ListReactions,
-		k.CopyPermalink, k.ForwardMessage, k.MarkUnread, k.SaveThread, k.RemovePreview} {
+		k.CopyPermalink, k.OpenInBrowser, k.ForwardMessage, k.MarkUnread, k.SaveThread, k.RemovePreview} {
 		if key.Matches(msg, b) {
 			return true
 		}

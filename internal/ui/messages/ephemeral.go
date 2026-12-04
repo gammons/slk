@@ -109,10 +109,14 @@ func HasButtonActions(msg MessageItem) bool {
 
 // InteractiveHint is the line under a message with interactive elements:
 // a message with buttons can be answered in slk with b; anything else
-// still needs Slack.
+// still needs Slack, where B opens it. An ephemeral has no permalink
+// (Slack does not know its ts), so B cannot open it.
 func InteractiveHint(msg MessageItem) string {
 	if HasButtonActions(msg) {
 		return "b to respond"
 	}
-	return "↗ open in Slack to interact"
+	if msg.Ephemeral {
+		return "↗ open in Slack to interact"
+	}
+	return "↗ B to open in Slack"
 }
