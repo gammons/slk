@@ -5,6 +5,7 @@
 package messages
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
@@ -12,6 +13,9 @@ import (
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/messages/blockkit"
 )
+
+// anyUserMentionRe matches <@U…> with or without a |name label.
+var anyUserMentionRe = regexp.MustCompile(`<@([A-Z0-9]+)(?:\|([^>]+))?>`)
 
 // Link is one link found in a message's text.
 type Link struct {
@@ -52,6 +56,17 @@ func ExtractLinks(text string) []Link {
 		found = append(found, posLink{
 			start: m[0],
 			link:  Link{URL: channelLinkURL(id, name), Label: label},
+		})
+	}
+	// An @user mention is offered as the DM with that person.
+	for _, m := range anyUserMentionRe.FindAllStringSubmatchIndex(text, -1) {
+		label := ""
+		if m[4] >= 0 {
+			label = "@" + slackEntityDecoder.Replace(text[m[4]:m[5]])
+		}
+		found = append(found, posLink{
+			start: m[0],
+			link:  Link{URL: DMLinkURL(text[m[2]:m[3]]), Label: label},
 		})
 	}
 	// A slack:// deep link is offered with the address its click opens

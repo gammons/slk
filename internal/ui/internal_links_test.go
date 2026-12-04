@@ -223,6 +223,9 @@ func TestInternalLinkLabel(t *testing.T) {
 		{"slack://user?id=U9", "", "@ada"},
 		{"slack://user?team=T1&id=U9", "@Ada L", "@Ada L"},
 		{"slack://user?id=U404", "", ""},
+		{messages.DMLinkURL("U9"), "", "@ada"},
+		{messages.DMLinkURL("U9"), "@bob", "@bob"},
+		{messages.DMLinkURL("U404"), "", ""},
 		{"slack://channel?id=C9", "", "#ops"},
 		{"slack://channel?id=C9&name=eng", "", "#eng"},
 		{"slack://channel?id=C9&name=eng", "#custom", "#custom"},
@@ -321,4 +324,26 @@ func composeFocused(c *compose.Model) bool {
 	focused := afterKeyValue(c, 'z') != before
 	c.SetValue(before)
 	return focused
+}
+
+// An @user mention picked from `o` opens the DM with that person,
+// never the browser; a bot ID is refused.
+func TestDMLinkOpensConversation(t *testing.T) {
+	a := newTestApp(t, newMessageOpts()...)
+	a.browserOpener = func(rawURL string) tea.Cmd { t.Errorf("went to the browser: %q", rawURL); return nil }
+
+	_, cmd := a.Update(OpenLinkMsg{URL: messages.DMLinkURL("U42")})
+	if cmd == nil {
+		t.Fatal("cmd = nil, want the OpenConversation cmd")
+	}
+	got, ok := cmd().(openedConversationMsg)
+	if !ok || len(got.userIDs) != 1 || got.userIDs[0] != "U42" {
+		t.Fatalf("opened %+v, want the DM with U42", got)
+	}
+
+	_, cmd = a.Update(OpenLinkMsg{URL: messages.DMLinkURL("B1")})
+	drainBatch(cmd)
+	if !strings.Contains(statusbarText(a), "can't open a DM") {
+		t.Errorf("bot mention toast = %q, want a refusal", statusbarText(a))
+	}
 }

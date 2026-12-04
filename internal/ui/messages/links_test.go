@@ -16,8 +16,16 @@ func TestExtractLinks(t *testing.T) {
 	}{
 		{
 			name: "no links",
-			text: "just some text with <@U123>",
+			text: "just some text",
 			want: nil,
+		},
+		{
+			name: "user mentions open the DM",
+			text: "ask <@U123> or <@U456|bob>",
+			want: []Link{
+				{URL: "slack://dm?id=U123"},
+				{URL: "slack://dm?id=U456", Label: "@bob"},
+			},
 		},
 		{
 			name: "bare link",
@@ -70,7 +78,7 @@ func TestExtractLinks(t *testing.T) {
 			{URL: "https://a.example/1"},
 			{URL: "slack://channel?id=CFAKE0003&name=ops", Label: "#ops"},
 		}},
-		{name: "user mention", text: "<@UFAKE0001>", want: nil},
+		{name: "user mention", text: "<@UFAKE0001>", want: []Link{{URL: "slack://dm?id=UFAKE0001"}}},
 		{name: "broadcast", text: "<!here> <!subteam^SFAKE0001|@team>", want: nil},
 	}
 	for _, tc := range cases {
