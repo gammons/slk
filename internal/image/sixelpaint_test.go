@@ -225,6 +225,45 @@ func TestSixelPainter_StableGuardStaysQuiet(t *testing.T) {
 	}
 }
 
+// A volatile placement is erased and repainted every frame even when the
+// placement is otherwise identical: the renderer erases the wide-char
+// lines under it on every flush, so the pixels never survive a frame.
+func TestSixelPainter_VolatilePlacementRepaintsEveryFrame(t *testing.T) {
+	p := NewSixelPainter()
+	want := pl("a", 5, 12, 2, 4)
+	want.Guard = "frame-1"
+	want.Volatile = true
+
+	applyPlan(t, p, []SixelPlacement{want}, "", false)
+	plan := p.Plan([]SixelPlacement{want}, "", false)
+	if plan.Painted != 1 || plan.Erased != 1 {
+		t.Fatalf("painted=%d erased=%d on an identical volatile frame, want 1/1", plan.Painted, plan.Erased)
+	}
+	if !strings.Contains(string(plan.Erase), "\x1b[5;12H") {
+		t.Errorf("volatile erase missing the placement position: %q", plan.Erase)
+	}
+	if !strings.Contains(string(plan.Bytes), "\x1bPqa\x1b\\") {
+		t.Errorf("volatile repaint missing the payload: %q", plan.Bytes)
+	}
+}
+
+// Once the rows stop being rewritten the placement settles: an unchanged
+// non-volatile frame paints nothing again.
+func TestSixelPainter_VolatilePlacementSettles(t *testing.T) {
+	p := NewSixelPainter()
+	hot := pl("a", 5, 12, 2, 4)
+	hot.Guard = "frame-1"
+	hot.Volatile = true
+	applyPlan(t, p, []SixelPlacement{hot}, "", false)
+
+	stable := pl("a", 5, 12, 2, 4)
+	stable.Guard = "frame-1"
+	plan := p.Plan([]SixelPlacement{stable}, "", false)
+	if plan.Painted != 0 || plan.Erased != 0 {
+		t.Errorf("painted=%d erased=%d after the volatility lifts, want 0/0", plan.Painted, plan.Erased)
+	}
+}
+
 // ECH clears to the CURRENT background, so an erase with no SGR leaves a
 // bright rectangle where the image was. The pane background must be set
 // before the ECH run and reset after.
