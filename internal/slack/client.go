@@ -730,7 +730,17 @@ func (c *Client) GetChannels(ctx context.Context) ([]slack.Channel, error) {
 
 // GetConversationInfo fetches one conversation (conversations.info).
 func (c *Client) GetConversationInfo(ctx context.Context, channelID string) (*slack.Channel, error) {
-	ch, err := c.api.GetConversationInfoContext(ctx, &slack.GetConversationInfoInput{ChannelID: channelID})
+	return c.getConversationInfo(ctx, channelID, false)
+}
+
+// GetConversationInfoWithMembers is GetConversationInfo with the member
+// count, which costs Slack a count; only the channel info prompt asks.
+func (c *Client) GetConversationInfoWithMembers(ctx context.Context, channelID string) (*slack.Channel, error) {
+	return c.getConversationInfo(ctx, channelID, true)
+}
+
+func (c *Client) getConversationInfo(ctx context.Context, channelID string, members bool) (*slack.Channel, error) {
+	ch, err := c.api.GetConversationInfoContext(ctx, &slack.GetConversationInfoInput{ChannelID: channelID, IncludeNumMembers: members})
 	if err != nil {
 		return nil, fmt.Errorf("getting conversation %s: %w", channelID, err)
 	}

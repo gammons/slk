@@ -45,12 +45,12 @@ func (m Model) layoutAt(width int) layout {
 		labels[i] = m.label(i)
 	}
 	l := layout{
-		title:   wrapLines(m.choice.Title, width, 0),
+		title:   WrapLines(m.choice.Title, width, 0),
 		buttons: buttonrow.Layout(labels, width, buttonGap),
 	}
 	if m.choice.Body != "" {
 		if limit := m.bodyLimit(l); limit > 0 {
-			l.body = wrapLines(m.choice.Body, width, limit)
+			l.body = WrapLines(m.choice.Body, width, limit)
 		}
 	}
 	return l
@@ -175,9 +175,11 @@ func (m Model) renderButtons(placed []buttonrow.Placed) string {
 	return strings.Join(rows, "\n")
 }
 
-// wrapLines word-wraps s to width, keeping paragraph breaks and turning tabs
-// into spaces; no line is wider than width. With max > 0 it keeps max lines, ending the last with "…".
-func wrapLines(s string, width, max int) []string {
+// WrapLines word-wraps s to width, keeping paragraph breaks and turning tabs
+// into spaces; no line is wider than width. With max > 0 it keeps max lines,
+// ending the last with "…". It is how the prompt wraps its body, so a caller
+// fitting several parts into BodyRoom counts their lines with it.
+func WrapLines(s string, width, max int) []string {
 	s = strings.ReplaceAll(s, "\t", " ")
 	var out []string
 	for _, para := range strings.Split(s, "\n") {
