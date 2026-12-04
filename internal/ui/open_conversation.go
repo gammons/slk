@@ -8,11 +8,14 @@ import tea "charm.land/bubbletea/v2"
 
 // msgPrefill is what /msg asks of an open: text is offered as the
 // conversation's draft once it opens, and origin is where /msg was typed,
-// so a failed open can give the command back. The zero value, which the
-// new-message picker passes, asks for neither.
+// so a failed open can give the command back. stayNormal opens the
+// conversation without focusing its composer (an @mention link, like a
+// #channel link). The zero value, which the new-message picker passes,
+// asks for none of these.
 type msgPrefill struct {
-	text   string
-	origin commandOrigin
+	text       string
+	origin     commandOrigin
+	stayNormal bool
 }
 
 // openConversation opens (or finds) the DM or group DM with userIDs: a

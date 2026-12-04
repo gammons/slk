@@ -2,7 +2,8 @@
 //
 // Links to slk itself: the slack:// addresses rendered for #channel
 // mentions, and any other Slack deep link a message carries
-// (slack://user opens the profile dialog). They never
+// (slack://user opens the profile dialog, slack://dm the DM with an
+// @user mention's person). They never
 // reach the OS launcher - a target slk cannot open is refused with a
 // toast - so the click behaves like an in-app navigation, not like an
 // external link.
@@ -62,6 +63,13 @@ func (a *App) openInternalLink(raw string) (cmd tea.Cmd, handled bool) {
 			return toastWithClear(a, "Can't open a profile from here", 2*time.Second), true
 		}
 		return a.openUserProfileFor(id, noProfileLinkToast), true
+	case "dm":
+		// An @user mention, from the link picker: open the DM with them.
+		id := u.Query().Get("id")
+		if !hasProfile(id) {
+			return toastWithClear(a, "slk can't open a DM with this mention", 2*time.Second), true
+		}
+		return a.openConversation([]string{id}, msgPrefill{stayNormal: true}), true
 	default:
 		return toastWithClear(a, "slk can't open this Slack link yet", 2*time.Second), true
 	}
@@ -79,7 +87,7 @@ func (a *App) internalLinkLabel(raw, label string) string {
 	if err != nil {
 		return label
 	}
-	if strings.EqualFold(u.Host, "user") {
+	if strings.EqualFold(u.Host, "user") || strings.EqualFold(u.Host, "dm") {
 		// A bare slack://user link draws the person's name.
 		if name := a.userNames[u.Query().Get("id")]; name != "" {
 			return "@" + name
