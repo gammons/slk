@@ -6,6 +6,7 @@ import (
 	"time"
 
 	emojiutil "github.com/gammons/slk/internal/emoji"
+	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/messages/blockkit"
 	"github.com/gammons/slk/internal/ui/peerstatus"
 )
@@ -89,8 +90,8 @@ func displayedAuthor(msg MessageItem, names map[string]string) string {
 }
 
 // messageShowsUser reports whether a rendered row displays userID: as
-// its author, a huddle participant, or an <@id> mention in a lane the
-// pane draws.
+// its author, a huddle participant, or an <@id> mention or bare
+// slack://user link in a lane the pane draws.
 func messageShowsUser(msg MessageItem, userID string) bool {
 	if userID == "" {
 		return false
@@ -108,11 +109,29 @@ func messageShowsUser(msg MessageItem, userID string) bool {
 	needle := "<@" + userID
 	found := false
 	walkMessageText(msg, func(text string) {
-		if !found && strings.Contains(text, needle) {
+		if !found && (strings.Contains(text, needle) || NamesDeepLink(text, "user", userID)) {
 			found = true
 		}
 	})
 	return found
+}
+
+// NamesDeepLink reports whether text holds a bare slack:// link of kind
+// to id: one with no label, so it draws a name from the maps. A
+// labeled link draws its label and never changes with a name.
+func NamesDeepLink(text, kind, id string) bool {
+	if !strings.Contains(text, "slack://") {
+		return false
+	}
+	for _, m := range slackurl.DeepLinkTokenRe.FindAllStringSubmatch(text, -1) {
+		if m[2] != "" {
+			continue
+		}
+		if dl, ok := slackurl.ParseDeepLink(m[1]); ok && dl.Kind == kind && dl.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func messageMentionsChannel(msg MessageItem, channelID string) bool {
@@ -122,7 +141,7 @@ func messageMentionsChannel(msg MessageItem, channelID string) bool {
 	needle := "<#" + channelID
 	found := false
 	walkMessageText(msg, func(text string) {
-		if !found && strings.Contains(text, needle) {
+		if !found && (strings.Contains(text, needle) || NamesDeepLink(text, "channel", channelID)) {
 			found = true
 		}
 	})

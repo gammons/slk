@@ -36,3 +36,32 @@ func TestStartupChannelID(t *testing.T) {
 		}
 	}
 }
+
+// A Grid user's row is stored under the workspace that first cached it,
+// so an mpdm channel in another workspace names a handle this
+// workspace's ListUsers never saw. Seeding every cached handle keeps
+// the row showing the display name Slack shows.
+func TestSeedUserHandles_CrossWorkspace(t *testing.T) {
+	db := newTestDB(t)
+	if err := db.UpsertWorkspace(cache.Workspace{ID: "T2", Name: "Other"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []cache.User{
+		{ID: "U1", WorkspaceID: "T1", Name: "alice", DisplayName: "Alice"},
+		{ID: "U2", WorkspaceID: "T2", Name: "bob", DisplayName: "Bob"},
+	} {
+		if err := db.UpsertUser(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	wctx := &WorkspaceContext{UserNamesByHandle: map[string]string{"alice": "local-name"}}
+	seedUserHandles(wctx, db)
+
+	if got := wctx.UserNamesByHandle["bob"]; got != "Bob" {
+		t.Errorf("cross-workspace handle = %q, want Bob", got)
+	}
+	if got := wctx.UserNamesByHandle["alice"]; got != "local-name" {
+		t.Errorf("workspace-scoped name overridden: %q, want local-name", got)
+	}
+}

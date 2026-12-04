@@ -227,6 +227,39 @@ func TestSidebarFilter(t *testing.T) {
 	}
 }
 
+// A name filter shows matches inside a collapsed section, puts the
+// cursor on the first match, and clearing it leaves the cursor there.
+func TestSidebarFilterRevealsCollapsedAndKeepsCursor(t *testing.T) {
+	m := New([]ChannelItem{
+		{ID: "C1", Name: "general", Type: "channel", Section: "Eng"},
+		{ID: "C2", Name: "random", Type: "channel", Section: "Eng"},
+		{ID: "C3", Name: "ops", Type: "channel", Section: "Ops"},
+	})
+	m.ToggleCollapse("Eng")
+	m.SetFilter("rand")
+	if got := m.SelectedID(); got != "C2" {
+		t.Fatalf("cursor on %q, want C2 (a match in a collapsed section)", got)
+	}
+	m.SetFilter("")
+	if len(m.VisibleItems()) != 3 {
+		t.Errorf("visible = %d after clearing, want 3", len(m.VisibleItems()))
+	}
+	if got := m.SelectedID(); got != "C2" {
+		t.Errorf("cursor on %q after clearing, want C2 (not the Eng header)", got)
+	}
+	if !m.IsCollapsed("Eng") {
+		t.Error("clearing the filter expanded the section")
+	}
+	m.SetFilter("op")
+	if got := m.SelectedID(); got != "C3" {
+		t.Fatalf("cursor on %q, want C3", got)
+	}
+	m.SetFilter("")
+	if got := m.SelectedID(); got != "C3" {
+		t.Errorf("cursor on %q after clearing, want C3", got)
+	}
+}
+
 func TestUpsertItem_AddsNewChannel(t *testing.T) {
 	m := New(nil)
 	m.SetItems([]ChannelItem{{ID: "C1", Name: "general", Type: "channel"}})
@@ -513,6 +546,30 @@ func TestOrderedSections_SlackMode_HonorsLinkedListOrder(t *testing.T) {
 		if got[i] != w {
 			t.Errorf("[%d] = %q, want %q", i, got[i], w)
 		}
+	}
+}
+
+// An empty standard section keeps its header, except under a name
+// filter, where it would be a header with nothing under it.
+func TestSlackMode_FilterHidesEmptyStandardSections(t *testing.T) {
+	m := New([]ChannelItem{
+		{ID: "C1", Name: "ch1", Type: "channel", Section: "A"},
+		{ID: "C2", Name: "ch2", Type: "channel", Section: "B"},
+	})
+	m.SetSectionsProvider(&fakeProvider{
+		ready: true,
+		sections: []SectionMeta{
+			{ID: "A", Name: "Alerts", Type: "standard"},
+			{ID: "B", Name: "Books", Type: "standard"},
+		},
+	})
+	m.SetFilter("ch2")
+	if got := slackModeNavHeaders(&m); len(got) != 1 || got[0] != "B" {
+		t.Errorf("headers = %v, want [B]", got)
+	}
+	m.SetFilter("")
+	if got := slackModeNavHeaders(&m); len(got) != 2 {
+		t.Errorf("headers = %v, want both after clearing", got)
 	}
 }
 

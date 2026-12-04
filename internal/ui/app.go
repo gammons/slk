@@ -469,6 +469,9 @@ type App struct {
 	// thread panel parent's UserName without round-tripping through any
 	// sub-component's API.
 	userNames map[string]string
+	// userHandles is the user-id -> Slack handle map from the active
+	// workspace, used by the @ picker's username matching.
+	userHandles map[string]string
 
 	// Per-window model config retention (Phase 3): the most recent
 	// values pushed through the App-level Set* forwarders, kept so
@@ -764,6 +767,12 @@ type App struct {
 	// sidebarResizeFrom is the width a drag started at, 0 when none is on.
 	sidebarMouseResize bool
 	sidebarResizeFrom  int
+	// sortChannels is [sidebar] sort_channels, and slackChannelSort and
+	// slackBoostUnreads the active workspace's Slack prefs it follows
+	// when "auto" (see applyChannelSort).
+	sortChannels      string
+	slackChannelSort  string
+	slackBoostUnreads bool
 
 	// settings persists the theme choice and sidebar width. Nil until wired.
 	settings core.SettingsService
@@ -1173,16 +1182,24 @@ func NewApp() *App {
 	app.compose.SetEmojiEntries(emoji.BuildEntries(nil))
 	app.threadCompose.SetEmojiEntries(emoji.BuildEntries(nil))
 	app.wireSlashCompletion()
-	// Seed the channel finder with the "Threads" view shortcut so users
-	// can jump to the threads-list view from the same overlay they use
-	// to switch channels (ctrl+t / ctrl+p). Selecting this row dispatches
-	// ThreadsViewActivatedMsg in handleChannelFinderMode below.
-	app.channelFinder.SetSyntheticItems([]core.ChannelFinderItem{{
-		ID:     channelfinder.ThreadsViewID,
-		Name:   "Threads",
-		Type:   "threads",
-		Joined: true,
-	}})
+	// Seed the channel finder with the Threads and Drafts view shortcuts
+	// so users can jump to either from the same overlay they use to
+	// switch channels (ctrl+t / ctrl+p). Order matches the sidebar.
+	// Selecting a row dispatches its view message in handleChannelFinderMode.
+	app.channelFinder.SetSyntheticItems([]core.ChannelFinderItem{
+		{
+			ID:     channelfinder.ThreadsViewID,
+			Name:   "Threads",
+			Type:   "threads",
+			Joined: true,
+		},
+		{
+			ID:     channelfinder.DraftsViewID,
+			Name:   "Drafts",
+			Type:   "drafts",
+			Joined: true,
+		},
+	})
 	// Seed the statusbar hint with the configured help key label so it
 	// stays accurate if the binding is ever changed.
 	app.statusbar.SetHelpHint(app.defaultHelpHint())
@@ -1641,6 +1658,9 @@ func (a *App) openReactionsView() tea.Cmd {
 // nothing.
 const noProfileToast = "No profile for this message"
 
+// noProfileLinkToast refuses a slack://user link that names no person.
+const noProfileLinkToast = "This link names no person"
+
 // openUserProfile shows the sidebar's selected row when the sidebar has
 // focus (openSidebarInfo). Otherwise it opens the read-only "who is this
 // person?" modal for the selected message's author (main pane) or
@@ -1668,14 +1688,27 @@ func (a *App) openUserProfile() tea.Cmd {
 			}
 		}
 	}
-	if !ok || userID == "" || strings.HasPrefix(userID, "B") {
+	if !ok {
 		return toastWithClear(a, noProfileToast, 2*time.Second)
 	}
-	return a.openProfileOf(userID)
+	return a.openUserProfileFor(userID, noProfileToast)
 }
 
-// openProfileOf opens the profile dialog for userID and returns its fetch.
-func (a *App) openProfileOf(userID string) tea.Cmd {
+// hasProfile reports whether userID names a person the profile dialog
+// can show: not empty, and not a bot ID ("B…", cmd/slk/history.go's
+// stand-in for a message with no human author).
+func hasProfile(userID string) bool {
+	return userID != "" && !strings.HasPrefix(userID, "B")
+}
+
+// openUserProfileFor opens the profile dialog for userID in the active
+// workspace: the body of openUserProfile once it has a person, shared
+// with a slack://user link. An empty id or a bot ID ("B…") opens
+// nothing and toasts refusal.
+func (a *App) openUserProfileFor(userID, refusal string) tea.Cmd {
+	if !hasProfile(userID) {
+		return toastWithClear(a, refusal, 2*time.Second)
+	}
 	teamID := a.activeTeamID
 	a.userProfile.Open(userprofile.Seed{
 		TeamID:      teamID,
@@ -2643,6 +2676,11 @@ func (a *App) SetMode(mode Mode) {
 	// exitCommandMode, which clears before calling here.
 	if a.mode == ModeCommand && mode != ModeCommand {
 		a.clearCmdline()
+	}
+	// Same for the sidebar filter: leaving its mode by any path restores
+	// the full channel list.
+	if a.mode == ModeSidebarFilter && mode != ModeSidebarFilter {
+		a.endSidebarFilter()
 	}
 	// Same for a modal: a global intercept (ctrl+c) leaves its mode
 	// without going through its key handler, and it would stay drawn
@@ -3910,17 +3948,29 @@ func (a *App) SetUserNames(names map[string]string) {
 	}
 	a.threadPanel.SetUserNames(names)
 
-	// Build user list for mention picker. Deactivated users are marked,
-	// not dropped: compose leaves them out of the suggestions but still
-	// translates a hand-typed "@Name", and names keeps them so old
-	// messages still render their authors.
+	a.publishMentionUsers()
+}
+
+// publishMentionUsers rebuilds the mention picker's candidate list from
+// the current name map and hands it to both composers.
+//
+// A name can be resolved after the workspace snapshot (a message author
+// the engine met later); the panes patch that name in place, but the
+// picker held a frozen copy until the next workspace switch, so typing
+// the name found nobody. Every path that changes the map must publish
+// again.
+//
+// Deactivated users are marked, not dropped: compose leaves them out of
+// the suggestions but still translates a hand-typed "@Name", and names
+// keeps them so old messages still render their authors.
+func (a *App) publishMentionUsers() {
 	hidden := a.hiddenUsers()
-	users := make([]mentionpicker.User, 0, len(names))
-	for id, displayName := range names {
+	users := make([]mentionpicker.User, 0, len(a.userNames))
+	for id, displayName := range a.userNames {
 		users = append(users, mentionpicker.User{
 			ID:          id,
 			DisplayName: displayName,
-			Username:    "",
+			Username:    a.userHandles[id],
 			IsExternal:  a.externalUsers[id],
 			Deactivated: hidden[id],
 		})
@@ -4308,6 +4358,7 @@ type SidebarStyle struct {
 	ActiveOnly       bool   // active_only
 	MouseResize      bool   // mouse_resize
 	SortDMsByRecency bool   // sort_dms_by_recency
+	SortChannels     string // sort_channels: auto, recent or alphabetical
 }
 
 // SetSidebarStyle applies the [sidebar] switches.
@@ -4316,7 +4367,27 @@ func (a *App) SetSidebarStyle(s SidebarStyle) {
 	a.sidebar.SetPrivateGlyph(s.PrivateGlyph)
 	a.sidebar.SetActiveOnly(s.ActiveOnly)
 	a.sidebar.SetSortDMsByRecency(s.SortDMsByRecency)
+	a.sortChannels = s.SortChannels
+	a.applyChannelSort()
 	a.sidebarMouseResize = s.MouseResize
+}
+
+// setSlackChannelSort records the active workspace's Slack sidebar sort
+// prefs and applies them.
+func (a *App) setSlackChannelSort(channelSort string, boostUnreads bool) {
+	a.slackChannelSort = channelSort
+	a.slackBoostUnreads = boostUnreads
+	a.applyChannelSort()
+}
+
+// applyChannelSort orders channels by recent activity when [sidebar]
+// sort_channels is "recent", or when it is "auto" and the workspace's
+// Slack channel_sort pref is "recent". Unread channels go first when
+// Slack's boost_unreads pref is on.
+func (a *App) applyChannelSort() {
+	recent := a.sortChannels == "recent" ||
+		(a.sortChannels != "alphabetical" && a.slackChannelSort == "recent")
+	a.sidebar.SetChannelSort(recent, a.slackBoostUnreads)
 }
 
 // SetSidebarStartCollapsed starts every sidebar section collapsed.

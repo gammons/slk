@@ -848,6 +848,31 @@ func TestFilterAccentInsensitive(t *testing.T) {
 	}
 }
 
+// TestSyntheticItemsKeepRegistrationOrder verifies that several synthetic
+// destinations stay in the order they were registered. Name order would
+// put Drafts above Threads, and a recent channel would sort first if the
+// synthetic pin did not win.
+func TestSyntheticItemsKeepRegistrationOrder(t *testing.T) {
+	m := New()
+	m.SetSyntheticItems([]core.ChannelFinderItem{
+		{ID: ThreadsViewID, Name: "Threads", Type: "threads", Joined: true},
+		{ID: DraftsViewID, Name: "Drafts", Type: "drafts", Joined: true},
+	})
+	m.SetItems([]core.ChannelFinderItem{
+		{ID: "C1", Name: "aaa", Type: "channel", Joined: true, LastVisited: 9999},
+	})
+	m.Open()
+
+	got := m.FilteredItems()
+	if len(got) != 3 || got[0].ID != ThreadsViewID || got[1].ID != DraftsViewID || got[2].ID != "C1" {
+		names := make([]string, len(got))
+		for i, it := range got {
+			names[i] = it.Name
+		}
+		t.Fatalf("order = %v, want Threads, Drafts, then the channel", names)
+	}
+}
+
 // TestSyntheticItemsPinnedAtTopEmptyQuery verifies that synthetic
 // destinations (e.g. the Threads view) sort above all real channels under
 // empty-query, regardless of LastVisited. This is what makes the entry

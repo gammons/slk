@@ -30,7 +30,7 @@ func (a *App) openSidebarInfo() tea.Cmd {
 		return toastWithClear(a, noSidebarInfoToast, 2*time.Second)
 	}
 	if item.DMUserID != "" {
-		return a.openProfileOf(item.DMUserID)
+		return a.openUserProfileFor(item.DMUserID, noSidebarInfoToast)
 	}
 	return a.openChannelInfo(item)
 }

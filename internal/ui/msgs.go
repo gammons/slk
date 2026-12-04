@@ -393,7 +393,12 @@ type (
 		TeamID      string
 		UserID      string
 		DisplayName string
-		IsBot       bool
+		// Username is the Slack handle when the resolving call knew it
+		// (a profile fetch does); empty when only a cached name was
+		// learned, in which case the workspace's UserHandles map
+		// already has it.
+		Username string
+		IsBot    bool
 	}
 	// ChannelResolvedMsg learns a mention name without joining the channel
 	// or adding it to the sidebar and compose pickers.
@@ -435,9 +440,14 @@ type (
 		// whether an archive permalink belongs to this workspace.
 		Domain           string
 		PermalinkDomains []string // configured aliases for archive permalink routing
-		Theme            string   // resolved theme name (per-workspace or global default)
-		SidebarWidth     int      // resolved sidebar width (per-workspace or global default)
-		Channels         []sidebar.ChannelItem
+		// UserHandles maps user ID -> Slack handle for every cached
+		// user, across workspaces: the @ picker matches handles as
+		// well as display names, and a Grid user's row is stored
+		// under the workspace that first cached it.
+		UserHandles  map[string]string
+		Theme        string // resolved theme name (per-workspace or global default)
+		SidebarWidth int    // resolved sidebar width (per-workspace or global default)
+		Channels     []sidebar.ChannelItem
 		// ChannelNames includes known non-member channels for mention rendering.
 		ChannelNames map[string]string
 		FinderItems  []core.ChannelFinderItem
@@ -473,6 +483,10 @@ type (
 		// SectionDefaults are the workspace's [sections] ordering and
 		// collapse defaults, read-only, for the sidebar's config mode.
 		SectionDefaults map[string]sidebar.SectionDefault
+		// ChannelSort and BoostUnreads are the workspace's Slack sidebar
+		// sort prefs, which [sidebar] sort_channels = "auto" follows.
+		ChannelSort  string
+		BoostUnreads bool
 		// DefaultChannel is the workspace's configured default_channel,
 		// matched by matchChannelByName. It is opened on the first switch
 		// to the workspace in a session, and when the channel last viewed
@@ -545,9 +559,14 @@ type (
 		// whether an archive permalink belongs to this workspace.
 		Domain           string
 		PermalinkDomains []string // configured aliases for archive permalink routing
-		Theme            string   // resolved theme name (per-workspace or global default)
-		SidebarWidth     int      // resolved sidebar width (per-workspace or global default)
-		Channels         []sidebar.ChannelItem
+		// UserHandles maps user ID -> Slack handle for every cached
+		// user, across workspaces: the @ picker matches handles as
+		// well as display names, and a Grid user's row is stored
+		// under the workspace that first cached it.
+		UserHandles  map[string]string
+		Theme        string // resolved theme name (per-workspace or global default)
+		SidebarWidth int    // resolved sidebar width (per-workspace or global default)
+		Channels     []sidebar.ChannelItem
 		// ChannelNames includes known non-member channels for mention rendering.
 		ChannelNames map[string]string
 		FinderItems  []core.ChannelFinderItem
@@ -582,6 +601,10 @@ type (
 		// SectionDefaults are the workspace's [sections] ordering and
 		// collapse defaults, read-only, for the sidebar's config mode.
 		SectionDefaults map[string]sidebar.SectionDefault
+		// ChannelSort and BoostUnreads are the workspace's Slack sidebar
+		// sort prefs, which [sidebar] sort_channels = "auto" follows.
+		ChannelSort  string
+		BoostUnreads bool
 		// InitialActive is true for exactly one WorkspaceReadyMsg per
 		// program run: the workspace whose team ID matches the configured
 		// default_workspace, or — if no default is configured — the first

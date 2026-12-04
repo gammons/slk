@@ -137,6 +137,10 @@ func isDMRow(item ChannelItem) bool {
 	return item.Type == "dm" || item.Type == "group_dm"
 }
 
+func isChannelRow(item ChannelItem) bool {
+	return item.Type == "channel" || item.Type == "private"
+}
+
 func sectionForLegacy(item ChannelItem) string {
 	if item.Section != "" {
 		return item.Section
@@ -342,6 +346,11 @@ type Model struct {
 	// by name, as Slack does ([sidebar] sort_dms_by_recency). The
 	// Direct Messages header's control toggles it at runtime.
 	sortDMsByRecency bool
+	// sortChannelsByRecency orders channel/private rows by activity
+	// ([sidebar] sort_channels, or Slack's channel_sort pref), and
+	// boostUnreads puts the unread ones first (Slack's boost_unreads).
+	sortChannelsByRecency bool
+	boostUnreads          bool
 
 	// Staleness filter: items whose last_read_ts (from the read-state
 	// DB, fetched via readStateReader in rebuildFilter) is older than
@@ -682,9 +691,9 @@ func (m *Model) Invalidate() {
 		if len(m.filtered) < len(m.items) {
 			revealed = m.revealUnreadHidden(state)
 		}
-		// A read mark changes DM recency, so the order has to follow
-		// even when no hidden row was revealed.
-		if revealed || m.sortDMsByRecency {
+		// A read mark changes DM and channel recency, so the order has
+		// to follow even when no hidden row was revealed.
+		if revealed || m.sortDMsByRecency || m.sortChannelsByRecency {
 			m.sortFiltered(state)
 			m.rebuildNavWithCursor(key, hadKey)
 		}
@@ -749,7 +758,9 @@ func (m *Model) SetShowUnreadInCollapsed(on bool) {
 // hiddenByCollapse reports whether item's row is left out of nav because
 // its section is collapsed. buildCache draws what nav holds.
 func (m *Model) hiddenByCollapse(section string, item ChannelItem, readState map[string]core.ReadState) bool {
-	if !m.IsCollapsed(section) || item.ID == m.activeID || item.ID == m.revealID {
+	// A name filter shows every match: a collapsed section must not hide
+	// the row the user typed for.
+	if m.filter != "" || !m.IsCollapsed(section) || item.ID == m.activeID || item.ID == m.revealID {
 		return false
 	}
 	if !m.showUnreadInCollapsed {
@@ -824,7 +835,9 @@ func (m *Model) modelOrderedSections(filtered []int) []string {
 	}
 	out := make([]string, 0, len(metas))
 	for _, meta := range metas {
-		if meta.Type == "standard" || hasItem[meta.ID] {
+		// An empty standard section still shows, except under a name
+		// filter, where it would be a header with no matches.
+		if (meta.Type == "standard" && m.filter == "") || hasItem[meta.ID] {
 			out = append(out, meta.ID)
 		}
 	}
@@ -944,6 +957,18 @@ func (m *Model) SetSortDMsByRecency(enabled bool) {
 		return
 	}
 	m.sortDMsByRecency = enabled
+	m.refilter()
+}
+
+// SetChannelSort orders channels and private channels by recent
+// activity instead of by name, with unread ones first when boostUnreads
+// is set.
+func (m *Model) SetChannelSort(recent, boostUnreads bool) {
+	if m.sortChannelsByRecency == recent && m.boostUnreads == boostUnreads {
+		return
+	}
+	m.sortChannelsByRecency = recent
+	m.boostUnreads = boostUnreads
 	m.refilter()
 }
 
@@ -1673,16 +1698,38 @@ func (m *Model) Items() []ChannelItem {
 	return m.items
 }
 
+// SetFilter narrows the list to items whose folded name contains the
+// folded filter (text.Fold: case- and accent-insensitive). While a
+// filter is set the cursor goes to the first matching channel, so Enter
+// opens it; clearing the filter keeps the cursor on the row it was on, revealing
+// it when its section is collapsed.
 func (m *Model) SetFilter(filter string) {
+	key, hadKey := m.currentCursorKey()
 	m.filter = filter
 	m.rebuildFilter()
-	m.rebuildNav()
-	// Filter changes reset the cursor to the top so j/k starts from a
-	// sensible place after a typed search.
-	m.cursor = 0
+	if filter == "" {
+		m.rebuildNavWithCursor(key, hadKey)
+		if hadKey && key.kind == navChannel {
+			// A match inside a collapsed section drops out of nav now;
+			// reveal it so the cursor stays on it, not the header.
+			m.SelectByID(key.id)
+		}
+	} else {
+		m.rebuildNav()
+		m.cursor = 0
+		for i, n := range m.nav {
+			if n.kind == navChannel {
+				m.cursor = i
+				break
+			}
+		}
+	}
 	m.cacheValid = false
 	m.dirty()
 }
+
+// Filter returns the name filter SetFilter last set.
+func (m *Model) Filter() string { return m.filter }
 
 func (m *Model) VisibleItems() []ChannelItem {
 	var result []ChannelItem
@@ -1906,8 +1953,9 @@ func (m *Model) sortFiltered(readState map[string]core.ReadState) {
 	//   1. Channels with ChannelOrder > 0 come first, sorted ascending
 	//      (from SectionDef "<pattern>:<N>" suffixes; config-mode only).
 	//   2. Channels with equal ChannelOrder sort alphabetically by name.
-	//      A second pass (sortDMsInSections) then reorders the unpinned
-	//      DM slots by activity when sortDMsByRecency is on.
+	//      A second pass (sortRecentInSections) then reorders the unpinned
+	//      DM slots by activity when sortDMsByRecency is on, and the
+	//      unpinned channel slots when sortChannelsByRecency is on.
 	//      Section order is preserved.
 	// Snapshot star identities once per rebuild, not inside the comparator.
 	// Names are presentation only: a custom section named Starred is ordinary.
@@ -1955,17 +2003,19 @@ func (m *Model) sortFiltered(readState map[string]core.ReadState) {
 		}
 		return na < nb
 	})
-	m.sortDMsInSections(readState)
+	m.sortRecentInSections(readState)
 }
 
-// sortDMsInSections reorders only the unpinned DM slots of each
-// section, leaving every other row where the alphabetical sort put it.
+// sortRecentInSections reorders only the unpinned DM slots of each
+// section when sortDMsByRecency is on, and the unpinned channel slots
+// when sortChannelsByRecency is on, leaving every other row where the
+// alphabetical sort put it.
 // Sorting DMs inside the main comparator would make the order
 // intransitive in a section mixing DMs with channels or apps: the
 // name comparisons around the DM would contradict its recency
 // comparison with another DM.
-func (m *Model) sortDMsInSections(readState map[string]core.ReadState) {
-	if !m.sortDMsByRecency {
+func (m *Model) sortRecentInSections(readState map[string]core.ReadState) {
+	if !m.sortDMsByRecency && !m.sortChannelsByRecency {
 		return
 	}
 	for start := 0; start < len(m.filtered); {
@@ -1974,19 +2024,24 @@ func (m *Model) sortDMsInSections(readState map[string]core.ReadState) {
 		for end < len(m.filtered) && m.sectionFor(m.items[m.filtered[end]]) == section {
 			end++
 		}
-		m.sortDMSlots(m.filtered[start:end], readState)
+		if m.sortDMsByRecency {
+			m.sortRecentSlots(m.filtered[start:end], isDMRow, true, readState)
+		}
+		if m.sortChannelsByRecency {
+			m.sortRecentSlots(m.filtered[start:end], isChannelRow, m.boostUnreads, readState)
+		}
 		start = end
 	}
 }
 
-// sortDMSlots sorts the unpinned DM rows in slots (a contiguous slice
-// of m.filtered belonging to one section) by dmBefore, writing the
-// result back into the same slots. Pinned DMs keep the position the
-// ChannelOrder sort gave them.
-func (m *Model) sortDMSlots(slots []int, readState map[string]core.ReadState) {
+// sortRecentSlots sorts the unpinned rows matching match in slots (a
+// contiguous slice of m.filtered belonging to one section) by
+// recentBefore, writing the result back into the same slots. Pinned
+// rows keep the position the ChannelOrder sort gave them.
+func (m *Model) sortRecentSlots(slots []int, match func(ChannelItem) bool, unreadFirst bool, readState map[string]core.ReadState) {
 	var at []int
 	for i, idx := range slots {
-		if isDMRow(m.items[idx]) && m.items[idx].ChannelOrder == 0 {
+		if match(m.items[idx]) && m.items[idx].ChannelOrder == 0 {
 			at = append(at, i)
 		}
 	}
@@ -1998,18 +2053,19 @@ func (m *Model) sortDMSlots(slots []int, readState map[string]core.ReadState) {
 		ordered[i] = slots[pos]
 	}
 	sort.SliceStable(ordered, func(a, b int) bool {
-		return m.dmBefore(m.items[ordered[a]], m.items[ordered[b]], readState)
+		return m.recentBefore(m.items[ordered[a]], m.items[ordered[b]], unreadFirst, readState)
 	})
 	for i, pos := range at {
 		slots[pos] = ordered[i]
 	}
 }
 
-// dmBefore orders two DMs by activity: unread first, then the newest
-// recorded message (LatestTS), falling back to LastReadTS, then name.
-func (m *Model) dmBefore(a, b ChannelItem, readState map[string]core.ReadState) bool {
+// recentBefore orders two rows by activity: unread first when
+// unreadFirst is set, then the newest recorded message (LatestTS),
+// falling back to LastReadTS, then name.
+func (m *Model) recentBefore(a, b ChannelItem, unreadFirst bool, readState map[string]core.ReadState) bool {
 	da, db := readState[a.ID], readState[b.ID]
-	if da.HasUnread != db.HasUnread {
+	if unreadFirst && da.HasUnread != db.HasUnread {
 		return da.HasUnread
 	}
 	ta, oka := parseSlackTS(dmActivityTS(da))

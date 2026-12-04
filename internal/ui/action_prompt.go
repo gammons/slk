@@ -333,7 +333,7 @@ func (a *App) tryOpenActionPrompt() tea.Cmd {
 		if a.mode.IsModalOverlay() {
 			return a.toastActionWaiting(ref)
 		}
-		if a.mode == ModeCommand || a.mode == ModeSearch ||
+		if a.mode == ModeCommand || a.mode == ModeSearch || a.mode == ModeSidebarFilter ||
 			(a.mode == ModeInsert && a.focusedComposerValue() != "") {
 			return a.toastActionWaiting(ref)
 		}

@@ -1,6 +1,9 @@
 package cache
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 type User struct {
 	ID          string
@@ -52,7 +55,13 @@ type User struct {
 // deleted, unlike status, IS written on conflict: every caller passes a full
 // profile's Deleted. A future caller that upserts a placeholder must read the
 // row's flag first, or it will un-delete a deactivated user.
+//
+// updated_at is stamped with the current time unless the caller sets
+// UpdatedAt; the resolver reads it as the profile's age.
 func (db *DB) UpsertUser(u User) error {
+	if u.UpdatedAt == 0 {
+		u.UpdatedAt = time.Now().Unix()
+	}
 	_, err := db.conn.Exec(`
 		INSERT INTO users (id, workspace_id, home_team_id, name, display_name, avatar_url, presence, is_bot, deleted, is_external, status_emoji, status_text, status_expiration, huddle_state, huddle_expiration, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -70,6 +79,17 @@ func (db *DB) UpsertUser(u User) error {
 		u.StatusEmoji, u.StatusText, u.StatusExpiration, u.HuddleState, u.HuddleExpiration, u.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("upserting user: %w", err)
+	}
+	return nil
+}
+
+// StampUserUpdatedAt sets updated_at on a row that has none (written
+// before profiles were stamped, or by a writer that does not stamp), so
+// a legacy row's age counts from now instead of from the epoch.
+func (db *DB) StampUserUpdatedAt(id string, at int64) error {
+	_, err := db.conn.Exec(`UPDATE users SET updated_at = ? WHERE id = ? AND updated_at = 0`, at, id)
+	if err != nil {
+		return fmt.Errorf("stamping user %s: %w", id, err)
 	}
 	return nil
 }
@@ -103,6 +123,29 @@ func (db *DB) GetUser(id string) (User, error) {
 	return u, nil
 }
 
+// UserIDHandles returns user ID -> Slack handle for every cached user,
+// across workspaces. users.workspace_id records the workspace that first
+// cached the row; on an Enterprise Grid the same person is met in several
+// workspaces, and the @ picker has to match their handle in all of them.
+// Rows without a handle are skipped.
+func (db *DB) UserIDHandles() (map[string]string, error) {
+	rows, err := db.conn.Query(`SELECT id, name FROM users WHERE name != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("listing user handles: %w", err)
+	}
+	defer rows.Close()
+
+	handles := map[string]string{}
+	for rows.Next() {
+		var id, handle string
+		if err := rows.Scan(&id, &handle); err != nil {
+			return nil, fmt.Errorf("scanning user handle: %w", err)
+		}
+		handles[id] = handle
+	}
+	return handles, rows.Err()
+}
+
 func (db *DB) ListUsers(workspaceID string) ([]User, error) {
 	rows, err := db.conn.Query(`
 		SELECT id, workspace_id, home_team_id, name, display_name, avatar_url, presence, is_bot, deleted,
@@ -125,6 +168,34 @@ func (db *DB) ListUsers(workspaceID string) ([]User, error) {
 		users = append(users, u)
 	}
 	return users, rows.Err()
+}
+
+// UserHandles returns handle -> display name for every cached user, not
+// only those attributed to one workspace. users.workspace_id records the
+// workspace that first cached the row; on an Enterprise Grid a user met
+// in one workspace is the same person in every workspace, and an mpdm
+// channel name carries handles from whichever workspaces its members
+// came from. A user with no display name falls back to the handle; a row
+// with no handle is skipped.
+func (db *DB) UserHandles() (map[string]string, error) {
+	rows, err := db.conn.Query(`SELECT name, display_name FROM users WHERE name != ''`)
+	if err != nil {
+		return nil, fmt.Errorf("listing user handles: %w", err)
+	}
+	defer rows.Close()
+
+	handles := map[string]string{}
+	for rows.Next() {
+		var handle, display string
+		if err := rows.Scan(&handle, &display); err != nil {
+			return nil, fmt.Errorf("scanning user handle: %w", err)
+		}
+		if display == "" {
+			display = handle
+		}
+		handles[handle] = display
+	}
+	return handles, rows.Err()
 }
 
 // ExternalUsers returns a caller-owned set of cached users external to

@@ -30,6 +30,7 @@
 | `Down` | Insert | Next line; on the last line, jump to end of message |
 | `gg` / `G` | Normal | Jump to top / bottom |
 | `/` | Normal | Search in channel (vim-style; searches cached history of the current channel) |
+| `/` | Normal (sidebar) | Filter the channel list by name as you type (case- and accent-insensitive); `Up`/`Down` or `Ctrl+p`/`Ctrl+n` move through the matches, `Enter` opens the highlighted one, `Esc` clears the filter |
 | `n` / `N` | Normal | Next / previous search match (wraps) |
 | `a` / `A` | Normal | Jump to next / previous unread channel (wraps) |
 | `z` / `Z` | Normal | Jump to next / previous channel with a mention badge: @-mentions and unread DMs (wraps) |
@@ -79,6 +80,7 @@
 | `F` | Normal (message / thread) | Forward selected message using the channel finder; Enter sends, Esc cancels |
 | `O` / `v` | Normal (message) | Open full-screen image preview. An image Slack made no thumbnail for (SVG) is downloaded and opened in the system viewer instead |
 | `I` | Normal (message) | Load images on the selected message that `image_loading` held back: shows the hosts it would contact, then `y` loads them, `a` trusts those hosts for the session |
+| `/` | Link / file list (`o` / `d` on a message with several) | Filter the list by label or URL; `↑`/`↓` move, Enter picks the highlighted row, Esc clears the filter (Esc or `q` with no filter closes the list) |
 | `Esc` / `q` | Preview | Close preview |
 | `Enter` | Preview | Open in system image viewer |
 | `h` / `←` | Preview | Previous image (when message has multiple) |

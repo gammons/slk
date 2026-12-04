@@ -218,7 +218,7 @@ type Subteams struct {
 // Prefs is the user's preference blob — 702 keys in the captured
 // response.
 //
-// Only the two mute-related strings are pulled out by name; everything
+// Only the mute and sidebar sort prefs are pulled out by name; everything
 // else stays in Raw. Modelling 702 fields would be churn with no
 // consumer, and dropping them would force the users.prefs.get round
 // trip this endpoint exists to remove.
@@ -242,21 +242,53 @@ type Prefs struct {
 	// internal/slack — the wrong direction, since internal/slack is
 	// what will import this package. Callers parse.
 	AllNotificationsPrefs string
-	// Raw is the whole prefs object, undecoded, including the two
+	// ChannelSort is Slack's sidebar order for channels ("recent" on
+	// accounts that sort by activity). Empty when the pref is absent.
+	ChannelSort string
+	// BoostUnreads puts unread conversations first when ChannelSort
+	// is "recent".
+	BoostUnreads bool
+	// Raw is the whole prefs object, undecoded, including the
 	// fields above. Pulling those out is additive, not a move.
 	Raw json.RawMessage
 }
 
-// prefsWire is the tagged view of the two named prefs. It is separate
+// prefsWire is the tagged view of the named prefs. It is separate
 // from Prefs so Prefs.UnmarshalJSON can keep the raw bytes as well,
 // which a single struct cannot do: encoding/json refuses to map two
 // fields of one struct to the same JSON key.
+//
+// The sort prefs are read raw: no capture shows their JSON types, and a
+// type mismatch on a typed field would fail the whole prefs decode and
+// take the mute state with it.
 type prefsWire struct {
-	MutedChannels         string `json:"muted_channels"`
-	AllNotificationsPrefs string `json:"all_notifications_prefs"`
+	MutedChannels         string          `json:"muted_channels"`
+	AllNotificationsPrefs string          `json:"all_notifications_prefs"`
+	ChannelSort           json.RawMessage `json:"channel_sort"`
+	BoostUnreads          json.RawMessage `json:"boost_unreads"`
 }
 
-// UnmarshalJSON decodes the two named prefs and keeps the rest verbatim.
+// rawPrefString is a pref's string value, or "" when it is not a string.
+func rawPrefString(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+// rawPrefBool reads a boolean pref sent either as a JSON boolean or as
+// the string "true" or "1".
+func rawPrefBool(raw json.RawMessage) bool {
+	var b bool
+	if json.Unmarshal(raw, &b) == nil {
+		return b
+	}
+	s := rawPrefString(raw)
+	return s == "true" || s == "1"
+}
+
+// UnmarshalJSON decodes the named prefs and keeps the rest verbatim.
 func (p *Prefs) UnmarshalJSON(b []byte) error {
 	var w prefsWire
 	if err := json.Unmarshal(b, &w); err != nil {
@@ -264,6 +296,8 @@ func (p *Prefs) UnmarshalJSON(b []byte) error {
 	}
 	p.MutedChannels = w.MutedChannels
 	p.AllNotificationsPrefs = w.AllNotificationsPrefs
+	p.ChannelSort = rawPrefString(w.ChannelSort)
+	p.BoostUnreads = rawPrefBool(w.BoostUnreads)
 	// Cloned, not aliased. This is encoding/json's stated contract for
 	// an Unmarshaler — "UnmarshalJSON must copy the JSON data if it
 	// wishes to retain the data after returning" — and aliasing here

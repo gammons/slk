@@ -11,24 +11,36 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/ui/cardlist"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/styles"
 	"github.com/gammons/slk/internal/usergroups"
-	"github.com/muesli/reflow/truncate"
 )
 
-// cardStride is the number of lines a single rendered thread card occupies
-// in the flat line list, including the trailing blank separator. The very
-// last card has no trailing separator, so the last card occupies
-// cardContentLines lines instead.
+// cardContentLines is the height of a short thread card: header, one
+// preview line, footer. cardStride adds the blank separator. Wrapped
+// previews are taller. ClickAt uses this stride before the first View.
 const (
-	cardContentLines = 3 // header + preview + footer
+	cardContentLines = 3
 	cardStride       = cardContentLines + 1
 )
+
+// previewID is one thread. measuredPreview is the styled parent text
+// for one generation of the name maps and one theme version. Wrapping
+// is cardlist's.
+type previewID struct {
+	channel, ts string
+}
+
+type measuredPreview struct {
+	text  string
+	names int
+	theme int64
+	body  string
+}
 
 // Local styles (kept package-private so we don't pollute the shared styles
 // package for one panel). Built from the shared color tokens so theme
@@ -49,37 +61,13 @@ func channelNameStyle() lipgloss.Style {
 	return lipgloss.NewStyle().Foreground(styles.Primary).Bold(true)
 }
 
-// thickLeftBorder mirrors the messages package convention: a 1-column-wide
-// left border using "▌". Selected rows render with Accent (green) foreground;
-// non-selected rows render with the panel background so the column is
-// reserved (keeps content alignment uniform) but invisible.
-var thickLeftBorder = lipgloss.Border{Left: "▌"}
-
+// borderInvisStyle is the unselected card's left gutter. The shared
+// card list draws the same border; this stays for the transparent-border test.
 func borderInvisStyle() lipgloss.Style {
 	return lipgloss.NewStyle().
 		BorderStyle(styles.InvisibleLeftBorder()).BorderLeft(true).
 		BorderForeground(styles.Background).
 		BorderBackground(styles.Background)
-}
-
-// borderSelectStyle returns the bordered style for the selected card.
-// focused drives both the border foreground (Accent vs TextMuted) and
-// the row background (focused tint vs unfocused tint), matching the
-// "you're acting on this" language used by the messages and thread
-// panels.
-func borderSelectStyle(focused bool) lipgloss.Style {
-	return lipgloss.NewStyle().
-		BorderStyle(thickLeftBorder).BorderLeft(true).
-		BorderForeground(styles.SelectionBorderColor(focused)).
-		BorderBackground(styles.SelectionTintColor(focused)).
-		Background(styles.SelectionTintColor(focused))
-}
-
-// borderFillStyle returns the row-fill style for unselected cards
-// (themed Background). Selected cards use a SelectionTintColor fill
-// inside renderCard so the tint reaches the right edge.
-func borderFillStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Background(styles.Background)
 }
 
 // Model holds the threads-list state.
@@ -91,22 +79,23 @@ type Model struct {
 	selfUserID   string
 
 	selected int
-	yOffset  int
 	focused  bool
 
-	// snappedSelection lets View() avoid snapping yOffset back to the
-	// selected row on every render. While snappedSelection == selected,
-	// programmatic scrolls (ScrollUp/ScrollDown) are preserved. The flag
-	// is reset by ScrollUp/ScrollDown so the next selection move re-snaps,
-	// matching the sidebar's behavior (sidebar/model.go:471-483).
-	snappedSelection int
-	hasSnapped       bool
+	// rows is the shared card list (the same one Drafts uses).
+	rows cardlist.Model
 
 	// subscriptionsAvailable tracks whether Slack's
 	// subscriptions.thread.list call succeeded most recently. When
 	// false, View renders a one-line "Threads list unavailable"
 	// banner above the list/empty-state. Default is true (optimistic).
 	subscriptionsAvailable bool
+
+	// layoutGen bumps when name maps change the preview text. sumGen
+	// bumps when the summary list changes. A reply reuses the styled
+	// parent text and only rebuilds card positions.
+	layoutGen int
+	sumGen    int
+	measured  map[previewID]measuredPreview
 
 	version int64
 }
@@ -133,6 +122,12 @@ func (m *Model) Version() int64 { return m.version }
 
 func (m *Model) dirty() { m.version++ }
 
+// invalidateLayout marks the name maps stale. Cached preview lines are
+// keyed by this generation, so the next layout remeasures them. A reply
+// does not call it: the parent text is unchanged, and only the card
+// positions are rebuilt.
+func (m *Model) invalidateLayout() { m.layoutGen++ }
+
 // SetUserNames replaces the user id -> display name map. No-op (no version
 // bump) when the new map has the same length and the same key/value pairs as
 // the current one — required so the App-level panel cache (app.go:4068-4093)
@@ -145,6 +140,7 @@ func (m *Model) SetUserNames(names map[string]string) {
 		return
 	}
 	m.userNames = names
+	m.invalidateLayout()
 	m.dirty()
 }
 
@@ -163,12 +159,29 @@ func (m *Model) PatchUserName(userID, displayName string) {
 	}
 	m.userNames[userID] = displayName
 	mention := "<@" + userID
+	shown := false
+	mentioned := false
 	for _, s := range m.summaries {
-		if s.ParentUserID == userID || s.LastReplyBy == userID || strings.Contains(s.ParentText, mention) {
-			m.dirty()
-			return
+		// A <@id> mention and a bare slack://user link both draw the
+		// resolved name, so a longer name can change the wrap. A
+		// labeled link keeps its label. An author or replier name
+		// only changes the one-line header or footer.
+		if strings.Contains(s.ParentText, mention) || messages.NamesDeepLink(s.ParentText, "user", userID) {
+			mentioned = true
+			shown = true
+			break
+		}
+		if s.ParentUserID == userID || s.LastReplyBy == userID {
+			shown = true
 		}
 	}
+	if !shown {
+		return
+	}
+	if mentioned {
+		m.invalidateLayout()
+	}
+	m.dirty()
 }
 
 // stringMapsEqual reports whether two map[string]string have identical
@@ -201,6 +214,7 @@ func (m *Model) SetChannelNames(names map[string]string) {
 		return
 	}
 	m.channelNames = names
+	m.invalidateLayout()
 	m.dirty()
 }
 
@@ -216,6 +230,7 @@ func (m *Model) SetUserGroups(groups map[string]string) {
 		copied = map[string]string{}
 	}
 	m.userGroups = copied
+	m.invalidateLayout()
 	m.dirty()
 }
 
@@ -276,7 +291,11 @@ func (m *Model) SetSummaries(s []core.ThreadSummary) {
 	}
 	m.selected = newSel
 	m.clampSelection()
-	m.hasSnapped = false // force re-snap on next render
+	m.rows.Resnap()
+	// Positions are rebuilt from the cached parent text. The parent
+	// text did not change, so it is not rendered again.
+	m.sumGen++
+	m.bind()
 	m.dirty()
 }
 
@@ -357,12 +376,8 @@ func (m *Model) ScrollUp(n int) {
 	if n <= 0 {
 		return
 	}
-	m.yOffset -= n
-	if m.yOffset < 0 {
-		m.yOffset = 0
-	}
-	m.snappedSelection = m.selected
-	m.hasSnapped = true
+	m.bind()
+	m.rows.ScrollUp(n, m.selected)
 	m.dirty()
 }
 
@@ -373,15 +388,14 @@ func (m *Model) ScrollDown(n int) {
 	if n <= 0 {
 		return
 	}
-	m.yOffset += n
-	m.snappedSelection = m.selected
-	m.hasSnapped = true
+	m.bind()
+	m.rows.ScrollDown(n, m.selected)
 	m.dirty()
 }
 
 // ViewportAtTop reports whether the viewport is scrolled to the very top.
 func (m *Model) ViewportAtTop() bool {
-	return m.yOffset == 0 && len(m.summaries) > 0
+	return m.rows.Offset() == 0 && len(m.summaries) > 0
 }
 
 // ClickAt selects the thread card whose visual row contains rowY, where
@@ -392,15 +406,16 @@ func (m *Model) ViewportAtTop() bool {
 // "Threads list unavailable" banner row, on inter-card separator rows,
 // on the blank-fill region past the last card, and for negative rowY.
 //
-// Layout reference: the body is rendered by renderLines which emits
-// cardContentLines (3) rows per card with one blank separator row between
-// adjacent cards — so cardStride is 4 and card i starts at absolute line
-// i*cardStride. When subscriptionsAvailable=false, View prepends a single
-// banner row above the body, so rowY=0 is the banner and the body starts
-// at rowY=1. yOffset is added to rowY (after banner adjustment) to map
-// from viewport coordinates to absolute line index.
+// Once View has drawn the list, positions come from cards: a wrapped
+// preview makes that card taller than cardContentLines, and card i starts
+// at cards.starts[i]. Before the first View every preview is treated as
+// one line, so cardStride still describes the list. When
+// subscriptionsAvailable=false, View prepends a single banner row above
+// the body, so rowY=0 is the banner and the body starts at rowY=1.
+// yOffset is added to rowY (after banner adjustment) to map from viewport
+// coordinates to absolute line index.
 func (m *Model) ClickAt(rowY int) bool {
-	if rowY < 0 {
+	if rowY < 0 || len(m.summaries) == 0 {
 		return false
 	}
 	bodyY := rowY
@@ -410,16 +425,9 @@ func (m *Model) ClickAt(rowY int) bool {
 		}
 		bodyY--
 	}
-	absLine := m.yOffset + bodyY
-	if absLine < 0 {
-		return false
-	}
-	// Inter-card separator rows have absLine % cardStride == cardContentLines.
-	if absLine%cardStride >= cardContentLines {
-		return false
-	}
-	idx := absLine / cardStride
-	if idx < 0 || idx >= len(m.summaries) {
+	m.bind()
+	idx, hit := m.rows.ClickAt(bodyY)
+	if !hit {
 		return false
 	}
 	if m.selected != idx {
@@ -540,7 +548,6 @@ func (m *Model) View(height, width int) string {
 	if height < 1 {
 		height = 1
 	}
-
 	// Reserve one line for the banner when subscriptions are
 	// unavailable. The banner is muted-style, truncated to width if
 	// needed.
@@ -577,41 +584,10 @@ func (m *Model) View(height, width int) string {
 		empty := mutedStyle().Render("no threads")
 		body = lipgloss.Place(width, bodyHeight, lipgloss.Center, lipgloss.Center, empty)
 	} else {
-		// Every card is cardContentLines tall with a separator between
-		// cards, so the scroll math needs only the line count; render
-		// just the cards in the viewport. The list can hold ~1000
-		// threads, and rendering all of them made each View ~300ms.
-		totalLines := len(m.summaries)*cardStride - 1
-		if !m.hasSnapped || m.snappedSelection != m.selected {
-			m.snapToSelected(bodyHeight, totalLines)
-			m.snappedSelection = m.selected
-			m.hasSnapped = true
-		}
-		maxOffset := totalLines - bodyHeight
-		if maxOffset < 0 {
-			maxOffset = 0
-		}
-		if m.yOffset > maxOffset {
-			m.yOffset = maxOffset
-		}
-		if m.yOffset < 0 {
-			m.yOffset = 0
-		}
-		end := m.yOffset + bodyHeight
-		if end > totalLines {
-			end = totalLines
-		}
-		visible := m.renderLines(m.yOffset, end, width)
-		if pad := bodyHeight - len(visible); pad > 0 {
-			filler := blankLine(width)
-			out := make([]string, 0, bodyHeight)
-			out = append(out, visible...)
-			for i := 0; i < pad; i++ {
-				out = append(out, filler)
-			}
-			visible = out
-		}
-		body = strings.Join(visible, "\n")
+		// The shared card list renders only the cards in the viewport.
+		// The list can hold ~1000 threads.
+		m.bind()
+		body = m.rows.View(bodyHeight, width, m.selected, m.focused)
 	}
 
 	if bannerLine == "" {
@@ -623,79 +599,23 @@ func (m *Model) View(height, width int) string {
 	return bannerLine + "\n" + body
 }
 
-// snapToSelected adjusts yOffset so the entire selected card (3 content
-// lines) is inside the viewport. The selected card occupies absolute lines
-// [start, start+cardContentLines) inside the flat line list. If the card
-// is taller than `height`, prefer pinning its top edge to the viewport top.
-func (m *Model) snapToSelected(height, totalLines int) {
-	start := m.selected * cardStride
-	end := start + cardContentLines
+// bind points the shared card list at the current summaries.
+func (m *Model) bind() {
+	m.rows.SetSource(len(m.summaries), true, m.item, m.headerLine, m.footerLine)
+	m.rows.Note(m.sumGen, m.layoutGen)
+}
 
-	if end > m.yOffset+height {
-		m.yOffset = end - height
-	}
-	if start < m.yOffset {
-		m.yOffset = start
-	}
-	if m.yOffset < 0 {
-		m.yOffset = 0
-	}
-	maxOffset := totalLines - height
-	if maxOffset < 0 {
-		maxOffset = 0
-	}
-	if m.yOffset > maxOffset {
-		m.yOffset = maxOffset
+func (m *Model) item(i int) cardlist.Item {
+	s := m.summaries[i]
+	return cardlist.Item{
+		Key:       s.ChannelID + "\x00" + s.ThreadTS,
+		Body:      m.styledBody(s),
+		HasFooter: true,
 	}
 }
 
-// renderLines returns lines [start, end) of the flat line list for the
-// current summaries -- cards with one width-padded blank separator
-// between them -- rendering only the cards that overlap that range.
-// All emitted lines are exactly `width` columns wide.
-func (m *Model) renderLines(start, end, width int) []string {
-	if end <= start {
-		return nil
-	}
-	out := make([]string, 0, end-start)
-	var separator string
-	for i := start / cardStride; i < len(m.summaries) && i*cardStride < end; i++ {
-		base := i * cardStride
-		for j, line := range m.renderCard(m.summaries[i], width, i == m.selected) {
-			if abs := base + j; abs >= start && abs < end {
-				out = append(out, line)
-			}
-		}
-		if sep := base + cardContentLines; i < len(m.summaries)-1 && sep >= start && sep < end {
-			if separator == "" {
-				separator = blankLine(width)
-			}
-			out = append(out, separator)
-		}
-	}
-	return out
-}
-
-// blankLine returns an exactly `width`-column-wide empty line, used both
-// for inter-card separators and bottom padding when the content is shorter
-// than the viewport.
-func blankLine(width int) string {
-	return lipgloss.NewStyle().Width(width).Render("")
-}
-
-// renderCard returns the 3 lines of a single thread row: header, preview,
-// footer. Selection is indicated by a green left border (▌) — the same
-// mechanism used for messages and thread replies. Non-selected rows
-// reserve the same 1-column gutter with a background-colored (invisible)
-// border so column alignment is uniform.
-func (m *Model) renderCard(s core.ThreadSummary, width int, selected bool) []string {
-	// The left border occupies 1 column; content fills the remainder.
-	contentWidth := width - 1
-	if contentWidth < 1 {
-		contentWidth = 1
-	}
-
-	// Header: <glyph><channel> · <author> · <relTime>  [• if unread]
+func (m *Model) headerLine(i, _ int, selected bool) string {
+	s := m.summaries[i]
 	glyph := channelGlyph(s.ChannelType)
 	author := m.resolveUser(s.ParentUserID)
 	relTime := formatRelTime(s.ParentTS)
@@ -703,66 +623,57 @@ func (m *Model) renderCard(s core.ThreadSummary, width int, selected bool) []str
 	if s.Unread {
 		header += "  " + unreadDotStyle().Render("●")
 	}
-	header = clipToWidth(header, contentWidth)
+	return header
+}
 
-	// Preview: "  > <parent text>"; falls back to "(parent not loaded)"
-	// when both ParentText and ParentUserID are empty (cache hasn't seen
-	// the parent yet).
-	var previewBody string
-	if s.ParentText == "" && s.ParentUserID == "" {
-		previewBody = mutedStyle().Render("(parent not loaded)")
-	} else {
-		preview := messages.RenderSlackMarkdownWith(s.ParentText, messages.RenderSlackMarkdownOpts{
-			UserNames:    m.userNames,
-			ChannelNames: m.channelNames,
-			UserGroups:   m.userGroups,
-		})
-		preview = strings.ReplaceAll(preview, "\n", " ")
-		previewMax := contentWidth - 4
-		if previewMax < 0 {
-			previewMax = 0
-		}
-		previewBody = truncate.StringWithTail(preview, uint(previewMax), "…")
-	}
-	previewLine := clipToWidth("  > "+previewBody, contentWidth)
-
-	// Footer: "  N replies · last by <user> <relTime>".
+func (m *Model) footerLine(i, _ int, _ bool) string {
+	s := m.summaries[i]
 	replyWord := "replies"
 	if s.ReplyCount == 1 {
 		replyWord = "reply"
 	}
 	lastBy := m.resolveUser(s.LastReplyBy)
-	footerText := "  " + strconv.Itoa(s.ReplyCount) + " " + replyWord + " · last by " + lastBy + " " + formatRelTime(s.LastReplyTS)
-	footerText = clipToWidth(footerText, contentWidth)
+	return "  " + strconv.Itoa(s.ReplyCount) + " " + replyWord + " · last by " + lastBy + " " + formatRelTime(s.LastReplyTS)
+}
 
-	// Pick border + fill (themed Background for unselected; tinted
-	// SelectionTintColor for selected so trailing whitespace carries
-	// the tint to the right edge — same per-variant fill pattern used
-	// in internal/ui/messages/model.go).
-	borderStyle := borderInvisStyle()
-	fill := borderFillStyle().Width(contentWidth)
-	if selected {
-		borderStyle = borderSelectStyle(m.focused)
-		fill = lipgloss.NewStyle().
-			Background(styles.SelectionTintColor(m.focused)).
-			Width(contentWidth)
+// styledBody is the parent text rendered as mrkdwn, before wrapping.
+// A reply does not change it, so the card list reuses the wrapped lines.
+func (m *Model) styledBody(s core.ThreadSummary) string {
+	if m.measured == nil {
+		m.measured = make(map[previewID]measuredPreview)
 	}
-
-	if selected && styles.TransparentBackground() {
-		// With the transparent background a reset drops the row to the
-		// default background, a hole in the tint. Swap the renderer's
-		// background escapes for the tint and put the tint back after
-		// every reset. The opaque card has the same gap (theme
-		// background), left as it is so the off path stays unchanged.
-		tint := messages.SelectionTintBgANSI(m.focused)
-		header = messages.ReapplyBgAfterResets(header, tint)
-		previewLine = messages.RepaintBgToSelectionTint(previewLine, m.focused)
+	id := previewID{s.ChannelID, s.ThreadTS}
+	theme := styles.Version()
+	if e, ok := m.measured[id]; ok && e.text == s.ParentText && e.names == m.layoutGen && e.theme == theme {
+		return e.body
 	}
-	headerOut := borderStyle.Render(fill.Render(header))
-	previewOut := borderStyle.Render(fill.Render(previewLine))
-	footerOut := borderStyle.Render(fill.Foreground(styles.TextMuted).Render(footerText))
+	var body string
+	if s.ParentText == "" && s.ParentUserID == "" {
+		body = mutedStyle().Render("(parent not loaded)")
+	} else {
+		body = messages.RenderSlackMarkdownWith(s.ParentText, messages.RenderSlackMarkdownOpts{
+			UserNames:    m.userNames,
+			ChannelNames: m.channelNames,
+			UserGroups:   m.userGroups,
+		})
+	}
+	m.measured[id] = measuredPreview{text: s.ParentText, names: m.layoutGen, theme: theme, body: body}
+	return body
+}
 
-	return []string{headerOut, previewOut, footerOut}
+// renderCard draws one thread card through the shared painter.
+func (m *Model) renderCard(s core.ThreadSummary, width int, selected bool) []string {
+	// Find the summary so header/footer closures are not required.
+	header := channelGlyph(s.ChannelType) + channelNameStyle().Render(s.ChannelName) + "  " + mutedStyle().Render("·") + "  " + m.resolveUser(s.ParentUserID) + "  " + mutedStyle().Render("· "+formatRelTime(s.ParentTS))
+	if s.Unread {
+		header += "  " + unreadDotStyle().Render("●")
+	}
+	replyWord := "replies"
+	if s.ReplyCount == 1 {
+		replyWord = "reply"
+	}
+	footer := "  " + strconv.Itoa(s.ReplyCount) + " " + replyWord + " · last by " + m.resolveUser(s.LastReplyBy) + " " + formatRelTime(s.LastReplyTS)
+	return cardlist.Paint(header, m.styledBody(s), footer, width, selected, m.focused)
 }
 
 // channelGlyph returns the leading glyph for a channel row, matching the
@@ -797,42 +708,4 @@ func (m *Model) resolveUser(uid string) string {
 // formatRelTime parses a Slack-style "1700000000.000000" timestamp and
 // returns a coarse "Nm ago" / "Nh ago" / "Nd ago" string. Empty / unparseable
 // inputs return "".
-func formatRelTime(ts string) string {
-	if ts == "" {
-		return ""
-	}
-	secStr := ts
-	if dot := strings.IndexByte(ts, '.'); dot >= 0 {
-		secStr = ts[:dot]
-	}
-	sec, err := strconv.ParseInt(secStr, 10, 64)
-	if err != nil {
-		return ""
-	}
-	d := time.Since(time.Unix(sec, 0))
-	switch {
-	case d < time.Minute:
-		return "now"
-	case d < time.Hour:
-		return strconv.Itoa(int(d/time.Minute)) + "m ago"
-	case d < 24*time.Hour:
-		return strconv.Itoa(int(d/time.Hour)) + "h ago"
-	default:
-		return strconv.Itoa(int(d/(24*time.Hour))) + "d ago"
-	}
-}
-
-// clipToWidth truncates an already-styled string to at most `width` display
-// columns (using a trailing ellipsis), but does NOT pad short strings.
-// Padding is left to the caller's width-bounded style.Render so background
-// fills correctly. lipgloss.Width measures display columns even with
-// embedded ANSI escapes.
-func clipToWidth(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	if lipgloss.Width(s) <= width {
-		return s
-	}
-	return truncate.StringWithTail(s, uint(width), "…")
-}
+func formatRelTime(ts string) string { return cardlist.RelTimeTS(ts) }

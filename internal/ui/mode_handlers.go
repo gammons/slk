@@ -71,6 +71,7 @@ var modeHandlers = map[Mode]modeHandler{
 	ModeOpenSlackLink:        handleOpenSlackLinkMode,
 	ModeStatusDialog:         handleStatusDialogMode,
 	ModeAppView:              handleAppViewMode,
+	ModeSidebarFilter:        handleSidebarFilterMode,
 }
 
 // normalizeFinderKey maps a tea.KeyMsg to the plain-string form the

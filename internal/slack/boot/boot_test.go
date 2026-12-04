@@ -847,6 +847,38 @@ func TestUserBoot_ExposesRawMutePrefs(t *testing.T) {
 	}
 }
 
+// TestPrefsSidebarSort pins the sidebar sort prefs, which no capture
+// shows the JSON types of: a boolean sent as a string still reads, and
+// an unexpected type leaves the pref unset without failing the decode
+// that carries the mute state.
+func TestPrefsSidebarSort(t *testing.T) {
+	for _, tc := range []struct {
+		body       string
+		wantSort   string
+		wantBoost  bool
+		wantMuteOK bool
+	}{
+		{`{"channel_sort":"recent","boost_unreads":true,"all_notifications_prefs":"{}"}`, "recent", true, true},
+		{`{"channel_sort":"recent","boost_unreads":"true","all_notifications_prefs":"{}"}`, "recent", true, true},
+		{`{"boost_unreads":"1","all_notifications_prefs":"{}"}`, "", true, true},
+		{`{"channel_sort":1,"boost_unreads":false,"all_notifications_prefs":"{}"}`, "", false, true},
+		{`{"all_notifications_prefs":"{}"}`, "", false, true},
+	} {
+		var p Prefs
+		if err := json.Unmarshal([]byte(tc.body), &p); err != nil {
+			t.Errorf("%s: %v", tc.body, err)
+			continue
+		}
+		if p.ChannelSort != tc.wantSort || p.BoostUnreads != tc.wantBoost {
+			t.Errorf("%s: ChannelSort=%q BoostUnreads=%v, want %q %v",
+				tc.body, p.ChannelSort, p.BoostUnreads, tc.wantSort, tc.wantBoost)
+		}
+		if (p.AllNotificationsPrefs == "{}") != tc.wantMuteOK {
+			t.Errorf("%s: mute prefs lost", tc.body)
+		}
+	}
+}
+
 // TestUserBoot_KeepsAllOtherPrefsRaw pins that the remaining ~700 pref
 // keys survive undecoded. Modelling them would be 700 fields of churn;
 // dropping them would mean a second users.prefs.get call, which is the

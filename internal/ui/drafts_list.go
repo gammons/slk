@@ -13,6 +13,7 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ids"
+	"github.com/gammons/slk/internal/ui/cardlist"
 	"github.com/gammons/slk/internal/ui/draftlist"
 )
 
@@ -74,6 +75,7 @@ func (a *App) refreshDraftList() {
 	rows := make([]draftlist.Row, 0, len(items))
 	for _, d := range items {
 		rows = append(rows, draftlist.Row{
+			ID:          d.ID,
 			Destination: a.draftLabel(d.Key),
 			Age:         draftAge(now, d.Updated),
 			Marker:      draftMarker(d),
@@ -113,18 +115,7 @@ func (a *App) draftLabel(k core.DraftKey) string {
 }
 
 func draftAge(now, t time.Time) string {
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return "now"
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(d.Hours()))
-	case d < 7*24*time.Hour:
-		return fmt.Sprintf("%dd", int(d.Hours()/24))
-	}
-	return t.Format("Jan 2")
+	return cardlist.RelTimeAt(now, t)
 }
 
 // draftMarker names a hands-off draft's kind: the design's hands-off

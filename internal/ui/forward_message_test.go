@@ -120,7 +120,7 @@ func TestForwardMessageCancelRestoresSwitcher(t *testing.T) {
 				t.Fatal("cancel did not close picker without sending")
 			}
 			dispatchModeKey(a, keyMod('t', tea.ModCtrl))
-			if got := a.channelFinder.FilteredItems(); len(got) != 4 || !got[0].Synthetic {
+			if got := a.channelFinder.FilteredItems(); len(got) != 5 || !got[0].Synthetic {
 				t.Fatalf("normal switcher destinations not restored: %+v", got)
 			}
 			cmd = dispatchModeKey(a, keyCode(tea.KeyEnter))

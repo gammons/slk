@@ -542,7 +542,7 @@ func TestClickAt_AccountsForYOffset(t *testing.T) {
 	// yOffset = end - height = 11 - 5 = 6. Within the viewport,
 	// card 2's first row is at viewport row 8 - 6 = 2.
 	if !m.ClickAt(2) {
-		t.Fatalf("ClickAt(2) on card 2 (with yOffset=%d) returned false; want true", m.yOffset)
+		t.Fatalf("ClickAt(2) on card 2 (with yOffset=%d) returned false; want true", m.rows.Offset())
 	}
 	if got := m.SelectedIndex(); got != 2 {
 		t.Errorf("ClickAt(2) with yOffset set: SelectedIndex = %d, want 2", got)
@@ -558,7 +558,7 @@ func TestClickAt_AccountsForYOffset(t *testing.T) {
 	//   6 % 4 = 2 (< cardContentLines=3) → card row
 	//   idx = 6 / 4 = 1 → card 1, row 2 (footer)
 	if !m.ClickAt(0) {
-		t.Fatalf("ClickAt(0) at yOffset=%d returned false; want true (card 1 footer)", m.yOffset)
+		t.Fatalf("ClickAt(0) at yOffset=%d returned false; want true (card 1 footer)", m.rows.Offset())
 	}
 	if got := m.SelectedIndex(); got != 1 {
 		t.Errorf("ClickAt(0) at yOffset=6 should select card 1; got %d", got)

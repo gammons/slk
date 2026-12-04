@@ -15,6 +15,7 @@ import (
 	"github.com/gammons/slk/internal/bubbles/entrylist"
 	emojiutil "github.com/gammons/slk/internal/emoji"
 	"github.com/gammons/slk/internal/linkscheme"
+	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/styles"
 )
 
@@ -27,6 +28,7 @@ var (
 	strikethroughRe = regexp.MustCompile(`~([^~\n]+)~`)
 	inlineCodeRe    = regexp.MustCompile("`([^`\n]+)`")
 	codeBlockRe     = regexp.MustCompile("(?s)```(.+?)```")
+	longFenceRe     = regexp.MustCompile("`{4,}")
 
 	// Slack link patterns: <url|label> or <url>.
 	// linkWithLabelRe matches URLs whose scheme is in linkscheme (http(s),
@@ -234,6 +236,49 @@ func channelLinkURL(channelID, name string) string {
 		q.Set("name", name)
 	}
 	return "slack://channel?" + q.Encode()
+}
+
+// deepLink is a slack:// token as the panes draw and offer it.
+type deepLink struct {
+	url   string // what a click or `o` opens
+	text  string // the text drawn, still entity-escaped as on the wire
+	label string // the wire label decoded, for the link picker ("" when none)
+	kind  string // slackurl.DeepLink.Kind, "" when unparseable
+}
+
+// deepLinkTarget resolves the parts of a <slack://…|label> token. The
+// target loses its &amp; escape (Go's query parser drops a pair holding
+// ';', so the id would vanish). A channel link becomes the channelLinkURL
+// a <#C|name> mention draws, carrying its name so an unjoined channel can
+// be joined; every other kind keeps its own address, which the App opens
+// in-app or refuses (it never reaches the OS).
+//
+// text is left escaped so it is decoded exactly once, wherever the
+// caller decodes the rest of the line: decoded early, a label holding
+// &lt;@U…&gt; would become a mention to the passes after it.
+func deepLinkTarget(raw, label string, userNames, channelNames map[string]string) deepLink {
+	decoded := slackEntityDecoder.Replace(label)
+	dl := deepLink{
+		url:   slackurl.DecodeDeepLink(raw),
+		text:  slackurl.DeepLinkLabel(raw, label, slackurl.MapLookup(userNames), slackurl.MapLookup(channelNames)),
+		label: decoded,
+	}
+	parsed, ok := slackurl.ParseDeepLink(raw)
+	if !ok {
+		return dl
+	}
+	dl.kind = parsed.Kind
+	if parsed.Kind == "channel" && parsed.ID != "" {
+		name := strings.TrimPrefix(decoded, "#")
+		if name == "" {
+			name = channelNames[parsed.ID]
+		}
+		dl.url = channelLinkURL(parsed.ID, name)
+		if dl.label == "" && name != "" {
+			dl.label = "#" + name
+		}
+	}
+	return dl
 }
 
 // reapplyBgAfterResets post-processes ANSI text to re-apply a background
@@ -864,6 +909,20 @@ func RenderSlackMarkdown(text string, userNames map[string]string, channelNames 
 	})
 }
 
+// renderCodeBlock styles code as a code block. A width above 2 makes
+// the block exactly width columns wide: the code is hard-wrapped before
+// styling so WordWrap never reflows it as prose (breaking at word
+// boundaries would move code tokens), and the width, which includes one
+// padding column on each side, extends the surface background across
+// the line. Width 0 sizes the block to its longest line.
+func renderCodeBlock(code string, width int) string {
+	if width > 2 {
+		code = ansi.Hardwrap(code, width-2, false)
+		return codeBlockStyle().Width(width).Render(code)
+	}
+	return codeBlockStyle().Render(code)
+}
+
 // RenderSlackMarkdownWith is the full-featured entry point. See
 // RenderSlackMarkdownOpts for the per-call configuration. With a zero
 // opts struct it is byte-identical to RenderSlackMarkdown.
@@ -884,15 +943,7 @@ func RenderSlackMarkdownWith(text string, opts RenderSlackMarkdownOpts) string {
 		} else {
 			inner = strings.TrimSuffix(inner, "\n")
 		}
-		// Hard-wrap before styling so WordWrap never reflows code as
-		// prose. Width includes one padding column on each side; setting
-		// it on the style extends the surface background across the line.
-		// Breaking at word boundaries would move code tokens.
-		if w := opts.Width; w > 2 {
-			inner = ansi.Hardwrap(inner, w-2, false)
-			return "\n" + codeBlockStyle().Width(w).Render(inner) + "\n"
-		}
-		return "\n" + codeBlockStyle().Render(inner) + "\n"
+		return "\n" + renderCodeBlock(inner, opts.Width) + "\n"
 	})
 
 	// Process line by line for lists and blockquotes
@@ -992,6 +1043,27 @@ func renderInlineFormattingWith(text string, opts RenderSlackMarkdownOpts) strin
 		// below can no longer see "&amp;" once it is styled.
 		url, label := parts[1], slackEntityDecoder.Replace(parts[2])
 		return osc8Hyperlink(url, linkStyle().Render(label))
+	})
+
+	// slack:// deep links (Jira's <slack://user?team=T&amp;id=U|@Name>,
+	// an incident bot's <slack://channel?…|#name>): the label, linked
+	// to an address the App opens in-app (deepLinkTarget). Not in
+	// linkscheme, so the passes above and below leave them alone.
+	// Runs before the mention passes, which cannot match inside the
+	// label: it is still escaped (&lt;@U…&gt;) or drawn per rune.
+	text = slackurl.DeepLinkTokenRe.ReplaceAllStringFunc(text, func(match string) string {
+		parts := slackurl.DeepLinkTokenRe.FindStringSubmatch(match)
+		dl := deepLinkTarget(parts[1], parts[2], userNames, channelNames)
+		if dl.kind == "user" || dl.kind == "channel" {
+			// One span: the line-level decode below still sees its
+			// entities, and decodes them once.
+			return osc8Hyperlink(dl.url, mentionStyle().Render(dl.text))
+		}
+		// Decoded here, as for <url|label>: linkStyle underlines each
+		// rune separately, so the line-level pass can no longer see an
+		// entity once it is styled. The decoded text is drawn per rune
+		// too, so no later markup pass can match inside it.
+		return osc8Hyperlink(dl.url, linkStyle().Render(slackEntityDecoder.Replace(dl.text)))
 	})
 
 	// Bare links: <url> -> url, wrapped in OSC 8 so it's clickable.
@@ -1245,10 +1317,13 @@ func SlackMrkdwnToCommonMark(text string, userNames map[string]string, channelNa
 // a workspace-scoped Slack usergroup map for resolving bare subteam IDs.
 func SlackMrkdwnToCommonMarkWithUserGroups(text string, userNames map[string]string, channelNames map[string]string, userGroups map[string]string) string {
 	// Protect code blocks: extract, convert, and replace with placeholders.
+	// Fences longer than three backticks go first, kept whole with their
+	// own length, so a ``` inside one (MessageTextSource fences a table
+	// cell holding ``` this way) neither closes it nor opens a block.
 	var codeBlocks []string
+	text = protectLongFences(text, &codeBlocks)
 	text = codeBlockRe.ReplaceAllStringFunc(text, func(match string) string {
-		inner := codeBlockRe.FindStringSubmatch(match)[1]
-		inner = strings.TrimSpace(inner)
+		inner := trimCodeBlock(codeBlockRe.FindStringSubmatch(match)[1])
 		placeholder := fmt.Sprintf("\x00CB%d\x00", len(codeBlocks))
 		codeBlocks = append(codeBlocks, "```\n"+inner+"\n```")
 		return placeholder
@@ -1292,6 +1367,60 @@ func SlackMrkdwnToCommonMarkWithUserGroups(text string, userNames map[string]str
 	return output
 }
 
+// trimCodeBlock drops the blank lines around a code block's content and
+// any spaces after the opening fence, but keeps the indentation of its
+// first line when that line starts after a newline: a table's
+// right-aligned header row begins with spaces.
+func trimCodeBlock(inner string) string {
+	inner = strings.TrimRight(inner, " \t\r\n")
+	dropped := false
+	for {
+		line, rest, ok := strings.Cut(inner, "\n")
+		if !ok || strings.TrimSpace(line) != "" {
+			break
+		}
+		inner, dropped = rest, true
+	}
+	if !dropped {
+		inner = strings.TrimLeft(inner, " \t")
+	}
+	return inner
+}
+
+// protectLongFences replaces each code block fenced by four or more
+// backticks, up to the next backtick run at least as long (the CommonMark
+// rule), with a \x00CBn\x00 placeholder whose block it appends to
+// blocks. An unclosed fence is left as text.
+func protectLongFences(text string, blocks *[]string) string {
+	var b strings.Builder
+	for {
+		open := longFenceRe.FindStringIndex(text)
+		if open == nil {
+			break
+		}
+		n := open[1] - open[0]
+		rest := text[open[1]:]
+		closeAt, closeEnd := -1, -1
+		for _, m := range longFenceRe.FindAllStringIndex(rest, -1) {
+			if m[1]-m[0] >= n {
+				closeAt, closeEnd = m[0], m[1]
+				break
+			}
+		}
+		if closeAt < 0 {
+			break
+		}
+		fence := strings.Repeat("`", n)
+		inner := trimCodeBlock(rest[:closeAt])
+		b.WriteString(text[:open[0]])
+		fmt.Fprintf(&b, "\x00CB%d\x00", len(*blocks))
+		*blocks = append(*blocks, fence+"\n"+inner+"\n"+fence)
+		text = rest[closeEnd:]
+	}
+	b.WriteString(text)
+	return b.String()
+}
+
 // slackMrkdwnToCommonMarkInline converts inline Slack formatting tokens
 // to their CommonMark equivalents without any ANSI styling.
 func slackMrkdwnToCommonMarkInline(text string, userNames map[string]string, channelNames map[string]string, userGroups map[string]string) string {
@@ -1308,6 +1437,13 @@ func slackMrkdwnToCommonMarkInline(text string, userNames map[string]string, cha
 	text = linkBareRe.ReplaceAllStringFunc(text, func(match string) string {
 		url := linkBareRe.FindStringSubmatch(match)[1]
 		return strings.TrimPrefix(url, "mailto:")
+	})
+
+	// A slack:// deep link means nothing outside a Slack client: keep
+	// only what it reads as.
+	text = slackurl.DeepLinkTokenRe.ReplaceAllStringFunc(text, func(match string) string {
+		parts := slackurl.DeepLinkTokenRe.FindStringSubmatch(match)
+		return slackurl.DeepLinkLabel(parts[1], parts[2], slackurl.MapLookup(userNames), slackurl.MapLookup(channelNames))
 	})
 
 	text = channelMentionRe.ReplaceAllStringFunc(text, func(match string) string {

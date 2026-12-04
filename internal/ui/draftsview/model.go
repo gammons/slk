@@ -1,61 +1,30 @@
 // Package draftsview is the Drafts panel: the active workspace's Slack
-// drafts, one row each, in the order the :drafts dialog shows them.
+// drafts, one card each, drawn by the same card list as Threads.
 //
 // It is presentation only. The App builds the rows (the same ones the
 // dialog draws) and reads Selected when the user opens or deletes one.
-// Navigation matches the Threads view: j/k move the selection, paging
-// and the wheel scroll, and the selected row carries the ▌ bar.
+// A card is a header (recipient, relative time, optional marker), the
+// wrapped draft text, and a blank line before the next card.
 package draftsview
 
 import (
 	"slices"
-	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/muesli/reflow/truncate"
 
+	"github.com/gammons/slk/internal/ui/cardlist"
 	"github.com/gammons/slk/internal/ui/draftlist"
-	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/styles"
 )
-
-func mutedStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Foreground(styles.TextMuted)
-}
-
-// thickLeftBorder is the messages/threadsview selection bar.
-var thickLeftBorder = lipgloss.Border{Left: "▌"}
-
-func borderInvisStyle() lipgloss.Style {
-	return lipgloss.NewStyle().
-		BorderStyle(styles.InvisibleLeftBorder()).BorderLeft(true).
-		BorderForeground(styles.Background).
-		BorderBackground(styles.Background)
-}
-
-func borderSelectStyle(focused bool) lipgloss.Style {
-	return lipgloss.NewStyle().
-		BorderStyle(thickLeftBorder).BorderLeft(true).
-		BorderForeground(styles.SelectionBorderColor(focused)).
-		BorderBackground(styles.SelectionTintColor(focused)).
-		Background(styles.SelectionTintColor(focused))
-}
-
-func borderFillStyle() lipgloss.Style {
-	return lipgloss.NewStyle().Background(styles.Background)
-}
 
 // Model is the drafts list.
 type Model struct {
 	rows     []draftlist.Row
 	selected int
-	yOffset  int
 	focused  bool
-
-	snappedSelection int
-	hasSnapped       bool
-
-	version int64
+	list     cardlist.Model
+	gen      int
+	version  int64
 }
 
 // New returns an empty list.
@@ -85,7 +54,9 @@ func (m *Model) SetRows(rows []draftlist.Row) {
 	if m.selected > len(rows)-1 {
 		m.selected = max(len(rows)-1, 0)
 	}
-	m.hasSnapped = false
+	m.gen++
+	m.list.Resnap()
+	m.bind()
 	m.dirty()
 }
 
@@ -135,12 +106,8 @@ func (m *Model) ScrollUp(n int) {
 	if n <= 0 {
 		return
 	}
-	m.yOffset -= n
-	if m.yOffset < 0 {
-		m.yOffset = 0
-	}
-	m.snappedSelection = m.selected
-	m.hasSnapped = true
+	m.bind()
+	m.list.ScrollUp(n, m.selected)
 	m.dirty()
 }
 
@@ -149,20 +116,20 @@ func (m *Model) ScrollDown(n int) {
 	if n <= 0 {
 		return
 	}
-	m.yOffset += n
-	m.snappedSelection = m.selected
-	m.hasSnapped = true
+	m.bind()
+	m.list.ScrollDown(n, m.selected)
 	m.dirty()
 }
 
-// ClickAt selects the row at panel-local rowY. False when the click
-// is above the list or past the last row.
+// ClickAt selects the card whose visual line contains rowY. False when
+// the click misses a card.
 func (m *Model) ClickAt(rowY int) bool {
 	if rowY < 0 || len(m.rows) == 0 {
 		return false
 	}
-	idx := m.yOffset + rowY
-	if idx < 0 || idx >= len(m.rows) {
+	m.bind()
+	idx, hit := m.list.ClickAt(rowY)
+	if !hit {
 		return false
 	}
 	if m.selected != idx {
@@ -173,8 +140,7 @@ func (m *Model) ClickAt(rowY int) bool {
 }
 
 // View renders height lines of width columns. An empty list is the
-// centred "no drafts" line, the same shape as the Threads view's
-// "no threads".
+// centred "no drafts" line.
 func (m *Model) View(height, width int) string {
 	if width < 1 {
 		width = 1
@@ -183,71 +149,40 @@ func (m *Model) View(height, width int) string {
 		height = 1
 	}
 	if len(m.rows) == 0 {
-		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, mutedStyle().Render("no drafts"))
+		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center,
+			lipgloss.NewStyle().Foreground(styles.TextMuted).Render("no drafts"))
 	}
-	total := len(m.rows)
-	if !m.hasSnapped || m.snappedSelection != m.selected {
-		if m.selected < m.yOffset {
-			m.yOffset = m.selected
-		}
-		if m.selected >= m.yOffset+height {
-			m.yOffset = m.selected - height + 1
-		}
-		m.snappedSelection = m.selected
-		m.hasSnapped = true
-	}
-	if maxOff := total - height; m.yOffset > maxOff {
-		m.yOffset = max(maxOff, 0)
-	}
-	if m.yOffset < 0 {
-		m.yOffset = 0
-	}
-	end := min(m.yOffset+height, total)
-	lines := make([]string, 0, height)
-	for i := m.yOffset; i < end; i++ {
-		lines = append(lines, m.renderRow(m.rows[i], width, i == m.selected))
-	}
-	filler := lipgloss.NewStyle().Width(width).Background(styles.Background).Render("")
-	for len(lines) < height {
-		lines = append(lines, filler)
-	}
-	return strings.Join(lines, "\n")
+	m.bind()
+	return m.list.View(height, width, m.selected, m.focused)
 }
 
-func (m *Model) renderRow(r draftlist.Row, width int, selected bool) string {
-	contentWidth := max(width-1, 1)
+func (m *Model) bind() {
+	m.list.SetSource(len(m.rows), false, m.item, m.headerLine, nil)
+	m.list.Note(m.gen, 0)
+}
+
+func (m *Model) item(i int) cardlist.Item {
+	r := m.rows[i]
+	// The draft id stays put across edits, so a new preview replaces the
+	// cached wrap instead of adding another entry. Rows built without an
+	// id (tests) key on the destination alone.
+	key := r.ID
+	if key == "" {
+		key = r.Destination
+	}
+	return cardlist.Item{Key: key, Body: r.Preview}
+}
+
+func (m *Model) headerLine(i, _ int, selected bool) string {
+	r := m.rows[i]
 	dest := lipgloss.NewStyle().Foreground(styles.Primary).Bold(true)
-	muted := lipgloss.NewStyle().Foreground(styles.TextMuted)
-	plain := lipgloss.NewStyle()
 	if selected {
 		dest = dest.Foreground(styles.Accent)
 	}
-	line := dest.Render(r.Destination) + plain.Render("  ") + muted.Render(r.Age)
+	muted := lipgloss.NewStyle().Foreground(styles.TextMuted)
+	header := dest.Render(r.Destination) + "  " + muted.Render("· "+r.Age)
 	if r.Marker != "" {
-		line += plain.Render("  ") + muted.Render("["+r.Marker+"]")
+		header += "  " + muted.Render("["+r.Marker+"]")
 	}
-	if r.Preview != "" {
-		line += plain.Render("  " + r.Preview)
-	}
-	line = clipToWidth(line, contentWidth)
-	border := borderInvisStyle()
-	fill := borderFillStyle().Width(contentWidth)
-	if selected {
-		border = borderSelectStyle(m.focused)
-		fill = lipgloss.NewStyle().Background(styles.SelectionTintColor(m.focused)).Width(contentWidth)
-		if styles.TransparentBackground() {
-			line = messages.RepaintBgToSelectionTint(line, m.focused)
-		}
-	}
-	return border.Render(fill.Render(line))
-}
-
-func clipToWidth(s string, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	if lipgloss.Width(s) <= width {
-		return s
-	}
-	return truncate.StringWithTail(s, uint(width), "…")
+	return header
 }

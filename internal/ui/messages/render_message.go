@@ -125,6 +125,9 @@ func BlockkitContext(msg MessageItem, rc *RenderContext, emojiFlushes *[]func(io
 		UserNames:   rc.UserNames,
 		MessageTS:   msg.TS,
 		Channel:     rc.ImageChannel,
+		// Tables Block Kit draws in place get the body's code-block
+		// look.
+		RenderCode: renderCodeBlock,
 		// Mention resolution belongs to the host; plain control labels
 		// share its emoji rendering without interpreting mrkdwn.
 		RenderText: func(s string, un map[string]string) string {
@@ -134,6 +137,21 @@ func BlockkitContext(msg MessageItem, rc *RenderContext, emojiFlushes *[]func(io
 		},
 		RenderPlainText: func(s string) string {
 			return renderEmojiWith(s, textOpts)
+		},
+		// Rich text Block Kit draws in place (after a section) renders
+		// as the body does: code blocks styled at the width (WordWrap
+		// would otherwise collapse their spaces) and search matches
+		// highlighted.
+		RenderBody: func(s string, width int) string {
+			opts := textOpts
+			opts.Width = width
+			out := RenderSlackMarkdownWith(s, opts)
+			if len(rc.SearchTerms) > 0 {
+				if hlStart, hlEnd, ok := SearchHighlightSGR(); ok {
+					out = HighlightSearchTerms(out, rc.SearchTerms, hlStart, hlEnd)
+				}
+			}
+			return WordWrap(out, width)
 		},
 		WrapText: WordWrap,
 		SendMsg: func(v any) {
@@ -218,7 +236,9 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 		// Reactions on a notice (people do react to "joined the channel"):
 		// the same pills and hit rects as a chat message, left-aligned
 		// under the notice, whose rows start at column 1 (after the border).
-		if block, n, specs := renderReactionPills(msg, rc, opt, noticeWidth, &out); n > 0 {
+		// No sink: the notice branch returns before the shared resolve
+		// pass runs, so notice pills keep the glyph/text path.
+		if block, n, specs := renderReactionPills(msg, rc, opt, noticeWidth, nil, &out); n > 0 {
 			rowBase := lipgloss.Height(out.Content)
 			out.Content += block
 			out.Hits = reactionHits(specs, rowBase, 1)
@@ -406,7 +426,10 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 	if stats != nil {
 		bodyT0 = time.Now()
 	}
-	rendered := RenderSlackMarkdownWith(bodySrc, bodyOpts)
+	rendered := RenderSlackMarkdownWith("", bodyOpts)
+	if hasBody {
+		rendered = renderMessageBody(msg, bodyOpts)
+	}
 	if len(rc.SearchTerms) > 0 {
 		// SearchHighlightSGR's close sequence restores the theme bg/fg
 		// after the highlight's reset so plain body text doesn't bleed
@@ -467,8 +490,11 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 
 	// reactionLineCount is the number of rendered reaction rows below the
 	// body / attachments; pillSpecs become absolute hit rects below once
-	// the row layout is known.
-	reactionLine, reactionLineCount, pillSpecs := renderReactionPills(msg, rc, opt, contentWidth, &out)
+	// the row layout is known. The inline sink covers pills too: a custom
+	// reaction's marker is written here and resolved with the body's,
+	// since resolveInlineEmojiSixel runs over the assembled content
+	// (label rows + header + body + attachments + reactions).
+	reactionLine, reactionLineCount, pillSpecs := renderReactionPills(msg, rc, opt, contentWidth, inlineSixel, &out)
 
 	// Pre-attachment row count, so attachment rows can compute their
 	// absolute row index (the sixel entry's row).

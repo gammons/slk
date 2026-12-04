@@ -241,6 +241,10 @@ type CacheConfig struct {
 	MaxDBSizeMB          int `toml:"max_db_size_mb"`
 	// MaxImageCacheMB caps the on-disk/in-memory image cache size in MB.
 	MaxImageCacheMB int64 `toml:"max_image_cache_mb"`
+	// IdentityTTLDays is how long a resolved user or bot identity (name
+	// and avatar) is trusted before the next sighting refetches it, so
+	// renames and new avatars show up. 0 never refreshes.
+	IdentityTTLDays int `toml:"identity_ttl_days"`
 }
 
 // Sidebar holds preferences governing what appears in the channel
@@ -259,6 +263,10 @@ type Sidebar struct {
 	// SortDMsByRecency orders DMs and group DMs by recent activity
 	// (unread first) instead of by name, as Slack does. Default on.
 	SortDMsByRecency bool `toml:"sort_dms_by_recency"`
+	// SortChannels orders channels within each section: "recent" by
+	// recent activity, "alphabetical" by name, or "auto" (default) as
+	// the workspace's Slack sidebar setting says.
+	SortChannels string `toml:"sort_channels"`
 	// RightAlignBadges puts mention badges, and the Threads and Activity
 	// counts drawn as badges, at the right end of their rows, as Slack
 	// does. Default off.
@@ -420,10 +428,12 @@ func Default() Config {
 			MessageRetentionDays: 30,
 			MaxDBSizeMB:          500,
 			MaxImageCacheMB:      200,
+			IdentityTTLDays:      7,
 		},
 		Sidebar: Sidebar{
 			HideInactiveAfterDays: 30,
 			SortDMsByRecency:      true,
+			SortChannels:          "auto",
 		},
 	}
 }
@@ -483,6 +493,16 @@ func Load(path string) (Config, error) {
 		cfg.Appearance.KittyPlacement = p
 	default:
 		cfg.Appearance.KittyPlacement = "auto"
+	}
+
+	// Clamp SortChannels to {"auto", "recent", "alphabetical"}, ignoring
+	// case and spaces. Empty (unset) and any unrecognized value fall
+	// back to "auto".
+	switch v := strings.ToLower(strings.TrimSpace(cfg.Sidebar.SortChannels)); v {
+	case "auto", "recent", "alphabetical":
+		cfg.Sidebar.SortChannels = v
+	default:
+		cfg.Sidebar.SortChannels = "auto"
 	}
 
 	// Normalise ImageLoading. Unset means the default; an unknown value

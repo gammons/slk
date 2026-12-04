@@ -31,12 +31,12 @@ func (m *Model) View() string {
 	}
 	innerWidth := overlayWidth - 4 // border + padding
 
-	start, end := chrome.Window(m.selected, len(m.items), maxVisibleRows)
-	list := chrome.List{Start: start, End: end, Total: len(m.items)}
+	start, end := chrome.Window(m.selected, len(m.filtered), maxVisibleRows)
+	list := chrome.List{Start: start, End: end, Total: len(m.filtered)}
 
 	rows := make([]string, 0, end-start)
 	for i := start; i < end; i++ {
-		it := m.items[i]
+		it := m.items[m.filtered[i]]
 		var parts []string
 		if it.Label != "" {
 			parts = append(parts, it.Label)
@@ -66,9 +66,15 @@ func (m *Model) View() string {
 		rows = append(rows, style.Width(budget).Render(text)+m.styles.Badge.Render(badge))
 	}
 
-	return chrome.Frame{
+	f := chrome.Frame{
 		Title:  m.title,
 		Body:   list.Rows(s, m.selected, rows),
-		Footer: s.Footer.Render("j/k move   enter select   esc/q close"),
-	}.Render(s, overlayWidth)
+		Footer: s.Footer.Render("j/k move   / filter   enter select   esc/q close"),
+	}
+	if m.filtering {
+		f.Input = chrome.FilterInput(s, m.query, "Type to filter...")
+		f.Footer = s.Footer.Render("↑/↓ move   enter select   esc clear")
+		f.Empty = "No matches"
+	}
+	return f.Render(s, overlayWidth)
 }

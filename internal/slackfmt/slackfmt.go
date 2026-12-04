@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/gammons/slk/internal/linkscheme"
+	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/usergroups"
 )
 
@@ -88,6 +89,10 @@ func StripMarkupWithUserGroups(text string, userNames, userGroups map[string]str
 			return "#" + label
 		}
 		return match
+	})
+	text = slackurl.DeepLinkTokenRe.ReplaceAllStringFunc(text, func(match string) string {
+		parts := slackurl.DeepLinkTokenRe.FindStringSubmatch(match)
+		return slackurl.DeepLinkLabel(parts[1], parts[2], slackurl.MapLookup(userNames), nil)
 	})
 	text = linkWithLabelRe.ReplaceAllString(text, "$2")
 	text = linkBareRe.ReplaceAllStringFunc(text, func(match string) string {
