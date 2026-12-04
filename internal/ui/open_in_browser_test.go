@@ -141,3 +141,33 @@ func TestOpenInBrowser_IgnoredOnAppHome(t *testing.T) {
 		t.Error("B is not listed as a message op on an app's Home tab")
 	}
 }
+
+// Activity, Threads and Drafts draw a list over the channel pane, which
+// keeps its selection behind it: B must not open that hidden message.
+// The thread pane beside such a list is on screen, so B works there.
+func TestOpenInBrowser_ListViewsHideTheChannelPane(t *testing.T) {
+	for name, view := range map[string]View{
+		"activity": ViewActivity,
+		"threads":  ViewThreads,
+		"drafts":   ViewDrafts,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, opened, lookups := browserApp(t, "https://example.slack.com/x", nil)
+			a.view = view
+			pressKey(t, a, keyPress('B'))
+			if *lookups != 0 || len(*opened) != 0 {
+				t.Errorf("lookups = %d, opened = %q, want none", *lookups, *opened)
+			}
+
+			a.threadPanel.SetThread(messages.MessageItem{TS: "1700000000.000100"},
+				[]messages.MessageItem{{TS: "1700000050.000400", UserName: "bob", Text: "reply"}},
+				"C999", "1700000000.000100")
+			a.threadVisible = true
+			a.focusedPanel = PanelThread
+			pressKey(t, a, keyPress('B'))
+			if len(*opened) != 1 {
+				t.Errorf("thread focused: opened = %q, want the reply's link", *opened)
+			}
+		})
+	}
+}

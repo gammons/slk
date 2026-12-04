@@ -22,8 +22,11 @@ type messageLinkFetchedMsg struct {
 // openSelectedInBrowser is B: fetch the selected message's permalink (the
 // one Y copies) and open it in the default browser. The link is not routed
 // through routeLink: that would navigate to the message in slk, where the
-// user already is.
+// user already is. Nothing opens while a list view hides the channel pane.
 func (a *App) openSelectedInBrowser() tea.Cmd {
+	if a.channelPaneBehindList() {
+		return nil
+	}
 	permalink, ok := a.selectedPermalink()
 	if !ok {
 		return nil
