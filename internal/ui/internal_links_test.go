@@ -346,6 +346,17 @@ func TestDMLinkOpensConversation(t *testing.T) {
 		t.Errorf("mode = %v, compose focused = %v; want normal mode, blurred", a.mode, composeFocused(&a.compose))
 	}
 
+	// Ctrl+N while a mention's DM is still opening: the picker wins and
+	// the late reply is dropped, so the picker stays usable.
+	_, cmd = a.Update(OpenLinkMsg{URL: messages.DMLinkURL("U43")})
+	late := cmd().(openedConversationMsg)
+	a.Update(EnterNewMessageMsg{})
+	a.Update(NewMessageOpenedMsg{ChannelID: "D43", UserIDs: []string{"U43"}, RequestID: late.reqID})
+	if a.mode != ModeNewMessage || !a.newMessagePicker.IsVisible() {
+		t.Errorf("mode = %v, picker visible = %v; want the picker open", a.mode, a.newMessagePicker.IsVisible())
+	}
+	a.SetMode(ModeNormal)
+
 	_, cmd = a.Update(OpenLinkMsg{URL: messages.DMLinkURL("B1")})
 	drainBatch(cmd)
 	if !strings.Contains(statusbarText(a), "can't open a DM") {

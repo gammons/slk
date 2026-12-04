@@ -37,6 +37,12 @@ import (
 var reduceNewMessagePicker reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	switch m := msg.(type) {
 	case EnterNewMessageMsg:
+		// The picker supersedes an open still in flight (an @mention
+		// link's, a /msg's): its reply would close this picker.
+		if a.openingConversation() {
+			a.newMessageCancelled = true
+			a.abandonMsgPrefill()
+		}
 		a.seedNewMessagePicker()
 		a.newMessagePicker.Open()
 		a.SetMode(ModeNewMessage)
