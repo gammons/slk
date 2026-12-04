@@ -63,6 +63,10 @@ func TestProbeCellSize_NoReply(t *testing.T) {
 
 // The production path on a real *os.File: the answer, and no reader left
 // behind to take bytes meant for bubbletea.
+//
+// The reply is written after a short delay rather than up front: the
+// probe now drains pending input before its query, and a reply queued
+// BEFORE the probe counts as stale debris to discard.
 func TestProbeCellSize_PollPathOnRealPipe(t *testing.T) {
 	skipPipeProbeOnWindows(t)
 	pr, pw, err := os.Pipe()
@@ -71,9 +75,10 @@ func TestProbeCellSize_PollPathOnRealPipe(t *testing.T) {
 	}
 	defer pr.Close()
 	defer pw.Close()
-	if _, err := pw.Write([]byte("\x1b[6;20;10t")); err != nil {
-		t.Fatal(err)
-	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		pw.Write([]byte("\x1b[6;20;10t"))
+	}()
 	var w bytes.Buffer
 	if pxW, pxH, ok := ProbeCellSize(&w, pr, time.Second); !ok || pxW != 10 || pxH != 20 {
 		t.Fatalf("ProbeCellSize = (%d, %d, %v), want (10, 20, true)", pxW, pxH, ok)

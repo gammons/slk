@@ -67,6 +67,7 @@ const kittyProbeID = 9999
 // reply carrying OK. See ProbeKittyGraphics for why the poll path
 // exists.
 func probeKitty(w io.Writer, r io.Reader, timeout time.Duration, seq string) bool {
+	drainInput(r)
 	if err := writeKittySequence(w, seq); err != nil {
 		return false
 	}
@@ -103,6 +104,7 @@ func probeKitty(w io.Writer, r io.Reader, timeout time.Duration, seq string) boo
 // terminal reader in raw mode, timeout the reply deadline. Must run
 // before bubbletea takes over stdin.
 func ProbeSixel(w io.Writer, r io.Reader, timeout time.Duration) bool {
+	drainInput(r)
 	if _, err := io.WriteString(w, "\x1b[c"); err != nil {
 		return false
 	}
@@ -131,6 +133,7 @@ func ProbeSixel(w io.Writer, r io.Reader, timeout time.Duration) bool {
 // Inputs and timing match ProbeSixel: run in raw mode before bubbletea
 // starts reading.
 func ProbeCellSize(w io.Writer, r io.Reader, timeout time.Duration) (pxW, pxH int, ok bool) {
+	drainInput(r)
 	if _, err := io.WriteString(w, "\x1b[16t"); err != nil {
 		return 0, 0, false
 	}
@@ -220,6 +223,7 @@ func findCellSize(buf []byte) (body []byte, found bool) {
 // Inputs and timing match ProbeSixel: run in raw mode before bubbletea
 // starts reading.
 func ProbeDECRQM(w io.Writer, r io.Reader, mode int, timeout time.Duration) (value int, ok bool) {
+	drainInput(r)
 	if _, err := fmt.Fprintf(w, "\x1b[?%d$p", mode); err != nil {
 		return 0, false
 	}
