@@ -69,7 +69,7 @@ func (a *App) openInternalLink(raw string) (cmd tea.Cmd, handled bool) {
 		if !hasProfile(id) {
 			return toastWithClear(a, "slk can't open a DM with this mention", 2*time.Second), true
 		}
-		return a.openConversation([]string{id}, msgPrefill{}), true
+		return a.openConversation([]string{id}, msgPrefill{stayNormal: true}), true
 	default:
 		return toastWithClear(a, "slk can't open this Slack link yet", 2*time.Second), true
 	}

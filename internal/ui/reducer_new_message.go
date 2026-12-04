@@ -51,6 +51,7 @@ var reduceNewMessagePicker reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, boo
 		a.newMessageInFlightID = 0
 		a.newMessageCancelled = false
 		prefill := a.newMessagePrefill.text
+		stayNormal := a.newMessagePrefill.stayNormal
 		a.newMessagePrefill = msgPrefill{}
 		var keptDraft tea.Cmd
 		if prefill != "" && !a.compose.OfferDraft(a.activeTeamID, m.ChannelID, "", prefill) {
@@ -63,9 +64,11 @@ var reduceNewMessagePicker reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, boo
 		// back to insert mode, in the opened conversation, when it
 		// closes.
 		var focus tea.Cmd
-		if a.shownPrompt != nil {
+		switch {
+		case stayNormal: // a link opens it like a channel: no focused composer
+		case a.shownPrompt != nil:
 			a.shownPromptInsert, a.shownPromptThread = true, false
-		} else {
+		default:
 			a.SetMode(ModeInsert)
 			focus = a.compose.Focus()
 		}

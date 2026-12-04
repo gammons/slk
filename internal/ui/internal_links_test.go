@@ -340,6 +340,11 @@ func TestDMLinkOpensConversation(t *testing.T) {
 	if !ok || len(got.userIDs) != 1 || got.userIDs[0] != "U42" {
 		t.Fatalf("opened %+v, want the DM with U42", got)
 	}
+	// Opened like a #channel link: normal mode, composer not focused.
+	a.Update(NewMessageOpenedMsg{ChannelID: "D42", UserIDs: []string{"U42"}, RequestID: got.reqID})
+	if a.mode != ModeNormal || composeFocused(&a.compose) {
+		t.Errorf("mode = %v, compose focused = %v; want normal mode, blurred", a.mode, composeFocused(&a.compose))
+	}
 
 	_, cmd = a.Update(OpenLinkMsg{URL: messages.DMLinkURL("B1")})
 	drainBatch(cmd)
