@@ -291,9 +291,9 @@ func TestWrapLinesNeverExceedsWidth(t *testing.T) {
 		"one\n " + strings.Repeat("d", 50) + "\ntwo",
 	} {
 		for _, max := range []int{0, 3} {
-			for i, line := range wrapLines(in, width, max) {
+			for i, line := range WrapLines(in, width, max) {
 				if w := ansi.StringWidth(line); w > width {
-					t.Errorf("wrapLines(%q, %d, %d)[%d] width = %d, want <= %d: %q", in, width, max, i, w, width, line)
+					t.Errorf("WrapLines(%q, %d, %d)[%d] width = %d, want <= %d: %q", in, width, max, i, w, width, line)
 				}
 			}
 		}
