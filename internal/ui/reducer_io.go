@@ -448,6 +448,13 @@ func reducePaste(a *App, m tea.PasteMsg) tea.Cmd {
 	if !a.mode.composing() {
 		return nil
 	}
+	if a.mode == ModeComposeNormal {
+		// A paste ends any partly typed vi command ("d"), so the next
+		// key starts fresh instead of completing it at the paste's
+		// cursor. This covers a paste taken as an attachment too.
+		a.compose.VimCancelPending()
+		a.threadCompose.VimCancelPending()
+	}
 	if a.compose.Uploading() || a.threadCompose.Uploading() {
 		// Same in-flight draft invariant as handleInsertMode: a paste
 		// must not alter the uploading composer's caption/attachments.

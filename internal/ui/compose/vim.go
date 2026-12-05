@@ -17,6 +17,9 @@ func (m *Model) VimEndInsert() {
 	m.applyVim(m.vim.EndInsert(m.input.Value(), m.input.Line(), m.input.Column()))
 }
 
+// VimCancelPending drops a partly typed vi command.
+func (m *Model) VimCancelPending() { m.vim.CancelPending() }
+
 // VimPending reports whether a vi command is partly typed ("d", "2f").
 func (m *Model) VimPending() bool { return m.vim.Pending() }
 

@@ -241,3 +241,22 @@ func TestComposeNormal_LeavingDropsPendingCommand(t *testing.T) {
 		t.Fatalf("w after the click deleted text: %q", got)
 	}
 }
+
+// A paste ends a partly typed vi command: d, paste, w only moves.
+func TestComposeNormal_PasteDropsPendingCommand(t *testing.T) {
+	a := vimApp(t)
+	a.compose.SetValue("one two")
+	a.compose.MoveCursorToEnd()
+	vimTypeKeys(a, "<esc>", "0", "d") // COMPOSE, "d" pending
+	if !a.compose.VimPending() {
+		t.Fatal("precondition: d should be pending")
+	}
+	a.Update(tea.PasteMsg{Content: "XY"})
+	if a.compose.VimPending() {
+		t.Fatal("the paste must drop the pending d")
+	}
+	vimTypeKeys(a, "w")
+	if got := a.compose.Value(); got != "XYone two" {
+		t.Fatalf("w after the paste: %q, want XYone two", got)
+	}
+}
