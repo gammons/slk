@@ -2,7 +2,6 @@ package image
 
 import (
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 )
@@ -95,10 +94,11 @@ type LoadPolicy struct {
 	// matched like trustedSuffixes. Immutable after construction.
 	configHosts []string
 
-	// firstParty are URL schemes (without ":") whose references the
+	// firstParty maps URL schemes (without ":") whose references the
 	// engine resolves through the user's own server, never a host the
-	// sender chose (TrustScheme). Set at startup, before any Decide.
-	firstParty []string
+	// sender chose, to the name a prompt shows for that source
+	// (TrustScheme). Set at startup, before any Decide.
+	firstParty map[string]string
 
 	mu    sync.RWMutex
 	urls  map[string]struct{} // allowed this session, exact URL
@@ -127,11 +127,55 @@ func NewLoadPolicy(mode LoadMode, extraHosts []string) *LoadPolicy {
 // confirm mode, never when off. For media the engine fetches through the
 // user's own server (Matrix's matrix-event: references, which a
 // downloader resolves; see Fetcher.SetDownloader), where loading one
-// tells no sender-chosen host anything. Call before any Decide.
-func (p *LoadPolicy) TrustScheme(scheme string) {
-	if p != nil {
-		p.firstParty = append(p.firstParty, strings.ToLower(scheme))
+// tells no sender-chosen host anything. source is what Source returns
+// for them, the name a prompt shows and AllowHosts takes in place of a
+// host ("your homeserver"). Call before any Decide.
+func (p *LoadPolicy) TrustScheme(scheme, source string) {
+	if p == nil {
+		return
 	}
+	if p.firstParty == nil {
+		p.firstParty = map[string]string{}
+	}
+	p.firstParty[strings.ToLower(scheme)] = strings.ToLower(source)
+}
+
+// firstPartyScheme returns the source name of rawURL's scheme when
+// TrustScheme registered it. The scheme is matched as text: a reference
+// need not parse as a URL.
+func (p *LoadPolicy) firstPartyScheme(rawURL string) (string, bool) {
+	if p == nil || p.firstParty == nil {
+		return "", false
+	}
+	scheme, _, ok := strings.Cut(rawURL, ":")
+	if !ok {
+		return "", false
+	}
+	source, ok := p.firstParty[strings.ToLower(scheme)]
+	return source, ok
+}
+
+// Source is where rawURL's image comes from, as a load prompt names it
+// and AllowHosts takes it: the host, or a trusted scheme's source name.
+func (p *LoadPolicy) Source(rawURL string) string {
+	if source, ok := p.firstPartyScheme(rawURL); ok {
+		return source
+	}
+	return HostOf(rawURL)
+}
+
+// FirstParty reports whether source (from Source) is a trusted scheme's,
+// i.e. the user's own server rather than one a sender chose.
+func (p *LoadPolicy) FirstParty(source string) bool {
+	if p == nil {
+		return false
+	}
+	for _, s := range p.firstParty {
+		if s == source {
+			return true
+		}
+	}
+	return false
 }
 
 // Mode returns the policy's mode; LoadTrusted for a nil policy's callers
@@ -155,8 +199,7 @@ func (p *LoadPolicy) Decide(rawURL string) Decision {
 	if p.mode == LoadOff {
 		return Block
 	}
-	// The scheme is matched as text: a reference need not parse as a URL.
-	if scheme, _, ok := strings.Cut(rawURL, ":"); ok && slices.Contains(p.firstParty, strings.ToLower(scheme)) {
+	if _, ok := p.firstPartyScheme(rawURL); ok {
 		// A trusted host's rules: no sender-chosen server is contacted.
 		if p.mode == LoadTrusted || p.allowedByUser(rawURL) {
 			return Load
@@ -181,7 +224,7 @@ func (p *LoadPolicy) Decide(rawURL string) Decision {
 // allowedByUser reports whether the user allowed rawURL, or its host,
 // this session.
 func (p *LoadPolicy) allowedByUser(rawURL string) bool {
-	host := HostOf(rawURL)
+	host := p.Source(rawURL)
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	_, urlOK := p.urls[rawURL]

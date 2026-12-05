@@ -98,3 +98,30 @@ func TestLoadImagesWhenOffOrNothingHeld(t *testing.T) {
 		t.Errorf("nothing held: mode = %v, status %q", b.mode, statusbarText(b))
 	}
 }
+
+// An engine's own media (a trusted scheme, Matrix's matrix-event:) is
+// named by its source, without the third-party warning, and "a" trusts
+// that source for the session.
+func TestLoadImagesPromptTrustedScheme(t *testing.T) {
+	const ref = "matrix-event:!room:example.com/$event"
+	msg := messages.MessageItem{
+		TS: "1.0", UserID: "U2", UserName: "bob", Text: "look",
+		Attachments: []messages.Attachment{{
+			Kind: "image", Name: "cat.png",
+			Thumbs: []messages.ThumbSpec{{URL: ref, W: 360, H: 240}},
+		}},
+	}
+	a, _ := previewApp(t, nil, msg)
+	p := imgpkg.NewLoadPolicy(imgpkg.LoadConfirm, nil)
+	p.TrustScheme("matrix-event", "your homeserver")
+	a.SetImageContext(imgrender.ImageContext{Policy: p})
+
+	pressKeyAll(t, a, keyPress('I'))
+	if !dialogShows(a, "1 image from your homeserver.") || dialogShows(a, "IP address") {
+		t.Fatalf("prompt:\n%s", a.confirmPrompt.View())
+	}
+	pressKeyAll(t, a, keyPress('a'))
+	if p.Decide(ref) != imgpkg.Load || p.Decide("matrix-event:!room:example.com/$other") != imgpkg.Load {
+		t.Error("\"a\" did not trust the homeserver's media for the session")
+	}
+}

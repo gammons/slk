@@ -240,7 +240,7 @@ func TestLoadPolicyTrustScheme(t *testing.T) {
 		if got := p.Decide(ref); got != Block {
 			t.Errorf("%s, scheme not trusted: Decide = %v, want Block", tc.mode, got)
 		}
-		p.TrustScheme("matrix-event")
+		p.TrustScheme("matrix-event", "your homeserver")
 		if got := p.Decide(ref); got != tc.want {
 			t.Errorf("%s: Decide = %v, want %v", tc.mode, got, tc.want)
 		}
@@ -249,7 +249,20 @@ func TestLoadPolicyTrustScheme(t *testing.T) {
 		}
 	}
 	p := NewLoadPolicy(LoadConfirm, nil)
-	p.TrustScheme("matrix-event")
+	p.TrustScheme("matrix-event", "your homeserver")
+	if got := p.Source(ref); got != "your homeserver" || !p.FirstParty(got) {
+		t.Errorf("Source = %q (first party %v), want the scheme's source name", got, p.FirstParty(got))
+	}
+	if p.FirstParty("example.com") {
+		t.Error("a host counted as first party")
+	}
+	// The prompt's "trust this host" answer allows the source.
+	p.AllowHosts(p.Source(ref))
+	if got := p.Decide(ref); got != Load {
+		t.Errorf("confirm mode, source allowed: Decide = %v, want Load", got)
+	}
+	p = NewLoadPolicy(LoadConfirm, nil)
+	p.TrustScheme("matrix-event", "your homeserver")
 	p.AllowURLs(ref)
 	if got := p.Decide(ref); got != Load {
 		t.Errorf("confirm mode, reference allowed: Decide = %v, want Load", got)

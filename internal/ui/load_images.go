@@ -35,7 +35,8 @@ type imagesAllowedMsg struct {
 }
 
 // heldImages returns the URLs of msg's images the policy is waiting on
-// the user for, and their hosts, sorted.
+// the user for, and their sources (hosts, or a trusted scheme's name;
+// LoadPolicy.Source), sorted.
 func heldImages(p *imgpkg.LoadPolicy, msg messages.MessageItem) (urls, hosts []string) {
 	seen := map[string]struct{}{}
 	for _, u := range messages.ImageURLs(msg) {
@@ -43,7 +44,7 @@ func heldImages(p *imgpkg.LoadPolicy, msg messages.MessageItem) (urls, hosts []s
 			continue
 		}
 		urls = append(urls, u)
-		h := imgpkg.HostOf(u)
+		h := p.Source(u)
 		if _, ok := seen[h]; !ok {
 			seen[h] = struct{}{}
 			hosts = append(hosts, h)
@@ -101,14 +102,14 @@ func (a *App) promptLoadImagesFor(msg messages.MessageItem, preview *messages.Op
 	if len(urls) == 0 {
 		return toastWithClear(a, "No images waiting to load on this message", 3*time.Second)
 	}
-	a.openConfirmChoice(loadImagesChoice(urls, hosts, preview))
+	a.openConfirmChoice(loadImagesChoice(p, urls, hosts, preview))
 	return nil
 }
 
 // loadImagesChoice is the prompt for urls, served from hosts. preview,
 // when set, is replayed by whichever answer allows them; Cancel has no
 // action, so cancelling opens nothing.
-func loadImagesChoice(urls, hosts []string, preview *messages.OpenImagePreviewMsg) confirmprompt.Choice {
+func loadImagesChoice(p *imgpkg.LoadPolicy, urls, hosts []string, preview *messages.OpenImagePreviewMsg) confirmprompt.Choice {
 	noun := "image"
 	if len(urls) != 1 {
 		noun = "images"
@@ -116,7 +117,9 @@ func loadImagesChoice(urls, hosts []string, preview *messages.OpenImagePreviewMs
 	body := strconv.Itoa(len(urls)) + " " + noun + " from " + strings.Join(hosts, ", ") + "."
 	external := false
 	for _, h := range hosts {
-		if !imgpkg.TrustedHost(h) {
+		// The user's own server (a trusted scheme's source) learns
+		// nothing it does not already know.
+		if !imgpkg.TrustedHost(h) && !p.FirstParty(h) {
 			external = true
 		}
 	}
