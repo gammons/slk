@@ -108,6 +108,11 @@ func (e *Editor) motion(b *buf, name string, arg rune, n int, hasCount, forOp bo
 			q = next
 		}
 		if q == p {
+			// An operator on the buffer's last character still covers
+			// that character (de, ce); the plain motion goes nowhere.
+			if forOp && (name == "e" || name == "E") && p < len(b.t) && !isSpace(b.t[p]) {
+				return p, inclusive, true
+			}
 			return 0, 0, false
 		}
 		if name == "e" || name == "E" {
@@ -355,6 +360,16 @@ func (b *buf) wordEnd(p int, big bool) int {
 	return p
 }
 
+// wordTail is the last character of the word under p (p itself when p
+// is the word's last character).
+func (b *buf) wordTail(p int, big bool) int {
+	c := class(b.t[p], big)
+	for p+1 < len(b.t) && class(b.t[p+1], big) == c {
+		p++
+	}
+	return p
+}
+
 func (b *buf) wordBackward(p int, big bool) int {
 	if p == 0 {
 		return 0
@@ -484,21 +499,38 @@ func (b *buf) find(p int, cmd string, ch rune, n int, again bool) (int, bool) {
 
 // object returns the [s, e) range of text object obj ("iw", "a(") at
 // the cursor.
-func (b *buf) object(obj string) (int, int, bool) {
+func (b *buf) object(obj string, n int) (int, int, bool) {
 	inner := obj[0] == 'i'
 	switch k := rune(obj[1]); k {
 	case 'w', 'W':
-		return b.wordObject(inner, k == 'W')
+		return b.wordObject(inner, k == 'W', n)
 	case '"', '\'', '`':
-		return b.quoteObject(inner, k)
+		return b.quoteObject(inner, k) // vim ignores a count here too
 	default:
 		open := map[rune]rune{'(': '(', ')': '(', 'b': '(', '[': '[', ']': '[', '{': '{', '}': '{', 'B': '{', '<': '<', '>': '<'}[k]
-		return b.bracketObject(inner, open)
+		return b.bracketObject(inner, open, n)
 	}
 }
 
-func (b *buf) wordObject(inner, big bool) (int, int, bool) {
-	p := b.p
+// wordObject is iw/aw (iW/aW) with count n: each further iw takes the
+// next run (a word or the blanks after it), each further aw the next
+// word and its blanks, within the line.
+func (b *buf) wordObject(inner, big bool, n int) (int, int, bool) {
+	s, e, ok := b.wordObject1(b.p, inner, big)
+	if !ok {
+		return 0, 0, false
+	}
+	for i := 1; i < n && e < b.lineEnd(b.p); i++ {
+		_, e2, ok := b.wordObject1(e, inner, big)
+		if !ok || e2 <= e {
+			break
+		}
+		e = e2
+	}
+	return s, e, true
+}
+
+func (b *buf) wordObject1(p int, inner, big bool) (int, int, bool) {
 	ls, le := b.lineStart(p), b.lineEnd(p)
 	if p == le {
 		return 0, 0, false
@@ -575,16 +607,43 @@ func (b *buf) quoteObject(inner bool, q rune) (int, int, bool) {
 	return 0, 0, false
 }
 
-func (b *buf) bracketObject(inner bool, open rune) (int, int, bool) {
+// bracketObject is i(/a( and friends with count n: the nth pair
+// enclosing the cursor. A cursor on either bracket of a pair is inside
+// that pair.
+func (b *buf) bracketObject(inner bool, open rune, n int) (int, int, bool) {
 	close := map[rune]rune{'(': ')', '[': ']', '{': '}', '<': '>'}[open]
-	// The enclosing open bracket: scan back, skipping nested pairs.
+	if len(b.t) == 0 {
+		return 0, 0, false
+	}
+	o, c, ok := b.enclosingPair(min(b.p, len(b.t)-1), open, close, true)
+	for i := 1; ok && i < n; i++ {
+		if o == 0 {
+			ok = false
+			break
+		}
+		var o2, c2 int
+		o2, c2, ok = b.enclosingPair(o-1, open, close, false)
+		if ok {
+			o, c = o2, c2
+		}
+	}
+	if !ok {
+		return 0, 0, false
+	}
+	if inner {
+		return o + 1, c, true
+	}
+	return o, c + 1, true
+}
+
+// enclosingPair finds the open/close pair around position start.
+// onBracket lets a bracket at start itself count as the pair.
+func (b *buf) enclosingPair(start int, open, close rune, onBracket bool) (int, int, bool) {
 	o := -1
 	depth := 0
-	start := b.p
-	if start < len(b.t) && b.t[start] == close {
-		depth = 1
-		start--
-	} else if start < len(b.t) && b.t[start] == open {
+	if onBracket && b.t[start] == close {
+		start-- // inside the pair this bracket closes
+	} else if onBracket && b.t[start] == open {
 		o = start
 	}
 	for q := start; o < 0 && q >= 0; q-- {
@@ -610,10 +669,7 @@ func (b *buf) bracketObject(inner bool, open rune) (int, int, bool) {
 		case close:
 			depth--
 			if depth == 0 {
-				if inner {
-					return o + 1, q, true
-				}
-				return o, q + 1, true
+				return o, q, true
 			}
 		}
 	}

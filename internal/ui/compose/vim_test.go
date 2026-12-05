@@ -44,3 +44,16 @@ func TestVimHistoryResetOnSend(t *testing.T) {
 		t.Fatalf("u after Reset restored %q; a sent message must not come back", got)
 	}
 }
+
+// Text typed in insert mode entered from outside the engine (the app's
+// i) is what . repeats once Esc has passed through VimEndInsert.
+func TestVimRepeatsInsertTypedInTextarea(t *testing.T) {
+	m := New("general")
+	_ = m.Focus()
+	m.input.InsertString("hello") // typed; the engine never saw it start
+	m.VimEndInsert()
+	m.VimKey(".")
+	if got := m.Value(); got != "hellhelloo" {
+		t.Fatalf(". after typing hello = %q, want hellhelloo", got)
+	}
+}

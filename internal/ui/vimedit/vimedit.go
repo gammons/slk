@@ -135,6 +135,11 @@ func (e *Editor) EndInsert(text string, row, col int) Result {
 			}
 			e.last = ch
 		}
+	} else if typed, at, ok := insertion([]rune(e.committed.text), b.t); ok && len(typed) > 0 && b.p == at+len(typed) {
+		// An insert the engine did not open (the app's own i): what
+		// was typed since the engine's last answer, at the cursor, is
+		// the change '.' repeats, as an i there.
+		e.last = &change{cmd: command{name: "i"}, text: string(typed)}
 	}
 	e.sync(b)
 	if b.p > b.lineStart(b.p) {
@@ -445,15 +450,20 @@ func (e *Editor) operate(b *buf, c command) (Mode, bool) {
 		s, end, linewise = b.posOfLine(first), b.lineEnd(b.posOfLine(last)), true
 	case len(c.name) == 2 && (c.name[0] == 'i' || c.name[0] == 'a') && textObject(c.name):
 		var ok bool
-		s, end, ok = b.object(c.name)
+		s, end, ok = b.object(c.name, n)
 		if !ok {
 			return Normal, false
 		}
+	case c.op == "c" && (c.name == "w" || c.name == "W") && b.p < len(b.t) && !isSpace(b.t[b.p]):
+		// cw on a word changes to the end of that word (vi's special
+		// case), then n-1 further words: unlike ce, it never jumps to
+		// the next word from the word's last character.
+		s, end = b.p, b.wordTail(b.p, c.name == "W")+1
+		for i := 1; i < n && end < len(b.t); i++ {
+			end = b.wordEnd(end-1, c.name == "W") + 1
+		}
 	default:
 		name := c.name
-		if c.op == "c" && (name == "w" || name == "W") && b.p < len(b.t) && !isSpace(b.t[b.p]) {
-			name = map[string]string{"w": "e", "W": "E"}[name] // cw is ce
-		}
 		target, kind, ok := e.motion(b, name, c.arg, n, c.hasCount(), true)
 		if !ok {
 			return Normal, false
@@ -616,6 +626,23 @@ func (e *Editor) repeat(b *buf, dot command) Mode {
 		e.pushUndo(pre)
 	}
 	return Normal
+}
+
+// insertion reports the text inserted to turn base into cur, and where,
+// when the difference is one contiguous insertion.
+func insertion(base, cur []rune) ([]rune, int, bool) {
+	d := len(cur) - len(base)
+	if d <= 0 {
+		return nil, 0, false
+	}
+	at := 0
+	for at < len(base) && base[at] == cur[at] {
+		at++
+	}
+	if string(cur[at+d:]) != string(base[at:]) {
+		return nil, 0, false
+	}
+	return append([]rune(nil), cur[at:at+d]...), at, true
 }
 
 // insertedText returns what was typed at at, if the edit from base to
