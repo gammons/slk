@@ -289,7 +289,13 @@ func imageThumbs(ref string, info *event.FileInfo) []messages.ThumbSpec {
 	return append(thumbs, messages.ThumbSpec{URL: ref, W: info.Width, H: info.Height})
 }
 
-const eventRefPrefix = "matrix-event:"
+const eventRefPrefix = MediaScheme + ":"
+
+// MediaScheme is the URL scheme of the media references the engine hands
+// the TUI (an image's thumb URL). Backend.FetchImage resolves them through
+// the user's homeserver, so the image load policy may trust them
+// (image.LoadPolicy.TrustScheme).
+const MediaScheme = "matrix-event"
 
 func eventRef(room id.RoomID, evtID id.EventID) string {
 	return eventRefPrefix + string(room) + "/" + string(evtID)

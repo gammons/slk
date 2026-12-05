@@ -480,7 +480,9 @@ func (b *Backend) emitEdit(ctx context.Context, roomID id.RoomID, edit *database
 		Text:     messageText(content, b.displayName(target.Sender), b.displayName),
 		IsEdited: true,
 	}
-	b.emit(ui.NewMessageMsg{ChannelID: string(roomID), Message: item})
+	// Changed: the row is on screen already, and the TUI replaces a shown
+	// message only for a change (core.MessageItem.ApplyChange).
+	b.emit(ui.NewMessageMsg{ChannelID: string(roomID), Message: item, Changed: true})
 }
 
 func (b *Backend) handleDecrypted(ed *jsoncmd.EventsDecrypted) {
@@ -498,9 +500,9 @@ func (b *Backend) handleDecrypted(ed *jsoncmd.EventsDecrypted) {
 			if len(items) == 0 {
 				continue
 			}
-			item := items[0]
-			item.IsEdited = true
-			b.emit(ui.NewMessageMsg{ChannelID: string(ed.RoomID), Message: item})
+			// A change, not an edit: no "(edited)" mark unless the
+			// message really was edited (convert sets that).
+			b.emit(ui.NewMessageMsg{ChannelID: string(ed.RoomID), Message: items[0], Changed: true})
 		}
 	}
 }

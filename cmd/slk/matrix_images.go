@@ -66,6 +66,12 @@ func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrix
 	}
 	fetcher := imgpkg.NewFetcher(cache, nil)
 	fetcher.SetDownloader(b.FetchImage)
+	// [general] image_loading, as for Slack. Matrix media comes through
+	// the user's own homeserver, so it loads like a trusted host's.
+	imageMode, _ := imgpkg.ParseLoadMode(cfg.General.ImageLoading)
+	policy := imgpkg.NewLoadPolicy(imageMode, cfg.General.TrustedImageHosts)
+	policy.TrustScheme(matrix.MediaScheme)
+	fetcher.SetLoadPolicy(policy)
 	fetcher.ConfigurePrerender(proto)
 	if proto == imgpkg.ProtoKitty {
 		fetcher.ConfigurePrerenderKitty(imgpkg.KittyRendererInstance())
@@ -80,6 +86,7 @@ func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrix
 			CellPixels:  image.Pt(pxW, pxH),
 			MaxRows:     cfg.Appearance.MaxImageRows,
 			MaxCols:     cfg.Appearance.MaxImageCols,
+			Policy:      policy,
 			SendMsg:     send,
 		}
 	}

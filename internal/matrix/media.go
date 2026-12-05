@@ -3,6 +3,7 @@
 package matrix
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -130,6 +131,9 @@ func (b *Backend) sendFile(ctx context.Context, room *database.Room, name, mimeT
 	var file *attachment.EncryptedFile
 	if room.EncryptionEvent != nil {
 		file = attachment.NewEncryptedFile()
+		// Encrypt a copy: data is the composer's attachment, which a
+		// retry after a failed upload sends again.
+		data = bytes.Clone(data)
 		file.EncryptInPlace(data)
 		uploadMime = "application/octet-stream"
 	}

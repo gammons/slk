@@ -66,6 +66,13 @@ and the cost is binary size.
 An mtx database (mattn-written) opens unchanged: the SQLite file format is
 the same.
 
+**Image loading.** `[general] image_loading` applies to Matrix too.
+Matrix media is fetched through the user's own homeserver
+(`Backend.FetchImage`), never from a host the sender chose, so
+`image.LoadPolicy.TrustScheme("matrix-event")` gives its references a
+trusted host's rules: they load in `trusted` mode, ask in `confirm` mode,
+and never load when `off`.
+
 **Boundary.** `boundary_test.go` now also bans `internal/matrix`, hicli,
 mautrix and mattn from `internal/ui`.
 

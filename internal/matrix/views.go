@@ -25,6 +25,11 @@ import (
 
 const viewLimit = 100
 
+// viewMaxPages bounds how far back the Threads and Activity views read,
+// in pages of viewLimit rows across all rooms, looking for a page's worth
+// in the requested workspace.
+const viewMaxPages = 20
+
 func (b *Backend) wireViews(app *ui.App) {
 	app.SetActivityService(core.NewActivityService(core.ActivityServiceFuncs{Fetch: b.fetchActivity, Hydrate: b.hydrateActivity}))
 }
@@ -41,31 +46,42 @@ func (b *Backend) summaryText(ctx context.Context, evt *database.Event) string {
 func (b *Backend) fetchThreads(teamID ids.TeamID) core.Msg {
 	ctx := b.ctx()
 	me := b.UserID()
-	// Thread roots the user started or replied in, newest activity first.
-	rows, err := b.cli.DB.Query(ctx, `
-		SELECT root.rowid, MAX(reply.timestamp) AS last_ts
-		FROM event reply
-		JOIN event root ON root.room_id = reply.room_id AND root.event_id = reply.relates_to
-		WHERE reply.relation_type = 'm.thread' AND reply.redacted_by IS NULL
-		  AND (root.sender = $1 OR EXISTS (
-		      SELECT 1 FROM event mine
-		      WHERE mine.room_id = reply.room_id AND mine.relates_to = reply.relates_to
-		        AND mine.relation_type = 'm.thread' AND mine.sender = $1))
-		GROUP BY root.rowid
-		ORDER BY last_ts DESC
-		LIMIT $2`, me, viewLimit)
-	if err != nil {
-		return ui.ToastMsg{Text: "Loading threads failed: " + err.Error()}
-	}
+	// Thread roots the user started or replied in, newest activity first,
+	// in this workspace's rooms: pages are filtered before the limit, so
+	// a busy space cannot crowd another one's threads out.
 	var roots []database.EventRowID
-	for rows.Next() {
-		var rowID database.EventRowID
-		var last int64
-		if rows.Scan(&rowID, &last) == nil {
-			roots = append(roots, rowID)
+	for page := 0; page < viewMaxPages && len(roots) < viewLimit; page++ {
+		rows, err := b.cli.DB.Query(ctx, `
+			SELECT root.rowid, root.room_id, MAX(reply.timestamp) AS last_ts
+			FROM event reply
+			JOIN event root ON root.room_id = reply.room_id AND root.event_id = reply.relates_to
+			WHERE reply.relation_type = 'm.thread' AND reply.redacted_by IS NULL
+			  AND (root.sender = $1 OR EXISTS (
+			      SELECT 1 FROM event mine
+			      WHERE mine.room_id = reply.room_id AND mine.relates_to = reply.relates_to
+			        AND mine.relation_type = 'm.thread' AND mine.sender = $1))
+			GROUP BY root.rowid
+			ORDER BY last_ts DESC, root.rowid DESC
+			LIMIT $2 OFFSET $3`, me, viewLimit, page*viewLimit)
+		if err != nil {
+			return ui.ToastMsg{Text: "Loading threads failed: " + err.Error()}
+		}
+		n := 0
+		for rows.Next() {
+			n++
+			var rowID database.EventRowID
+			var roomID id.RoomID
+			var last int64
+			if rows.Scan(&rowID, &roomID, &last) == nil && len(roots) < viewLimit &&
+				b.inWorkspace(roomID, string(teamID)) {
+				roots = append(roots, rowID)
+			}
+		}
+		rows.Close()
+		if n < viewLimit {
+			break
 		}
 	}
-	rows.Close()
 	if len(roots) == 0 {
 		// hicli's multi-row queries panic on an empty ID list.
 		return ui.ThreadsListLoadedMsg{TeamID: string(teamID), SubscriptionsAvailable: true}
@@ -116,9 +132,7 @@ func (b *Backend) fetchActivity(teamID ids.TeamID, limit int, unreadOnly bool) c
 	if limit <= 0 || limit > viewLimit {
 		limit = viewLimit
 	}
-	// Fetch the most there is to fill the page from this workspace's
-	// rooms.
-	evts, err := b.cli.DB.Event.GetMentions(ctx, time.Now().Add(time.Minute), database.UnreadTypeHighlight, viewLimit, "")
+	evts, err := b.mentionsIn(ctx, string(teamID), limit)
 	if err != nil {
 		return ui.ToastMsg{Text: "Loading activity failed: " + err.Error()}
 	}
@@ -159,6 +173,31 @@ func (b *Backend) fetchActivity(teamID ids.TeamID, limit int, unreadOnly bool) c
 		items = append(items, item)
 	}
 	return ui.ActivityListLoadedMsg{TeamID: string(teamID), Items: items}
+}
+
+// mentionsIn returns up to limit highlights in the workspace's rooms,
+// newest first. It pages back through hicli's mentions across all rooms,
+// filtering each page, so a busy space cannot crowd another one out.
+// Within one millisecond at a page boundary an event may be skipped.
+func (b *Backend) mentionsIn(ctx context.Context, teamID string, limit int) ([]*database.Event, error) {
+	var out []*database.Event
+	before := time.Now().Add(time.Minute)
+	for page := 0; page < viewMaxPages && len(out) < limit; page++ {
+		evts, err := b.cli.DB.Event.GetMentions(ctx, before, database.UnreadTypeHighlight, viewLimit, "")
+		if err != nil {
+			return nil, err
+		}
+		for _, evt := range evts {
+			if b.inWorkspace(evt.RoomID, teamID) {
+				out = append(out, evt)
+			}
+		}
+		if len(evts) < viewLimit {
+			break
+		}
+		before = evts[len(evts)-1].Timestamp.Add(-time.Millisecond)
+	}
+	return out, nil
 }
 
 func (b *Backend) hydrateActivity(teamID ids.TeamID, refs map[string][]string) core.Msg {

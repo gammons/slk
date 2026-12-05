@@ -21,6 +21,7 @@ import (
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/editor"
 	"github.com/gammons/slk/internal/export"
+	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/matrix"
 	"github.com/gammons/slk/internal/notify"
 	"github.com/gammons/slk/internal/ui"
@@ -230,6 +231,11 @@ func runMatrix() error {
 	}
 	// Fetched images report back to the program, which exists only now.
 	app.SetImageContext(images.context(prog.Send))
+	// Keep sixel's cell size honest, as the Slack startup does: a font
+	// change or a terminal settling its scale changes it after startup.
+	if images.proto == imgpkg.ProtoSixel {
+		go watchCellPixels(prog.Send, avatars)
+	}
 	go func() {
 		// Restarts show the rooms already in the database right away.
 		// After a fresh login there are none until the initial sync,
