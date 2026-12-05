@@ -15,6 +15,8 @@ func (m *Model) SetDelivery(ts string, d core.Delivery) bool {
 			if next == msg.Delivery {
 				return false
 			}
+			// A wider mark ("✗ not delivered") can wrap the header.
+			m.list.HoldBottom()
 			m.messages[i].Delivery = next
 			m.dropCache("SetDelivery")
 			m.dirty()
@@ -34,6 +36,9 @@ func (m *Model) MarkReadThrough(ts string) bool {
 			continue
 		}
 		if next := msg.Delivery.Read(); next != msg.Delivery {
+			if !changed {
+				m.list.HoldBottom()
+			}
 			m.messages[i].Delivery = next
 			changed = true
 		}

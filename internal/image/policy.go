@@ -2,6 +2,7 @@ package image
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -94,6 +95,11 @@ type LoadPolicy struct {
 	// matched like trustedSuffixes. Immutable after construction.
 	configHosts []string
 
+	// firstParty are URL schemes (without ":") whose references the
+	// engine resolves through the user's own server, never a host the
+	// sender chose (TrustScheme). Set at startup, before any Decide.
+	firstParty []string
+
 	mu    sync.RWMutex
 	urls  map[string]struct{} // allowed this session, exact URL
 	hosts map[string]struct{} // allowed this session, exact host
@@ -116,6 +122,18 @@ func NewLoadPolicy(mode LoadMode, extraHosts []string) *LoadPolicy {
 	return p
 }
 
+// TrustScheme makes references with scheme (no ":") load like images
+// on a trusted host: without asking in trusted mode, after asking in
+// confirm mode, never when off. For media the engine fetches through the
+// user's own server (Matrix's matrix-event: references, which a
+// downloader resolves; see Fetcher.SetDownloader), where loading one
+// tells no sender-chosen host anything. Call before any Decide.
+func (p *LoadPolicy) TrustScheme(scheme string) {
+	if p != nil {
+		p.firstParty = append(p.firstParty, strings.ToLower(scheme))
+	}
+}
+
 // Mode returns the policy's mode; LoadTrusted for a nil policy's callers
 // that need to word something.
 func (p *LoadPolicy) Mode() LoadMode {
@@ -136,6 +154,14 @@ func (p *LoadPolicy) Decide(rawURL string) Decision {
 	}
 	if p.mode == LoadOff {
 		return Block
+	}
+	// The scheme is matched as text: a reference need not parse as a URL.
+	if scheme, _, ok := strings.Cut(rawURL, ":"); ok && slices.Contains(p.firstParty, strings.ToLower(scheme)) {
+		// A trusted host's rules: no sender-chosen server is contacted.
+		if p.mode == LoadTrusted || p.allowedByUser(rawURL) {
+			return Load
+		}
+		return Ask
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {

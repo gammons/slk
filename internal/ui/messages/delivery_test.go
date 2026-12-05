@@ -73,3 +73,25 @@ func TestSetDeliveryAndMarkReadThrough(t *testing.T) {
 		t.Error("a late report undid a read")
 	}
 }
+
+// A wider mark can wrap the header onto another row; a pane at the
+// bottom stays there (HoldBottom), as for any message that grows in place.
+func TestSetDeliveryFailedKeepsBottom(t *testing.T) {
+	for _, mark := range []func(m *Model, ts string){
+		func(m *Model, ts string) { m.SetDelivery(ts, core.DeliveryFailed) },
+		func(m *Model, ts string) {
+			m.SetDelivery(ts, core.DeliverySent)
+			_ = m.View(20, 28)
+			m.MarkReadThrough(ts)
+		},
+	} {
+		m := p3Messages(t, 40, 0)
+		_ = m.View(20, 28)
+		before := m.View(20, 28)
+		mark(m, m.Messages()[39].TS)
+		after := m.View(20, 28)
+		if strings.Contains(strings.Join(p3MsgRows(after), "\n"), "more below") {
+			t.Errorf("pane left the bottom:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+	}
+}
