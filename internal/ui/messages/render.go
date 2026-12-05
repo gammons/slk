@@ -238,6 +238,12 @@ func channelLinkURL(channelID, name string) string {
 	return "slack://channel?" + q.Encode()
 }
 
+// DMLinkURL is slk's internal address for "open the DM with userID",
+// what the link picker offers for an @user mention.
+func DMLinkURL(userID string) string {
+	return "slack://dm?" + url.Values{"id": {userID}}.Encode()
+}
+
 // deepLink is a slack:// token as the panes draw and offer it.
 type deepLink struct {
 	url   string // what a click or `o` opens

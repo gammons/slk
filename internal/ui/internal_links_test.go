@@ -223,6 +223,9 @@ func TestInternalLinkLabel(t *testing.T) {
 		{"slack://user?id=U9", "", "@ada"},
 		{"slack://user?team=T1&id=U9", "@Ada L", "@Ada L"},
 		{"slack://user?id=U404", "", ""},
+		{messages.DMLinkURL("U9"), "", "@ada"},
+		{messages.DMLinkURL("U9"), "@bob", "@bob"},
+		{messages.DMLinkURL("U404"), "", ""},
 		{"slack://channel?id=C9", "", "#ops"},
 		{"slack://channel?id=C9&name=eng", "", "#eng"},
 		{"slack://channel?id=C9&name=eng", "#custom", "#custom"},
@@ -321,4 +324,42 @@ func composeFocused(c *compose.Model) bool {
 	focused := afterKeyValue(c, 'z') != before
 	c.SetValue(before)
 	return focused
+}
+
+// An @user mention picked from `o` opens the DM with that person,
+// never the browser; a bot ID is refused.
+func TestDMLinkOpensConversation(t *testing.T) {
+	a := newTestApp(t, newMessageOpts()...)
+	a.browserOpener = func(rawURL string) tea.Cmd { t.Errorf("went to the browser: %q", rawURL); return nil }
+
+	_, cmd := a.Update(OpenLinkMsg{URL: messages.DMLinkURL("U42")})
+	if cmd == nil {
+		t.Fatal("cmd = nil, want the OpenConversation cmd")
+	}
+	got, ok := cmd().(openedConversationMsg)
+	if !ok || len(got.userIDs) != 1 || got.userIDs[0] != "U42" {
+		t.Fatalf("opened %+v, want the DM with U42", got)
+	}
+	// Opened like a #channel link: normal mode, composer not focused.
+	a.Update(NewMessageOpenedMsg{ChannelID: "D42", UserIDs: []string{"U42"}, RequestID: got.reqID})
+	if a.mode != ModeNormal || composeFocused(&a.compose) {
+		t.Errorf("mode = %v, compose focused = %v; want normal mode, blurred", a.mode, composeFocused(&a.compose))
+	}
+
+	// Ctrl+N while a mention's DM is still opening: the picker wins and
+	// the late reply is dropped, so the picker stays usable.
+	_, cmd = a.Update(OpenLinkMsg{URL: messages.DMLinkURL("U43")})
+	late := cmd().(openedConversationMsg)
+	a.Update(EnterNewMessageMsg{})
+	a.Update(NewMessageOpenedMsg{ChannelID: "D43", UserIDs: []string{"U43"}, RequestID: late.reqID})
+	if a.mode != ModeNewMessage || !a.newMessagePicker.IsVisible() {
+		t.Errorf("mode = %v, picker visible = %v; want the picker open", a.mode, a.newMessagePicker.IsVisible())
+	}
+	a.SetMode(ModeNormal)
+
+	_, cmd = a.Update(OpenLinkMsg{URL: messages.DMLinkURL("B1")})
+	drainBatch(cmd)
+	if !strings.Contains(statusbarText(a), "can't open a DM") {
+		t.Errorf("bot mention toast = %q, want a refusal", statusbarText(a))
+	}
 }

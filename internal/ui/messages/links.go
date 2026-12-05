@@ -54,6 +54,17 @@ func ExtractLinks(text string) []Link {
 			link:  Link{URL: channelLinkURL(id, name), Label: label},
 		})
 	}
+	// An @user mention is offered as the DM with that person.
+	for _, m := range anyUserMentionRe.FindAllStringSubmatchIndex(text, -1) {
+		label := ""
+		if m[4] >= 0 {
+			label = "@" + slackEntityDecoder.Replace(text[m[4]:m[5]])
+		}
+		found = append(found, posLink{
+			start: m[0],
+			link:  Link{URL: DMLinkURL(text[m[2]:m[3]]), Label: label},
+		})
+	}
 	// A slack:// deep link is offered with the address its click opens
 	// (deepLinkTarget, shared with the renderer).
 	for _, m := range slackurl.DeepLinkTokenRe.FindAllStringSubmatchIndex(text, -1) {
