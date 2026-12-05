@@ -18,6 +18,11 @@ golangci-lint run             # v2.14.0, config in .golangci.yml
 gofmt -l .                    # must be empty; enforced in CI
 ```
 
+The Matrix engine builds only with `-tags goolm,sqlite_fts5` (see
+[The Matrix engine](#the-matrix-engine-internalmatrix)): add the tags to
+`go build`, `go test` and `go vet` to cover it. `make build` / `make test`
+set them; `golangci-lint` reads them from `.golangci.yml`.
+
 Those two timings are wall clock with `-count=1` and a warm build cache on an
 8-core Linux box, re-measured at the end of Phase 0 (they were `~21s`/`~44s`
 before it, on unrecorded hardware — treat them as a shape, not a target).
@@ -48,6 +53,9 @@ internal/bubbles/       self-contained components and the substrate they
                         a time; confirmprompt, linkpicker and channelpicker
                         are the first three
 internal/slack/         Slack Web API + browser-protocol WebSocket client
+internal/matrix/        the Matrix engine (slk --matrix): gomuks' hicli on
+                        mautrix-go adapted to the core ports. Build tags
+                        goolm,sqlite_fts5; wired by cmd/slk/matrix*.go
 internal/slack/edge/    edgeapi: conditional revalidation, server-side search
 internal/bootstrap/     startup fetch orchestration
 internal/cache/         SQLite cache (a cache, not a source of truth)
@@ -65,13 +73,93 @@ that no longer exists. Do not trust it.** Current structural documentation:
   `app.go` decomposition; establishes the patterns still in use
 - `docs/superpowers/specs/` — one design doc per feature
 
+### The Matrix engine (`internal/matrix`)
+
+A second engine behind the same ports, started with `slk --matrix`
+(`cmd/slk/matrix.go`; the login and device-verification prompts are
+`matrix_login.go`). One process runs one engine: Slack workspaces and a
+Matrix account do not share a rail yet.
+
+- **Build tags.** `internal/matrix` and `cmd/slk/matrix*.go` build only
+  with `-tags goolm,sqlite_fts5` (`goolm`: mautrix's pure-Go Olm instead
+  of cgo libolm; `sqlite_fts5`: hicli's compile-time guard). Neither needs
+  cgo. Without the tags, `cmd/slk/matrix_off.go` makes `--matrix` an
+  error and slk is Slack-only, so a plain `go install` still works. The
+  Makefile, goreleaser, the flake, CI and `.golangci.yml` set them; CI
+  also tests the untagged build.
+- **hicli owns the data.** It syncs, decrypts, stores rooms/events/receipts
+  in SQLite (`~/.local/share/slk/matrix/matrix.db`), restores keys from
+  key backup and evaluates push rules. The driver is modernc.org/sqlite,
+  as for slk's cache, not gomuks' cgo mattn/go-sqlite3 (`db.go`, which
+  sets the pragmas gomuks' driver would). The engine reads that database; it keeps no cache of
+  its own beyond the TS index.
+- **Message IDs are synthetic Slack-style timestamps** (`ts.go`):
+  `<unix seconds>.<ms><rowid mod 1000>`. The TUI sorts and compares them as
+  strings and parses the seconds for dates, so they must stay fixed-width and
+  time-ordered. They are per-client (the rowid is local), so never compare
+  them across two clients. `tsIndex` maps them back to event IDs;
+  `eventForTS` falls back to the database.
+- **Sends block until the server echo arrives through sync**
+  (`sendAndWait`), so the TUI gets the final TS. Echoes are matched by
+  transaction ID, which only the sending device sees.
+- **Rows vs. modifiers.** Messages are rows; edits (`m.replace`),
+  reactions and redactions modify rows and are emitted as in-place updates
+  (`NewMessageMsg{IsEdited: true}`, `Reaction*Msg`, `WSMessageDeletedMsg`).
+  Thread replies (`m.thread`) go to the thread pane only.
+- **Late decryption** (keys from backup or another device) re-renders rows
+  in place; `recheckUndecrypted` covers the race with a history load.
+- **Workspaces are spaces** (`spaces.go`). The rail lists Home (rooms in
+  no space; its workspace ID is the user ID) and each top-level space (ID
+  = the space's room ID), from hicli's `space_edge` table. A room belongs
+  to every top-level space above it. Events the TUI gates on `TeamID`
+  carry the *active* workspace (`activeWorkspace`), and only for rooms in
+  it; the channel finder lists every room whichever is active.
+- **Inline images** (`m.image`) reach the TUI as `Kind: "image"`
+  attachments whose thumb URLs are `matrix-event:` refs (`imageThumbs`);
+  slk's image fetcher downloads them through `Backend.FetchImage`
+  (`Fetcher.SetDownloader`), which fetches and decrypts the media.
+  `cmd/slk/matrix_images.go` wires the pipeline after `detectTerminalImages`.
+- **Avatars** beside message authors come from member events
+  (`Backend.AvatarURL`, an `mxc://` URL that `FetchImage` fetches as a
+  server-side thumbnail) and render through `internal/avatar`
+  (kitty, else half-block); `cmd/slk/matrix_avatars.go` wires it and
+  shows a colored initial tile for users with no avatar, while one
+  loads, and when images are off. An avatar changed mid-session shows
+  after a restart.
+- **Delivery indicators** (`delivery.go`) on own messages, only in
+  portals whose bridge advertises `read_receipts` in
+  `com.beeper.room_features` (Signal, Google Messages; not Slack):
+  ✓ sent, ✓✓ delivered, ✓✓ in the accent color once read, ✗ failed.
+  Read comes from recipients' (ghosts') read receipts, never the bridge
+  bot's; delivered and failed from the bot's
+  `com.beeper.message_send_status` events, which a bridge sends only
+  with `message_status_events: true`. Live changes arrive as
+  `MessageDeliveryMsg` / `MessagesReadMsg`.
+- **Mutes** (`mute.go`): a room is muted by `com.beeper.mute` room
+  account data (how bridgev2 bridges such as mautrix-slack mirror a
+  remote mute on Beeper) or by a non-notifying room push rule / room-ID
+  override rule (bridgev2 elsewhere, gomuks, Element). Muted rooms get
+  `ChannelItem.IsMuted`, stay off the rail's dots and notify only for
+  mentions; a change in a sync refreshes the sidebar.
+- **Login** (`auth.go`): `LoginMethods` reads `/login` and the OAuth
+  server metadata. With next-gen auth (MAS) offering the device-code
+  grant, slk registers itself as an OAuth client and logs in by device
+  code (`StartDeviceLogin` / `FinishDeviceLogin`); hicli stores and
+  refreshes the tokens. Otherwise password. An OAuth session has no
+  password, so first-time cross-signing setup is authorized on the
+  server's account page (`CrossSigningResetURL`), and logout revokes
+  the token (`Backend.Logout`).
+- **Threads and Activity views** are answered from the local database
+  (threads you are in; mentions/highlights), since Matrix has no
+  equivalent of Slack's thread-subscription or activity-feed APIs.
+
 ### Invariants worth knowing
 
-- **`internal/ui` does no I/O of its own.** Slack, SQLite, the filesystem, the
-  clipboard, the external editor and launching apps all go through the service
-  ports in `internal/core`, which `cmd/slk` wires. No `internal/slack`,
-  `slackhttp`, `cache`, `config`, `filedl`, `export`, `editor`, `net/http` or
-  `os/exec`; `slack-go` only in `blockkit`, as the data it renders. `internal/ui/boundary_test.go`
+- **`internal/ui` does no I/O of its own.** Slack, Matrix, SQLite, the
+  filesystem, the clipboard, the external editor and launching apps all go
+  through the service ports in `internal/core`, which `cmd/slk` wires. No
+  `internal/slack`, `internal/matrix`, hicli, mautrix, `slackhttp`, `cache`,
+  `config`, `filedl`, `export`, `editor`, `net/http` or `os/exec`; `slack-go` only in `blockkit`, as the data it renders. `internal/ui/boundary_test.go`
   enforces this. The boundary is deliberate; do not breach it. The same
   rules cover `internal/bubbles`, with no `slack-go` exemption, and it may not
   import `internal/ui` or anything under it: components are the app's building
@@ -123,6 +211,7 @@ scrollbars, date formatting, case folding, or ID formatting: it already exists.
 | Re-assert a background (or background+foreground) after every SGR reset, so nested lipgloss renders don't drop it | `bubbles/ansi.ReapplyAfterResets(text, style)` — the one implementation; `messages.ReapplyBgAfterResets` delegates to it for existing callers. The theme's sequences come from `messages.BgANSI()` / `messages.FgANSI()` |
 | Re-assert a style's foreground after a kitty image placement (its closing `\x1b[39m` resets the foreground, and `ReapplyAfterResets` does not catch it) | `bubbles/ansi.ForegroundSGR(style.GetForeground())`, right after the placement when text in that style follows. Reaction pills, sidebar section headers and the DM header use it |
 | Extract links from message text | `messages.ExtractLinks` |
+| Delivery indicator after an own message's header timestamp (✓ sent, ✓✓ delivered, ✓✓ accent once read, ✗ failed), for engines that report it (Matrix bridges; Slack reports none) | `messages.DeliveryMark(d)`; the status rules are `core.Delivery.Update` / `.Read`; panes take changes through `SetDelivery` / `MarkReadThrough` (`messages/delivery_model.go`, `thread/delivery.go`), routed by `reduceDelivery` from `MessageDeliveryMsg` / `MessagesReadMsg` |
 | Every link a message offers to `o` (text links + Block Kit blocks + links in legacy attachment `text` (a forwarded message's shared text)/`pretext`/`title_link`/fields/nested blocks + permalinks of messages it shares, from attachment `from_url`) | `messages.MessageLinks(msg)` (the action-prompt body, `actionBody` in `action_prompt.go`, follows a different rule) |
 | Which URL schemes count as a link in Slack's `<url>` / `<url\|label>` forms (http, https, ftp, ftps, sftp, ssh, file, mailto, tel; never javascript:/data:) | `linkscheme.Prefixes`, `linkscheme.Alternation`, `linkscheme.HasPrefix` (`internal/linkscheme`); the render, `slackfmt`, `edit_source` and `mrkdwn` tokenizer regexes embed it, and the mrkdwn Linkify matcher and protocol list (`convert.go`) and `blockkit.LinkToMarkdown` derive from it. Opening: `OpenLinkMsg` (`reducer_links.go`) confirms any scheme other than http, https, mailto and tel, showing the full target, before launching it; the prompt shows `displayTarget(url)`, which escapes control/bidi runes and elides the middle of a long target (head and tail kept), while the opener gets the exact URL |
 | Does message text mention the current user? | `mention.InText(text, selfUserID)` for notifications and the sidebar mention count |
@@ -212,6 +301,8 @@ scrollbars, date formatting, case folding, or ID formatting: it already exists.
 | Every URL the panes may fetch for a message's images (file thumbs, image blocks and accessories, legacy `image_url`, nested blocks) | `messages.ImageURLs(msg)` |
 | Ask to load a message's held-back images (`I`, and a preview of a held file image) | `(*App).promptLoadImages(msg)` for `I`, which only permits them, and `promptLoadImagesForPreview(msg, req)` where a held image stopped a preview (its open in `imagepreview.go`, a cycled sibling in `cycleImagePreviewCmd`), which carries that `messages.OpenImagePreviewMsg` on `imagesAllowedMsg.Preview` so an allowing answer replays it and the image the user asked for actually opens -- unless a modal overlay is up by then (a dialog queued behind the prompt is opened by `afterConfirmPrompt` first, and a preview would swallow its keys), in which case the replay is dropped for a toast and the images are still permitted inline; both are `promptLoadImagesFor` (`internal/ui/load_images.go`). The answer is `imagesAllowedMsg`, reduced by `reduceLoadImages`. The not-loaded lines are `blockkit.NotLoadedLabel(host)` and `imgrender`'s `renderNotLoadedLine` |
 | Fit a one-row fallback line (a `[File]`/`[image]` link, a not-loaded line, a section accessory label) to the width its caller counts it at | `blockkit.fitFallbackLine(availWidth, forms...)` and `imgrender`'s `fitMarkedLine` — both take the label forms widest-first and return the widest that fits, else the narrowest truncated. Any line a caller counts as one row must go through one of them: `RenderMessage` advances `preAttachmentRows` by `len(bkLines)` and `imgrender.RenderBlock` declares `Height: 1`, while the pane re-wraps the finished message in `WrapRows`, so an over-wide line silently shifts every later image, click target and sixel row up. Truncate, never wrap: `ScanOsc8Spans` only registers a span that starts and ends on one row, so a wrapped line loses its click target |
+| Settle the image protocol and kitty placement with the terminal at startup (env detection, kitty/sixel/2027 probes, placement mode, cell pixels) | `detectTerminalImages(cfg)` (`cmd/slk/terminal_images.go`); the Slack and Matrix startups both call it |
+| Fetch images from a source a URL alone cannot reach (Matrix media: credentials, decryption) through the same cache, decode and prerender pipeline | `(*image.Fetcher).SetDownloader(d)`, once at startup |
 | Ask the terminal, before bubbletea starts, whether it draws kitty graphics or sixel, or what its cell size is in pixels (CSI 16 t) | `image.ProbeKittyGraphics` (`image.ProbeKittyQuery` for kitty emulated placement: WezTerm answers only a query), `image.ProbeSixel`, `image.ProbeCellSize` (`internal/image/probe.go`); all take a writer, a reader and a timeout, run in raw mode, and read Windows console input through `pollProbe` (`probe_windows.go`) |
 | Keep the startup-measured cell size in pixels honest while the program runs (a terminal can report a transient size while its fonts settle — foot on a fractional-scaled output reports 2× for its first tens of milliseconds, and sixel encodes every image against it) | `cmd/slk watchCellPixels(send, avatars)` — SIGWINCH plus a short early ticker on unix (`cellpixels_unix.go`, `//go:build !windows`); a no-op on Windows, which has no SIGWINCH and keeps the one-shot startup measurement, `applyCellPixels(send, avatars, w, h)` for the change itself: re-points `image.SetCellPixels`, `avatar.(*Cache).Invalidate`, sends `ui.CellMetricsChangedMsg` and then `tea.ClearScreen()`, whose whole-screen redraw restores the text the erase blanks — never a re-delivered WindowSizeMsg, which would race the real resize and hand the resize arm stale dimensions. The msg's handler re-points `a.imageCtx.CellPixels` and re-pushes the context (the pane renderers hold copies; their `SetImageContext` drops their render caches), `core.ImageFetcher.InvalidatePrerender` (`image.(*Fetcher).InvalidatePrerender`: the prerender cache is keyed by cells, not pixels, so re-encoded panes would otherwise reuse old-size bytes), `image.(*Preview).InvalidateMemo` for an open preview, and arms `forceSixelRepaint` |
 | The cell size the image encoders are working against right now | `image.MeasuredCellPixels()` (SetCellPixels' values, else the 8×16 default) |
@@ -339,6 +430,8 @@ scrollbars, date formatting, case folding, or ID formatting: it already exists.
 |---|---|
 | Selected message or reply in the focused pane (channel, TS, text, author, panel) | `App.selectedMessageContext()` (`internal/ui/app.go`) |
 | Does the open thread pane draw a given message — as a reply or as the thread parent — so an image arrival or live update for it must drop the thread's render cache? | `(*App).threadShowsMessage(channel, ts)` (`internal/ui/reducer_io.go`); `thread.Model.HasReply` alone is not the test: it indexes only replies and ignores the channel. Only for a key the thread pane itself stamps, i.e. `imgrender.ImageReadyMsg`: the channel pane keys image fetches by channel NAME and the thread pane by ID (plan decision P3), so a message that may come from either — `blockkit.BlockImageReadyMsg`, deduped by URL across every pane — takes `threadShowsTS(ts)`, the same test without the channel comparison |
+| Replace the workspace rail's entries after startup (a Matrix space joined, left or renamed), keeping the active workspace selected | `WorkspacesChangedMsg{Items}`, reduced in `reducer_workspace.go` |
+| Let Ctrl+N start a DM with a typed user ID the picker does not know (`@local:server`) | `App.SetTypedUserIDs(true)` → `newmessagepicker.(*Model).SetTypedUserIDs`; off for Slack |
 | Switch the active workspace from the UI | `App.switchWorkspace(teamID)` (`internal/ui/app.go`). Always use it: it saves a theme a cycle left pending, so a switch back to that workspace reads the new theme |
 | Save a per-workspace theme | `settings.SaveTheme(teamID, name, scope)` with the workspace on screen (`a.activeTeamID`), never the backend's active one: a switch moves that first |
 | Open the profile dialog for a user, or the info prompt for a sidebar conversation | `(*App).openUserProfileFor(userID, refusal)` (`internal/ui/app.go`), `(*App).openChannelInfo(item)` (`internal/ui/channel_info.go`); `K` picks between them in `openUserProfile` / `openSidebarInfo`. The info comes from `core.ChannelService.Info`, wired to `(*slackclient.Client).GetConversationInfoWithMembers` through `conversationLookupFor` (`cmd/slk/conversations.go`, `conversationResolverFor` with the lookup given); plain `GetConversationInfo` skips the member count. A workspace switch closes the prompt and drops its fetch (`closeChannelInfo`, beside `resetActionPrompts`) |
