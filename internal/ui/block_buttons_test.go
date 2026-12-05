@@ -145,8 +145,14 @@ func TestInteractiveHintForBlockKitButtons(t *testing.T) {
 	if got := messages.InteractiveHint(botCard("B01", "card")); got != "b to respond" {
 		t.Errorf("with bot ID: %q", got)
 	}
-	if got := messages.InteractiveHint(botCard("", "card")); got != "↗ open in Slack to interact" {
+	if got := messages.InteractiveHint(botCard("", "card")); got != "↗ B to open in Slack" {
 		t.Errorf("without bot ID: %q", got)
+	}
+	// An ephemeral has no permalink, so B cannot open it.
+	eph := botCard("", "card")
+	eph.Ephemeral = true
+	if got := messages.InteractiveHint(eph); got != "↗ open in Slack to interact" {
+		t.Errorf("ephemeral without bot ID: %q", got)
 	}
 	// A non-ephemeral's legacy buttons still need Slack: they press as
 	// chat.attachmentAction with is_ephemeral, which is only right for

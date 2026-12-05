@@ -376,6 +376,9 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	case key.Matches(msg, a.keys.CopyPermalink):
 		return a.copyPermalinkOfSelected()
 
+	case key.Matches(msg, a.keys.OpenInBrowser):
+		return a.openSelectedInBrowser()
+
 	case key.Matches(msg, a.keys.ForwardMessage):
 		return a.beginForwardOfSelected()
 

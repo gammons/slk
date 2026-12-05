@@ -281,7 +281,7 @@ func (a *App) appHomeMessageOp(msg tea.KeyMsg) bool {
 	k := a.keys
 	for _, b := range []key.Binding{
 		k.Reaction, k.ReactionNav, k.ListReactions, k.UserProfile,
-		k.SaveThread, k.CopyMessage, k.CopyPermalink, k.ForwardMessage,
+		k.SaveThread, k.CopyMessage, k.CopyPermalink, k.OpenInBrowser, k.ForwardMessage,
 		k.Edit, k.Delete, k.RemovePreview, k.OpenPreview, k.OpenLink,
 		k.DownloadFile, k.MarkUnread, k.MarkSet, k.JumpToParent,
 		k.SearchMode, k.SearchNext, k.SearchPrev, k.OpenInEditor,
