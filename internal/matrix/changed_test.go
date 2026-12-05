@@ -97,3 +97,27 @@ func TestSendFile_KeepsCallerBytes(t *testing.T) {
 		t.Errorf("caller's bytes changed to %q", data)
 	}
 }
+
+// An edit of an image's caption keeps the image: the change replaces the
+// shown attachments, so it must carry the original's.
+func TestEmitEdit_KeepsAttachments(t *testing.T) {
+	f := newDeliveryFixture(t)
+	orig := f.event("$img", dlvMe, event.EventMessage, nil, 1000, map[string]any{
+		"msgtype": "m.image", "body": "cat.png", "url": "mxc://example.com/cat",
+		"info": map[string]any{"mimetype": "image/png", "w": 360, "h": 240, "size": 1000},
+	})
+	edit := f.event("$imgedit", dlvMe, event.EventMessage, nil, 2000, map[string]any{
+		"msgtype":       "m.image",
+		"body":          "* a cat",
+		"m.new_content": map[string]any{"msgtype": "m.image", "body": "a cat", "url": "mxc://example.com/cat"},
+		"m.relates_to":  map[string]any{"rel_type": "m.replace", "event_id": orig.ID},
+	})
+	f.b.emitEdit(f.ctx, dlvRoom, edit)
+	got := changedMsgs(f)
+	if len(got) != 1 {
+		t.Fatalf("got %d NewMessageMsgs, want 1", len(got))
+	}
+	if len(got[0].Message.Attachments) == 0 {
+		t.Errorf("edit dropped the image: %+v", got[0].Message)
+	}
+}

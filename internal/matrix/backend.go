@@ -474,14 +474,16 @@ func (b *Backend) emitEdit(ctx context.Context, roomID id.RoomID, edit *database
 	if content == nil {
 		return
 	}
-	item := messages.MessageItem{
-		TS:       b.idx.put(target),
-		UserID:   string(target.Sender),
-		Text:     messageText(content, b.displayName(target.Sender), b.displayName),
-		IsEdited: true,
+	// The original's row (its attachments: an edit of an image's caption
+	// keeps the image) with the edit's text. Changed: the row is on screen
+	// already, and the TUI replaces a shown message only for a change;
+	// ApplyChange replaces the attachments too.
+	item := messages.MessageItem{TS: b.idx.put(target), UserID: string(target.Sender)}
+	if items := b.convert(ctx, roomID, []*database.Event{target}); len(items) > 0 {
+		item = items[0]
 	}
-	// Changed: the row is on screen already, and the TUI replaces a shown
-	// message only for a change (core.MessageItem.ApplyChange).
+	item.Text = messageText(content, b.displayName(target.Sender), b.displayName)
+	item.IsEdited = true
 	b.emit(ui.NewMessageMsg{ChannelID: string(roomID), Message: item, Changed: true})
 }
 

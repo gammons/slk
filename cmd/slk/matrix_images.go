@@ -70,7 +70,7 @@ func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrix
 	// the user's own homeserver, so it loads like a trusted host's.
 	imageMode, _ := imgpkg.ParseLoadMode(cfg.General.ImageLoading)
 	policy := imgpkg.NewLoadPolicy(imageMode, cfg.General.TrustedImageHosts)
-	policy.TrustScheme(matrix.MediaScheme)
+	policy.TrustScheme(matrix.MediaScheme, "your homeserver")
 	fetcher.SetLoadPolicy(policy)
 	fetcher.ConfigurePrerender(proto)
 	if proto == imgpkg.ProtoKitty {
