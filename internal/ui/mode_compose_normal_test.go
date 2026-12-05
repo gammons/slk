@@ -188,3 +188,56 @@ func TestComposeNormal_DialogWaitsThenOpensOnLeave(t *testing.T) {
 		t.Error("the draft must survive")
 	}
 }
+
+// A terminal (bracketed) paste in compose-normal goes in before the
+// cursor and stays in normal mode, as in vim; u undoes it in one step.
+func TestComposeNormal_PasteInsertsAndStays(t *testing.T) {
+	a := vimApp(t)
+	a.compose.SetValue("ab")
+	a.compose.MoveCursorToEnd()
+	vimTypeKeys(a, "<esc>", "0") // COMPOSE, cursor on "a"
+	if a.mode != ModeComposeNormal {
+		t.Fatalf("precondition: mode = %v, want COMPOSE", a.mode)
+	}
+
+	a.Update(tea.PasteMsg{Content: "XY"})
+	if got := a.compose.Value(); got != "XYab" {
+		t.Fatalf("paste in COMPOSE: %q, want XYab", got)
+	}
+	if a.mode != ModeComposeNormal {
+		t.Fatalf("paste left mode %v, want COMPOSE", a.mode)
+	}
+	vimTypeKeys(a, "u")
+	if got := a.compose.Value(); got != "ab" {
+		t.Fatalf("u after paste: %q, want ab", got)
+	}
+}
+
+// A partly typed vi command does not survive leaving compose-normal:
+// a pending d, then a middle-click on the composer (which enters insert
+// mode), then Esc back to COMPOSE, and w only moves.
+func TestComposeNormal_LeavingDropsPendingCommand(t *testing.T) {
+	a := clipboardApp(t, "", insertOpts()...)
+	a.SetComposeVimMode(true)
+	a.handleKey(keyPress('i'))
+	a.compose.SetValue("one two")
+	a.compose.MoveCursorToEnd()
+	vimTypeKeys(a, "<esc>", "0", "d") // COMPOSE, "d" pending
+	if !a.compose.VimPending() {
+		t.Fatal("precondition: d should be pending")
+	}
+
+	x, y := middleClickPoint(t, a)
+	a.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseMiddle})
+	if a.mode != ModeInsert {
+		t.Fatalf("middle-click: mode = %v, want INSERT", a.mode)
+	}
+	if a.compose.VimPending() {
+		t.Fatal("leaving COMPOSE must drop the pending d")
+	}
+
+	vimTypeKeys(a, "<esc>", "0", "w")
+	if got := a.compose.Value(); got != "one two" {
+		t.Fatalf("w after the click deleted text: %q", got)
+	}
+}

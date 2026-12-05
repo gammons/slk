@@ -129,5 +129,6 @@ compose-normal mode:
 | `u` / `Ctrl+R` / `.` | Undo / redo / repeat the last change |
 | `Enter` | Send (or save an edit), as in insert mode |
 | `Ctrl+E` | Edit the draft in `$VISUAL` / `$EDITOR` |
+| Terminal paste | Inserts before the cursor and stays in compose-normal (`u` undoes it) |
 
 Not yet: visual mode, named registers and the system clipboard (`"+y`).

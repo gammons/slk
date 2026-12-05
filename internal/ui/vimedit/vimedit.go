@@ -97,6 +97,9 @@ func (e *Editor) Reset(text string) {
 	e.inserting = nil
 }
 
+// CancelPending drops a partly typed command ("d", "2f").
+func (e *Editor) CancelPending() { e.pending = nil }
+
 // Pending reports whether a command is partly typed.
 func (e *Editor) Pending() bool { return len(e.pending) > 0 }
 

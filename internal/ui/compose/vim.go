@@ -21,8 +21,13 @@ func (m *Model) VimEndInsert() {
 func (m *Model) VimPending() bool { return m.vim.Pending() }
 
 // SetVimNormal shows a steady cursor in vi normal mode and the usual
-// blinking one in insert mode.
+// blinking one in insert mode. Leaving normal mode, by any path (Esc,
+// i, a click on the composer), drops a partly typed command, so a
+// pending "d" cannot combine with a key typed much later.
 func (m *Model) SetVimNormal(on bool) {
+	if !on {
+		m.vim.CancelPending()
+	}
 	s := m.input.Styles()
 	if s.Cursor.Blink == !on {
 		return
