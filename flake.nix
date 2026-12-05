@@ -17,8 +17,10 @@
           pname = "slk";
           version = "0.0.0";
           src = ./.;
-          vendorHash = "sha256-eQyRkYRRel3uezV44K22l77oBXILRHklUV4quLx5b4Q=";
+          vendorHash = "sha256-WBeelVozHZt/Y/0425mqgbWxsre3/yGq05MKoxH0SrM=";
           buildInputs = [pkgs.libX11];
+          # The Matrix engine (slk --matrix); see internal/matrix.
+          tags = [ "goolm" "sqlite_fts5" ];
           # The test suite spins up httptest servers on loopback. The macOS
           # Nix sandbox denies all networking by default, so allow loopback
           # there; the attribute is a no-op on Linux.

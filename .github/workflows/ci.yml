@@ -58,6 +58,13 @@ jobs:
       - name: Test
         run: go test ./... -race
 
+      # The Matrix engine builds only with these tags (internal/matrix);
+      # the step above keeps the Slack-only build tested.
+      - name: Build and test with Matrix
+        run: |
+          go build -tags goolm,sqlite_fts5 -ldflags="-s -w" -trimpath ./...
+          go test -tags goolm,sqlite_fts5 ./... -race
+
   lint:
     name: lint
     runs-on: ubuntu-latest

@@ -1373,6 +1373,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.typing,
 		a.bootstrap,
 		reduceReactions,
+		reduceDelivery,
 		reduceThreads,
 		reduceActivity,
 		reduceRecentStatuses,
@@ -3472,6 +3473,13 @@ func (a *App) SetClipboardAvailable(ok bool) {
 // SetComposeEditor sets Ctrl+E's resolved editor argv (see editor.go).
 func (a *App) SetComposeEditor(editor []string) {
 	a.composeEditor = editor
+}
+
+// SetTypedUserIDs lets the new-message picker (Ctrl+N) start a DM
+// with a complete user ID typed into it, for engines whose users can
+// be messaged without being known first (Matrix).
+func (a *App) SetTypedUserIDs(on bool) {
+	a.newMessagePicker.SetTypedUserIDs(on)
 }
 
 // SetStayInInsertAfterSend sets the [compose] stay_in_insert_after_send

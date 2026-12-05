@@ -2,18 +2,21 @@
 
 BINARY=slk
 BUILD_DIR=bin
+# goolm,sqlite_fts5 compile in the Matrix engine (slk --matrix); see
+# internal/matrix. TAGS= builds a Slack-only slk.
+TAGS ?= goolm,sqlite_fts5
 
 build:
-	go build -ldflags="-s -w" -trimpath -o $(BUILD_DIR)/$(BINARY) ./cmd/slk
+	go build -tags '$(TAGS)' -ldflags="-s -w" -trimpath -o $(BUILD_DIR)/$(BINARY) ./cmd/slk
 
 install:
-	go install -ldflags="-s -w" -trimpath ./cmd/slk
+	go install -tags '$(TAGS)' -ldflags="-s -w" -trimpath ./cmd/slk
 
 test:
-	go test ./... -v -race
+	go test -tags '$(TAGS)' ./... -v -race
 
 lint:
-	golangci-lint run ./...
+	golangci-lint run --build-tags '$(TAGS)' ./...
 
 run: build
 	./$(BUILD_DIR)/$(BINARY)

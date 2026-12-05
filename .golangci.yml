@@ -2,6 +2,13 @@
 # See https://golangci-lint.run/usage/configuration/
 version: "2"
 
+# Lint the Matrix engine too: internal/matrix and cmd/slk/matrix*.go
+# build only with these tags.
+run:
+  build-tags:
+    - goolm
+    - sqlite_fts5
+
 linters:
   # Start with the default set (errcheck, govet, ineffassign, staticcheck,
   # unused) and turn off what we don't want.
