@@ -28,8 +28,17 @@ const (
 	ModeAppView
 	ModeStatusDialog
 	ModeSidebarFilter
+	// ModeComposeNormal is vi normal mode inside a composer
+	// (compose.vim_mode): keys edit the draft instead of navigating.
+	ModeComposeNormal
 	modeCount // must stay last: the number of modes
 )
+
+// composing reports whether keys go to a composer: typed in insert
+// mode, or as vi commands in compose-normal mode.
+func (m Mode) composing() bool {
+	return m == ModeInsert || m == ModeComposeNormal
+}
 
 // IsModalOverlay reports whether the mode is a full-screen modal
 // overlay that captures input (channel finder, pickers, help,
@@ -116,6 +125,8 @@ func (m Mode) String() string {
 		return "SET STATUS"
 	case ModeSidebarFilter:
 		return "FILTER"
+	case ModeComposeNormal:
+		return "COMPOSE"
 	default:
 		return "UNKNOWN"
 	}

@@ -104,3 +104,31 @@
 For `:` commands and slash commands, see [[Commands]].
 
 Custom keybinding overrides are on the roadmap — see [[Tradeoffs and Non-Goals|Tradeoffs-and-Non-Goals]].
+
+## Vi editing in the composer
+
+`Esc` normally leaves the composer. With
+
+```toml
+[compose]
+vim_mode = true
+```
+
+`Esc` puts the composer in vi normal mode instead (`COMPOSE` in the status
+bar) and a second `Esc` leaves it. An empty composer still leaves on the first
+`Esc`, and `Esc` while editing a message goes to normal mode for that edit. In
+compose-normal mode:
+
+| Keys | Action |
+|---|---|
+| `h j k l` `w b e W B E` `0 ^ $` `gg G` `{ }` `%` `f t F T ; ,` | Motions, with counts |
+| `d c y` `gu gU g~` + a motion or text object | Operators: `dd`, `d3w`, `c$`, `yy`, `gUiw` |
+| `iw aw iW aW` `i" a" i' a'` `` i` a` `` `i( a( ib` `i[ a[` `i{ a{ iB` `i< a<` | Text objects |
+| `x X D C s S Y r ~ J p P` | The usual shorthands |
+| `i a I A o O` | Back to insert mode (`3ia<Esc>` repeats the insert) |
+| `u` / `Ctrl+R` / `.` | Undo / redo / repeat the last change |
+| `Enter` | Send (or save an edit), as in insert mode |
+| `Ctrl+E` | Edit the draft in `$VISUAL` / `$EDITOR` |
+| Terminal paste | Inserts before the cursor and stays in compose-normal (`u` undoes it) |
+
+Not yet: visual mode, named registers and the system clipboard (`"+y`).

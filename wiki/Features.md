@@ -33,6 +33,7 @@
 
 - Multi-line input, `Shift+Enter` for newlines
 - External editor (`Ctrl+E`) — opens the draft in `$VISUAL`, then `$EDITOR`, then `[compose] editor` from config; the edited text replaces the draft when the editor exits
+- Vi editing in the composer (`[compose] vim_mode`): `Esc` goes to vi normal mode inside the composer, with motions, operators, text objects, counts, undo/redo and `.`; a second `Esc` leaves. See [[Keybindings]]
 - Inline `@mention` autocomplete (resolves to `<@UserID>` on send)
 - Special mentions: `@here`, `@channel`, `@everyone`
 - Bracketed paste — paste multi-line text from the system clipboard without it being interpreted as keystrokes

@@ -445,8 +445,15 @@ func reducePaste(a *App, m tea.PasteMsg) tea.Cmd {
 		a.linkPicker.Paste(m.Content)
 		return nil
 	}
-	if a.mode != ModeInsert {
+	if !a.mode.composing() {
 		return nil
+	}
+	if a.mode == ModeComposeNormal {
+		// A paste ends any partly typed vi command ("d"), so the next
+		// key starts fresh instead of completing it at the paste's
+		// cursor. This covers a paste taken as an attachment too.
+		a.compose.VimCancelPending()
+		a.threadCompose.VimCancelPending()
 	}
 	if a.compose.Uploading() || a.threadCompose.Uploading() {
 		// Same in-flight draft invariant as handleInsertMode: a paste
@@ -462,13 +469,19 @@ func reducePaste(a *App, m tea.PasteMsg) tea.Cmd {
 			return cmd
 		}
 	}
+	target := &a.compose
 	if a.focusedPanel == PanelThread && a.threadVisible {
-		var cmd tea.Cmd
-		a.threadCompose, cmd = a.threadCompose.Update(m)
-		return cmd
+		target = &a.threadCompose
 	}
 	var cmd tea.Cmd
-	a.compose, cmd = a.compose.Update(m)
+	*target, cmd = target.Update(m)
+	if a.mode == ModeComposeNormal {
+		// vi normal mode (compose.vim_mode): the text goes in before
+		// the cursor, as a terminal paste does in vim, and the composer
+		// stays in normal mode with the cursor on the last pasted
+		// character. u undoes the paste in one step and . repeats it.
+		target.VimEndInsert()
+	}
 	return cmd
 }
 

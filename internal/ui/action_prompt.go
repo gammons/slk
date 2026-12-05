@@ -334,7 +334,7 @@ func (a *App) tryOpenActionPrompt() tea.Cmd {
 			return a.toastActionWaiting(ref)
 		}
 		if a.mode == ModeCommand || a.mode == ModeSearch || a.mode == ModeSidebarFilter ||
-			(a.mode == ModeInsert && a.focusedComposerValue() != "") {
+			(a.mode.composing() && a.focusedComposerValue() != "") {
 			return a.toastActionWaiting(ref)
 		}
 		a.actionQueue = a.actionQueue[1:]

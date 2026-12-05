@@ -140,6 +140,11 @@ editor = "nvim"   # Ctrl+E editor, used when $VISUAL and $EDITOR are unset
 # work from an empty composer; Ctrl+W, Ctrl+H and Ctrl+K keep deleting text.
 stay_in_insert_after_send = true
 
+# Give the composer a vi normal mode: Esc keeps focus in the composer for vi
+# editing (dd, cw, ciw, u, ...) and a second Esc leaves it. An empty composer
+# still leaves on the first Esc. Default false. See Keybindings.
+vim_mode = false
+
 # Make the composer's unsent text Slack's own draft for the conversation:
 # saved while you type, restored when you open the conversation (on any
 # device), marked sent when you send. Also enables :drafts. Default true.
