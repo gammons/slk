@@ -26,6 +26,7 @@ import (
 	"github.com/gammons/slk/internal/ui/searchresults"
 	"github.com/gammons/slk/internal/ui/sidebar"
 	"github.com/gammons/slk/internal/ui/styles"
+	"github.com/gammons/slk/internal/ui/workspace"
 )
 
 // EmojiImageReadyMsg re-exports emoji.EmojiImageReadyMsg so reducers
@@ -143,6 +144,21 @@ type (
 		// is not Message.IsEdited, which only says Slack stamped the
 		// message "edited" (an unfurl is a change nobody edited).
 		Changed bool
+	}
+	// MessageDeliveryMsg reports a new delivery status for one of the
+	// user's own messages (see core.Delivery.Update).
+	MessageDeliveryMsg struct {
+		ChannelID string
+		TS        string
+		Delivery  core.Delivery
+	}
+	// MessagesReadMsg reports that a recipient has read the channel up
+	// to and including the message ThroughTS: every own message at or
+	// before it that was sent or delivered becomes read
+	// (core.Delivery.Read).
+	MessagesReadMsg struct {
+		ChannelID string
+		ThroughTS string
 	}
 	SendMessageMsg struct {
 		ChannelID string
@@ -644,6 +660,13 @@ type (
 	}
 	WorkspaceFailedMsg struct {
 		TeamName string
+	}
+	// WorkspacesChangedMsg replaces the workspace rail's entries after
+	// startup (slk: a space was joined, left or renamed). The active
+	// workspace stays selected; switching away from one that vanished is
+	// the sender's job.
+	WorkspacesChangedMsg struct {
+		Items []workspace.WorkspaceItem
 	}
 	// RemoteChannelsFoundMsg carries the answer to one debounced
 	// channels/search request: the public channels matching Query,
