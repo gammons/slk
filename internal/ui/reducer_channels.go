@@ -498,7 +498,7 @@ func reduceChannelSelected(a *App, m ChannelSelectedMsg) (tea.Cmd, bool) {
 	// /open, with stay_in_insert_after_send on) carries insert mode to
 	// the channel composer, the only one left; retargetActiveChannel
 	// below drops it again if that composer is disabled.
-	threadInsert := a.mode == ModeInsert && a.focusedPanel == PanelThread && a.threadVisible
+	threadInsert := a.mode.composing() && a.focusedPanel == PanelThread && a.threadVisible
 	a.CloseThread()
 	a.clearSelections()
 	// Search state is per-channel: drop highlights, match list, and

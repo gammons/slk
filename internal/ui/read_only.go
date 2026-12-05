@@ -73,7 +73,7 @@ func (a *App) composeBlockedText() string {
 // channel composer when it has just become disabled (the probe and send
 // failures are async), so the hidden composer stops taking input.
 func (a *App) dropInsertIfComposeDisabled() tea.Cmd {
-	if a.composeDisabled && a.mode == ModeInsert && !a.editing.IsActive() &&
+	if a.composeDisabled && a.mode.composing() && !a.editing.IsActive() &&
 		!(a.focusedPanel == PanelThread && a.threadVisible) {
 		a.SetMode(ModeNormal)
 		a.compose.Blur()

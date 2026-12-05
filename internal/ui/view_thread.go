@@ -47,8 +47,8 @@ func (a *App) renderThreadRegion(frame panelLayoutFrame, themeVer int64) string 
 	a.threadPanel.SetFocused(threadFocused)
 	// Insert mode hides the cursor highlight here too, whether or not
 	// this pane is the one being typed in. The index stays.
-	a.threadPanel.SetCursorHighlight(a.mode != ModeInsert)
-	threadComposeFocused := a.mode == ModeInsert && a.focusedPanel == PanelThread
+	a.threadPanel.SetCursorHighlight(!a.mode.composing())
+	threadComposeFocused := a.mode.composing() && a.focusedPanel == PanelThread
 	threadLayoutKey := themeVer<<2 | boolToInt(threadFocused)<<1 | boolToInt(threadComposeFocused)
 	a.threadCompose.SetWidth(threadWidth - 2)
 

@@ -39,6 +39,8 @@ type uiSettings struct {
 	// StayInInsertAfterSend is [compose] stay_in_insert_after_send
 	// (default off).
 	StayInInsertAfterSend bool
+	// ComposeVimMode is [compose] vim_mode (default off).
+	ComposeVimMode bool
 	// ReplyAvatars is [appearance] reply_avatars (default off).
 	ReplyAvatars bool
 	// WorkspacePickerVimKeys is [general] workspace_picker_vim_keys
@@ -81,6 +83,7 @@ func uiSettingsFromConfig(cfg config.Config) uiSettings {
 		ThemeOverrides:         cfg.Theme,
 		Theme:                  cfg.Appearance.Theme,
 		StayInInsertAfterSend:  cfg.Compose.StayInInsertAfterSend,
+		ComposeVimMode:         cfg.Compose.VimMode,
 		ReplyAvatars:           cfg.Appearance.ReplyAvatars,
 		HideDeactivatedUsers:   cfg.General.HideDeactivatedUsers,
 		WorkspacePickerVimKeys: cfg.General.WorkspacePickerVimKeys,
@@ -116,6 +119,7 @@ func applyUISettings(app *ui.App, s uiSettings) {
 	app.SetThemeOverrides(s.ThemeOverrides)
 	app.SetThemeName(s.Theme)
 	app.SetStayInInsertAfterSend(s.StayInInsertAfterSend)
+	app.SetComposeVimMode(s.ComposeVimMode)
 	app.SetReplyAvatars(s.ReplyAvatars)
 	app.SetWorkspacePickerVimKeys(s.WorkspacePickerVimKeys)
 	app.SetEnterKeepsFocus(s.EnterKeepsFocus)

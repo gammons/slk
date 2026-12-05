@@ -72,6 +72,7 @@ var modeHandlers = map[Mode]modeHandler{
 	ModeStatusDialog:         handleStatusDialogMode,
 	ModeAppView:              handleAppViewMode,
 	ModeSidebarFilter:        handleSidebarFilterMode,
+	ModeComposeNormal:        handleComposeNormalMode,
 }
 
 // normalizeFinderKey maps a tea.KeyMsg to the plain-string form the

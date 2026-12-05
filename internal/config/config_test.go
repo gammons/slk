@@ -1525,3 +1525,23 @@ func TestLoad_NotificationsThreadAndActiveChannel(t *testing.T) {
 		t.Error("setting the new keys should not reset the other defaults")
 	}
 }
+
+// [compose] vim_mode is opt-in: unset is off, and an explicit value is
+// read as given.
+func TestConfig_ComposeVimMode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{"unset", "", false},
+		{"on", "[compose]\nvim_mode = true\n", true},
+		{"off", "[compose]\nvim_mode = false\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := loadConfigString(t, tc.body).Compose.VimMode; got != tc.want {
+				t.Fatalf("VimMode = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
