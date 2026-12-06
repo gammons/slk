@@ -22,6 +22,7 @@ import (
 	"github.com/gammons/slk/internal/ui/mentionpicker"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/styles"
+	"github.com/gammons/slk/internal/ui/vimedit"
 	"github.com/gammons/slk/internal/usergroups"
 )
 
@@ -157,6 +158,11 @@ type Model struct {
 	// editingExternally is true while Ctrl+E's editor is open. Update()
 	// refuses all key input while set.
 	editingExternally bool
+
+	// vim is the vi normal-mode engine (compose.vim_mode). Its history
+	// belongs to the visible text, so it is reset whenever that text is
+	// replaced wholesale (send, draft swap, SetValue).
+	vim vimedit.Editor
 
 	// version increments on every Update / state mutation. Used by App's
 	// panel-cache layer so the wrapped compose panel only re-renders when
@@ -313,6 +319,7 @@ func (m *Model) Value() string {
 
 func (m *Model) SetValue(s string) {
 	m.input.SetValue(s)
+	m.vim.Reset(s)
 	// A replacement (Ctrl+V, the external editor) bypasses the key
 	// path, so an open slash picker would otherwise keep the query
 	// from before the paste and complete over the new text.
@@ -1345,6 +1352,7 @@ func (m *Model) saveVisibleDraft() {
 func (m *Model) clearVisibleDraft() {
 	m.input.Reset()
 	m.input.SetHeight(1)
+	m.vim.Reset("")
 	m.closePickers()
 	m.pending = nil
 	m.uploading = false
@@ -1357,6 +1365,7 @@ func (m *Model) clearVisibleDraft() {
 // takes ownership of its attachment slice.
 func (m *Model) restoreDraft(d draft) {
 	m.input.SetValue(d.text)
+	m.vim.Reset(d.text)
 	m.pending = d.attachments
 	// Recompute the visible height for the restored text; SetValue
 	// already recalcs internally, but autoGrow enforces our row cap.

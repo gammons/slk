@@ -312,6 +312,10 @@ type App struct {
 	// by ui.ResolveEditor (editor.go). Nil means unconfigured.
 	composeEditor []string
 
+	// composeVim gives the composers a vi normal mode
+	// (ModeComposeNormal); see mode_compose_normal.go.
+	composeVim bool
+
 	// editor hands Ctrl+E's draft to composeEditor and back. A no-op
 	// until wired.
 	editor core.EditorService
@@ -2679,9 +2683,11 @@ func (a *App) SetMode(mode Mode) {
 		a.pendingJumpMark = false
 		a.statusbar.SetHelpHint(a.defaultHelpHint())
 	}
-	if mode == ModeInsert {
+	if mode.composing() {
 		a.clearSelections()
 	}
+	a.compose.SetVimNormal(mode == ModeComposeNormal)
+	a.threadCompose.SetVimNormal(mode == ModeComposeNormal)
 	// Leaving command mode by ANY path — including global intercepts
 	// (ctrl+c quit-confirm) and async reducers that force a mode —
 	// must drop the ':' prompt, or the statusbar keeps rendering a
@@ -3467,6 +3473,12 @@ func (a *App) SetFileService(s core.FileService) {
 // available in headless and CGO-free environments.
 func (a *App) SetClipboardAvailable(ok bool) {
 	a.clipboardAvailable = ok
+}
+
+// SetComposeVimMode turns on the composers' vi normal mode
+// (compose.vim_mode).
+func (a *App) SetComposeVimMode(on bool) {
+	a.composeVim = on
 }
 
 // SetComposeEditor sets Ctrl+E's resolved editor argv (see editor.go).

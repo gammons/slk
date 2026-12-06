@@ -13,6 +13,9 @@
 //     first, else cancel the edit.
 //   - Esc otherwise              -> close any open compose picker
 //     first, else exit insert mode (closing the draft preview).
+//   - With compose.vim_mode, Esc that would cancel the edit or leave
+//     a non-empty composer goes to vi normal mode instead
+//     (ModeComposeNormal, mode_compose_normal.go).
 //   - App Ctrl hotkey with stay_in_insert_after_send on and an empty
 //     composer -> exit insert mode and run it as in normal mode.
 //   - Ctrl+V                     -> smartPaste (clipboard image /
@@ -83,6 +86,10 @@ func handleInsertMode(a *App, msg tea.KeyMsg) tea.Cmd {
 			target.DismissPicker()
 			return nil
 		}
+		if a.composeVim {
+			a.enterComposeNormal()
+			return nil
+		}
 		a.cancelEdit()
 		return nil
 	}
@@ -112,6 +119,10 @@ func handleInsertMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		}
 		if target.PickerActive() {
 			target.DismissPicker()
+			return nil
+		}
+		if a.composeVim && a.activeComposer().Value() != "" {
+			a.enterComposeNormal()
 			return nil
 		}
 		a.exitInsert()

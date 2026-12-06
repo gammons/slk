@@ -120,7 +120,7 @@ func (a *App) renderUnfocusedWindow(n wintree.LayoutNode, gutter int, themeVer i
 	topRows := msgRows + 1 // the top edge
 
 	m.SetFocused(false) // before Version read; bumps only on flip
-	m.SetCursorHighlight(a.mode != ModeInsert)
+	m.SetCursorHighlight(!a.mode.composing())
 	c := a.renderCache.getWinPane(n.ID)
 	key := themeVer<<24 | int64(msgRows)<<8 | int64(gutter)
 	if !c.hit(m.Version(), n.Rect.W, n.Rect.H, key) {
