@@ -167,9 +167,10 @@ func reduceModalClick(a *App, m tea.MouseClickMsg) tea.Cmd {
 	if m.X < startX || m.X >= startX+w || m.Y < startY || m.Y >= startY+h {
 		cmd := esc()
 		// :ws with workspace_picker_vim_keys: Esc while filtering only
-		// leaves the filter, so a second Esc closes it. Both go through
+		// leaves the filter, and ctrl+f's Esc first hides the modifier
+		// suggestions, so a second Esc closes either. Both go through
 		// the mode handler, which also rechecks waiting action dialogs.
-		if a.mode == ModeWorkspaceFinder {
+		if a.mode == ModeWorkspaceFinder || a.mode == ModeWorkspaceSearch {
 			return esc()
 		}
 		return cmd

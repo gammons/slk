@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -10,6 +11,7 @@ import (
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/help"
 	"github.com/gammons/slk/internal/ui/searchresults"
+	"github.com/gammons/slk/internal/ui/sidebar"
 )
 
 func openChannelFinder(t *testing.T) *App {
@@ -209,6 +211,31 @@ func TestModalClick_HelpOutsideDismisses(t *testing.T) {
 
 	if app.help.IsVisible() {
 		t.Error("help should be dismissed by an outside click")
+	}
+	if app.mode != ModeNormal {
+		t.Errorf("mode = %v after outside click, want ModeNormal", app.mode)
+	}
+}
+
+// TestModalClick_OutsideDismissesWorkspaceSearchWithSuggestions: Esc
+// with modifier suggestions showing only hides them, but one outside
+// click still closes the ctrl+f modal.
+func TestModalClick_OutsideDismissesWorkspaceSearchWithSuggestions(t *testing.T) {
+	app := newTestApp(t, withSize(120, 40), withChannels(
+		sidebar.ChannelItem{ID: "C1", Name: "general", Type: "channel"},
+	))
+	_ = dispatchModeKey(app, keyMod('f', tea.ModCtrl))
+	for _, r := range "in:g" {
+		_ = dispatchModeKey(app, keyPress(r))
+	}
+	if !app.searchResults.IsVisible() || !strings.Contains(app.searchResults.View(app.width, app.height), "#general") {
+		t.Fatal("precondition: search modal with the #general suggestion is not showing")
+	}
+
+	reduceMouseClick(app, tea.MouseClickMsg{Button: tea.MouseLeft, X: 0, Y: 0})
+
+	if app.searchResults.IsVisible() {
+		t.Error("search modal should be dismissed by one outside click while suggestions show")
 	}
 	if app.mode != ModeNormal {
 		t.Errorf("mode = %v after outside click, want ModeNormal", app.mode)
