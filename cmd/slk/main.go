@@ -46,7 +46,6 @@ import (
 	versionpkg "github.com/gammons/slk/internal/version"
 	"github.com/gammons/slk/internal/wake"
 	"golang.design/x/clipboard"
-	"golang.org/x/term"
 )
 
 // Build-time version info, injected via -ldflags by GoReleaser.
@@ -134,6 +133,16 @@ func main() {
 				os.Exit(1)
 			}
 			os.Exit(0)
+		case "--matrix", "--matrix-logout":
+			fn := runMatrix
+			if os.Args[1] == "--matrix-logout" {
+				fn = matrixLogout
+			}
+			if err := fn(); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			return
 		case "--demo":
 			// Hidden: recording mode for the README GIFs. Deliberately
 			// not in printHelp. Runs before the config pre-load below,
@@ -206,12 +215,17 @@ Usage:
   slk --dump-sections     Dump raw users.channelSections.list JSON (diagnostic)
   slk export [flags]      Export a channel's messages and threads to Markdown
                           (see 'slk export --help')
+  slk --matrix            Launch the TUI on a Matrix account instead of Slack
+                          (logs in and verifies this device on first run)
+  slk --matrix-logout     Log the Matrix device out and delete its local data
   slk --version          Print version and exit
   slk --help             Show this help
 
 Config:  ~/.config/slk/config.toml
 Data:    ~/.local/share/slk/
 Cache:   ~/.cache/slk/
+Matrix:  ~/.local/share/slk/matrix/ (account, encryption keys, messages),
+         ~/.cache/slk/matrix/ (log, decrypted images)
 
 Docs:    https://github.com/gammons/slk
 `, version)
@@ -431,127 +445,10 @@ func run() error {
 		log.Printf("migrated %d avatars to %s", n, imagesDir)
 	}
 
-	// Detect image rendering protocol BEFORE constructing the avatar
-	// cache so the cache can pick the right rendering path (kitty
-	// graphics for sharp pixels, halfblock otherwise).
-	termEnv := imgpkg.CaptureEnv()
-	proto := imgpkg.Detect(termEnv, cfg.Appearance.ImageProtocol)
-	debuglog.ImgRender("image protocol detect: cfg=%q result=%s", cfg.Appearance.ImageProtocol, proto)
-
-	// Kitty placement: who turns placeholder cells into pixels. On a
-	// terminal with kitty graphics but no unicode placeholders (WezTerm)
-	// slk paints direct placements itself, which needs a cell size the
-	// terminal knows: WezTerm refuses images without one, and its last
-	// stable release can crash. So the cell size is measured here,
-	// before the kitty probe, and kept for image encoding below. Without
-	// one, fall back to the protocol such a terminal had before
-	// emulation existed (sixel in auto mode).
-	placement := imgpkg.KittyNative
-	var pxW, pxH int // set here for emulated placement, else further down
-	if proto == imgpkg.ProtoKitty {
-		placement = imgpkg.ChooseKittyPlacement(termEnv, cfg.Appearance.KittyPlacement)
-		if placement == imgpkg.KittyEmulated {
-			var measured bool
-			pxW, pxH, measured = startupCellPixels(proto)
-			usable := measured && emulationAllowed(runtime.GOOS, cfg.Appearance.KittyPlacement)
-			proto, placement = emulatedPlacementIfMeasured(usable, imgpkg.IsAutoProtocol(cfg.Appearance.ImageProtocol))
-			switch {
-			case !measured:
-				debuglog.ImgRender("kitty emulated placement needs a measured cell size; using %s", proto)
-			case !usable:
-				debuglog.ImgRender("kitty emulated placement is not tried on %s unless set; using %s", runtime.GOOS, proto)
-			}
-		}
-		debuglog.ImgRender("kitty placement: cfg=%q result=%s", cfg.Appearance.KittyPlacement, placement)
-	}
-
-	// Optional: run kitty version probe if detected as kitty AND stdin is a TTY.
-	// Must happen BEFORE bubbletea takes over the terminal. Emulated
-	// placement probes with a query: WezTerm does not answer the upload
-	// ProbeKittyGraphics sends.
-	if proto == imgpkg.ProtoKitty && term.IsTerminal(int(os.Stdin.Fd())) {
-		state, err := term.MakeRaw(int(os.Stdin.Fd()))
-		if err != nil {
-			debuglog.ImgRender("kitty probe skipped: cannot enter raw mode: %v", err)
-		} else {
-			probe := imgpkg.ProbeKittyGraphics
-			if placement == imgpkg.KittyEmulated {
-				probe = imgpkg.ProbeKittyQuery
-			}
-			ok := probe(os.Stdout, os.Stdin, 200*time.Millisecond)
-			if rerr := term.Restore(int(os.Stdin.Fd()), state); rerr != nil {
-				debuglog.ImgRender("term restore after kitty probe: %v", rerr)
-			}
-			if !ok {
-				debuglog.ImgRender("kitty probe failed, downgrading to halfblock")
-				proto = imgpkg.ProtoHalfBlock
-			}
-		}
-	}
-
-	// Sixel capability probe (issue #116). Detect only knows the handful
-	// of terminals it can name from $TERM / $TERM_PROGRAM, so plenty of
-	// sixel-capable terminals (xterm -ti vt340, DomTerm, toyterm, foot
-	// behind a generic TERM, …) land on halfblock and render the blocky
-	// mosaic even though real pixels would work. Ask the terminal
-	// directly via DA1 before settling for halfblock.
-	//
-	// Only in auto mode — an explicit image_protocol=halfblock must stay
-	// half-block — and never inside a multiplexer: tmux keeps sixel off
-	// by policy (see Detect's doc comment) and zellij has no sixel path
-	// at all, so probing there only risks paying the full timeout for an
-	// answer we would ignore.
-	if proto == imgpkg.ProtoHalfBlock &&
-		imgpkg.IsAutoProtocol(cfg.Appearance.ImageProtocol) &&
-		os.Getenv("TMUX") == "" && os.Getenv("ZELLIJ") == "" &&
-		term.IsTerminal(int(os.Stdin.Fd())) {
-		state, err := term.MakeRaw(int(os.Stdin.Fd()))
-		if err != nil {
-			debuglog.ImgRender("sixel probe skipped: cannot enter raw mode: %v", err)
-		} else {
-			ok := imgpkg.ProbeSixel(os.Stdout, os.Stdin, 200*time.Millisecond)
-			if rerr := term.Restore(int(os.Stdin.Fd()), state); rerr != nil {
-				debuglog.ImgRender("term restore after sixel probe: %v", rerr)
-			}
-			if ok {
-				debuglog.ImgRender("sixel probe succeeded, upgrading halfblock to sixel")
-				proto = imgpkg.ProtoSixel
-			}
-		}
-	}
-	debuglog.ImgRender("image protocol: %s", proto)
-
-	// Ask the terminal itself whether it measures text by grapheme
-	// cluster (DECRQM 2027). The emoji glyph rule needs the terminal's
-	// own answer: on a wcwidth terminal a VS16 emoji draws narrower than
-	// lipgloss measures, which is what the one-codepoint rule protects.
-	// bubbletea's mode report cannot be trusted for this — slk
-	// synthesizes one (declareGraphemeWidths, internal/ui) to force the
-	// renderer onto every terminal, and the reducer cannot tell it from
-	// a real one. Same multiplexer guard as the sixel probe: under tmux
-	// or zellij the answer would not be the terminal's.
-	if os.Getenv("TMUX") == "" && os.Getenv("ZELLIJ") == "" &&
-		term.IsTerminal(int(os.Stdin.Fd())) {
-		state, err := term.MakeRaw(int(os.Stdin.Fd()))
-		if err != nil {
-			debuglog.ImgRender("2027 probe skipped: cannot enter raw mode: %v", err)
-		} else {
-			value, ok := imgpkg.ProbeDECRQM(os.Stdout, os.Stdin, 2027, 200*time.Millisecond)
-			if rerr := term.Restore(int(os.Stdin.Fd()), state); rerr != nil {
-				debuglog.ImgRender("term restore after 2027 probe: %v", rerr)
-			}
-			emojiwidth.SetGraphemeClusters(ok && (value == 1 || value == 3))
-			debuglog.ImgRender("unicode core (2027) probe: ok=%v value=%d", ok, value)
-		}
-	}
-	// Record the placement mode before anything can upload (the avatar
-	// cache below, the first View). A probe that downgraded kitty takes
-	// emulation with it.
-	if proto != imgpkg.ProtoKitty {
-		placement = imgpkg.KittyNative
-	}
-	imgpkg.SetKittyPlacement(placement)
-	debuglog.ImgRender("kitty placement: %s", placement)
+	// Settle the image protocol and kitty placement with the terminal,
+	// and record the cell size images are encoded for. Probes stdin, so
+	// it runs before bubbletea takes the terminal over.
+	proto, pxW, pxH := detectTerminalImages(cfg)
 
 	// Reconcile the emoji-as-images flag with the post-probe protocol.
 	// The pre-probe block in main() (search for emojiwidth.SetImageMode)
@@ -583,17 +480,6 @@ func run() error {
 	// than on every redraw.
 	avatarCache := avatar.NewCache(imageFetcher, imgpkg.KittyRendererInstance(), proto == imgpkg.ProtoKitty)
 	avatarCache.SetSixel(proto == imgpkg.ProtoSixel)
-
-	// Cell pixel metrics for image encoding. Sixel uses them for its
-	// absolute raster dimensions; kitty places by cell but uses them to
-	// transmit enough source pixels for the terminal's native cell
-	// resolution. See startupCellPixels for where the size comes from.
-	// Emulated kitty placement measured it already, above.
-	if pxW == 0 {
-		pxW, pxH, _ = startupCellPixels(proto)
-	}
-	debuglog.ImgRender("cell pixels: %dx%d", pxW, pxH)
-	imgpkg.SetCellPixels(pxW, pxH)
 
 	// Wire the inline-image pipeline into the messages pane. SendMsg
 	// stays nil here because tea.NewProgram has not run yet; we re-call

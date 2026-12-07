@@ -348,6 +348,9 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 	if opt.EditedMark && msg.IsEdited {
 		editedMark = " " + styles.Timestamp.Render("(edited)")
 	}
+	// Own messages carry a delivery status where the engine reports one
+	// (Matrix bridges; see core.Delivery). Slack leaves it empty.
+	editedMark += DeliveryMark(msg.Delivery)
 	// Wrap before adding the avatar's fixed two-row gutter. Each wrapped
 	// line must restore its own styles after that gutter resets the pen.
 	headerBudget := max(1, min(contentWidth, width-contentColBase))

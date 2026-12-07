@@ -222,3 +222,49 @@ func TestFetcherRefusesOversizedBody(t *testing.T) {
 		t.Fatal("a body over maxImageBytes was accepted")
 	}
 }
+
+// A trusted scheme (Matrix media, fetched through the user's own
+// server) follows a trusted host's rules in every mode; other opaque
+// schemes stay blocked.
+func TestLoadPolicyTrustScheme(t *testing.T) {
+	const ref = "matrix-event:!room:example.com/$ev%zz#thumbnail" // need not parse as a URL
+	for _, tc := range []struct {
+		mode LoadMode
+		want Decision
+	}{
+		{LoadTrusted, Load},
+		{LoadConfirm, Ask},
+		{LoadOff, Block},
+	} {
+		p := NewLoadPolicy(tc.mode, nil)
+		if got := p.Decide(ref); got != Block {
+			t.Errorf("%s, scheme not trusted: Decide = %v, want Block", tc.mode, got)
+		}
+		p.TrustScheme("matrix-event", "your homeserver")
+		if got := p.Decide(ref); got != tc.want {
+			t.Errorf("%s: Decide = %v, want %v", tc.mode, got, tc.want)
+		}
+		if got := p.Decide("other-scheme:x"); got != Block {
+			t.Errorf("%s: an untrusted scheme decides %v, want Block", tc.mode, got)
+		}
+	}
+	p := NewLoadPolicy(LoadConfirm, nil)
+	p.TrustScheme("matrix-event", "your homeserver")
+	if got := p.Source(ref); got != "your homeserver" || !p.FirstParty(got) {
+		t.Errorf("Source = %q (first party %v), want the scheme's source name", got, p.FirstParty(got))
+	}
+	if p.FirstParty("example.com") {
+		t.Error("a host counted as first party")
+	}
+	// The prompt's "trust this host" answer allows the source.
+	p.AllowHosts(p.Source(ref))
+	if got := p.Decide(ref); got != Load {
+		t.Errorf("confirm mode, source allowed: Decide = %v, want Load", got)
+	}
+	p = NewLoadPolicy(LoadConfirm, nil)
+	p.TrustScheme("matrix-event", "your homeserver")
+	p.AllowURLs(ref)
+	if got := p.Decide(ref); got != Load {
+		t.Errorf("confirm mode, reference allowed: Decide = %v, want Load", got)
+	}
+}

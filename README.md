@@ -74,6 +74,29 @@ offers this when it cannot read the desktop app's session.
 
 Full walkthrough: [Setup wiki page](https://github.com/gammons/slk/wiki/Setup).
 
+### Matrix (experimental)
+
+slk can also run on a [Matrix](https://matrix.org) account, with end-to-end
+encryption and key backup, through gomuks' hicli on mautrix-go:
+
+```bash
+slk --matrix
+```
+
+The first run asks for your Matrix ID and logs in, through the browser where
+the homeserver supports it (next-gen auth), otherwise with a password. Then
+it verifies this device with your recovery key, or sets up cross-signing and
+key backup for a new account. Spaces appear in the workspace rail, Home holds
+rooms outside any space, and bridged chats (Signal, Google Messages) show
+delivery and read ticks on your own messages. `slk --matrix-logout` ends the
+session and deletes its local data in `~/.local/share/slk/matrix/`. The Matrix
+side uses the same `config.toml` and themes as Slack. For now one slk process
+runs either Slack or Matrix, not both.
+
+Building from source with `go build` or `go install`? Add
+`-tags goolm,sqlite_fts5` to include Matrix; `make build`, the release
+binaries and the Nix package already do.
+
 ## Debugging
 
 Set `SLK_DEBUG=1` to enable a comprehensive debug log written to
