@@ -69,3 +69,24 @@ func handleWorkspaceSearchMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	}
 	return nil
 }
+
+// searchCompletions lists what the modal offers while a modifier is
+// typed: the channels the sidebar holds for in:, and for from:, to: and
+// with: everyone with a handle except hidden (deactivated) users. DMs
+// are left out of in:, which wants a #name.
+func (a *App) searchCompletions() ([]string, []searchresults.Person) {
+	var channels []string
+	for _, ch := range a.channelPickItems {
+		if ch.Name != "" && (ch.Type == "channel" || ch.Type == "private") {
+			channels = append(channels, ch.Name)
+		}
+	}
+	hidden := a.hiddenUsers()
+	var people []searchresults.Person
+	for id, handle := range a.userHandles {
+		if handle != "" && !hidden[id] {
+			people = append(people, searchresults.Person{Handle: handle, Name: a.userNames[id]})
+		}
+	}
+	return channels, people
+}
