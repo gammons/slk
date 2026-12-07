@@ -5,6 +5,7 @@
 package searchresults
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/gammons/slk/internal/bubbles/chrome"
+	"github.com/gammons/slk/internal/text"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/overlay"
 	"github.com/gammons/slk/internal/ui/styles"
@@ -68,7 +70,30 @@ type Model struct {
 	// highlightTerms are the active query's folded terms (see
 	// text.Fold); word-prefix occurrences light up in snippet lines.
 	highlightTerms []string
+
+	// Modifier completion: while the last query token is in:, from:,
+	// to: or with:, sugg lists matching channels or people under the
+	// input. suggSel is -1 until up/down picks a row, so Enter still
+	// submits what was typed.
+	channels []string
+	people   []Person
+	sugg     []suggestion
+	suggSel  int
 }
+
+// Person is a from:/to:/with: completion target.
+type Person struct {
+	Handle string // inserted as @Handle
+	Name   string // display name, shown beside the handle and matched by word
+}
+
+type suggestion struct {
+	value string // replaces the modifier's value: "#general", "@alice"
+	hint  string // muted text after it: the person's display name
+}
+
+// maxSuggestions caps the completion list under the input.
+const maxSuggestions = 5
 
 // New creates a new search results modal.
 func New() Model { return Model{} }
@@ -83,6 +108,17 @@ func (m *Model) Open() {
 	m.errMsg = ""
 	m.total = 0
 	m.highlightTerms = nil
+	m.sugg, m.suggSel = nil, -1
+}
+
+// SetCompletions installs the channel names offered after in: and the
+// people offered after from:, to: and with:. Both are copied and
+// sorted here, so the caller can build them from maps.
+func (m *Model) SetCompletions(channels []string, people []Person) {
+	m.channels = slices.Sorted(slices.Values(channels))
+	m.people = slices.SortedFunc(slices.Values(people), func(a, b Person) int {
+		return cmp.Compare(a.Handle, b.Handle)
+	})
 }
 
 // SetHighlightTerms sets (or clears, with nil/empty) the folded terms
@@ -144,9 +180,22 @@ func (m Model) Selected() (Item, bool) {
 func (m *Model) HandleKey(keyStr string) Action {
 	switch keyStr {
 	case "esc":
+		if len(m.sugg) > 0 {
+			// The first Esc only hides the suggestions.
+			m.sugg, m.suggSel = nil, -1
+			return ActionNone
+		}
 		m.Close()
 		return ActionClose
+	case "tab":
+		if len(m.sugg) > 0 {
+			m.acceptSuggestion()
+		}
 	case "enter":
+		if len(m.sugg) > 0 && m.suggSel >= 0 {
+			m.acceptSuggestion()
+			return ActionNone
+		}
 		if m.st == stateLoading {
 			// A search is already in flight; re-submitting would fire
 			// duplicate rate-limited search.messages calls.
@@ -161,14 +210,24 @@ func (m *Model) HandleKey(keyStr string) Action {
 		if m.query == "" {
 			return ActionNone
 		}
+		m.sugg = nil
 		m.st = stateLoading
 		return ActionSubmit
 	case "up", "ctrl+k", "ctrl+p":
-		if m.st == stateResults && m.selected > 0 {
+		if len(m.sugg) > 0 {
+			// Up past the first row returns to "none highlighted".
+			if m.suggSel >= 0 {
+				m.suggSel--
+			}
+		} else if m.st == stateResults && m.selected > 0 {
 			m.selected--
 		}
 	case "down", "ctrl+j", "ctrl+n":
-		if m.st == stateResults && m.selected < len(m.items)-1 {
+		if len(m.sugg) > 0 {
+			if m.suggSel < len(m.sugg)-1 {
+				m.suggSel++
+			}
+		} else if m.st == stateResults && m.selected < len(m.items)-1 {
 			m.selected++
 		}
 	case "backspace":
@@ -176,19 +235,77 @@ func (m *Model) HandleKey(keyStr string) Action {
 			r := []rune(m.query)
 			m.query = string(r[:len(r)-1])
 			m.st = stateInput
+			m.refreshSuggestions()
 		}
 	case "space":
 		// bubbletea v2's Key.String() renders a literal space as
 		// "space"; queries can be multi-term, so map it back.
 		m.query += " "
 		m.st = stateInput
+		m.refreshSuggestions()
 	default:
 		if len([]rune(keyStr)) == 1 {
 			m.query += keyStr
 			m.st = stateInput
+			m.refreshSuggestions()
 		}
 	}
 	return ActionNone
+}
+
+// refreshSuggestions recomputes the completion list from the query's
+// last token. Typing only ever appends, so that token is the one under
+// the cursor. The value's sigil is optional: in:gen and in:#gen match
+// the same channels.
+func (m *Model) refreshSuggestions() {
+	m.sugg, m.suggSel = nil, -1
+	op, val, ok := strings.Cut(m.query[strings.LastIndexByte(m.query, ' ')+1:], ":")
+	if !ok {
+		return
+	}
+	switch strings.ToLower(op) {
+	case "in":
+		q := text.Fold(strings.TrimPrefix(val, "#"))
+		for _, c := range m.channels {
+			if len(m.sugg) == maxSuggestions {
+				break
+			}
+			if strings.HasPrefix(text.Fold(c), q) {
+				m.sugg = append(m.sugg, suggestion{value: "#" + c})
+			}
+		}
+	case "from", "to", "with":
+		// Handle-prefix matches first, then people whose display name
+		// has a word starting with the value ("ali" finds Alice Smith).
+		q := text.Fold(strings.TrimPrefix(val, "@"))
+		var byName []suggestion
+		for _, p := range m.people {
+			if len(m.sugg) == maxSuggestions {
+				break
+			}
+			sg := suggestion{value: "@" + p.Handle, hint: p.Name}
+			if strings.HasPrefix(text.Fold(p.Handle), q) {
+				m.sugg = append(m.sugg, sg)
+			} else if len(byName) < maxSuggestions && slices.ContainsFunc(strings.Fields(text.Fold(p.Name)), func(w string) bool {
+				return strings.HasPrefix(w, q)
+			}) {
+				byName = append(byName, sg)
+			}
+		}
+		m.sugg = append(m.sugg, byName...)
+		m.sugg = m.sugg[:min(len(m.sugg), maxSuggestions)]
+	}
+}
+
+// acceptSuggestion completes the last token with the highlighted
+// suggestion (the first when none is) plus a space, so the user can go
+// on typing terms and the list closes.
+func (m *Model) acceptSuggestion() {
+	sg := m.sugg[max(m.suggSel, 0)]
+	start := strings.LastIndexByte(m.query, ' ') + 1
+	op, _, _ := strings.Cut(m.query[start:], ":")
+	m.query = m.query[:start] + op + ":" + sg.value + " "
+	m.refreshSuggestions()
 }
 
 // listTopOffset is the box-local row of the first body row.
@@ -367,8 +484,42 @@ func (m Model) bodyLines(innerWidth, termHeight int) []string {
 		}
 		return m.resultRows(innerWidth, termHeight)
 	default: // stateInput
+		if len(m.sugg) > 0 {
+			return m.suggestionRows(innerWidth, termHeight)
+		}
 		return []string{""}
 	}
+}
+
+// suggestionRows renders the modifier completions, one line each, in
+// the same height budget the result list gets (see visibleRowCap).
+func (m Model) suggestionRows(innerWidth, termHeight int) []string {
+	s := messages.ChromeStyles()
+	bg := styles.ThemeBackground()
+	budget := min(termHeight*7/10, termHeight-2) - 7 // 7 frame rows, see BoxSize
+	start, end := chrome.Window(max(m.suggSel, 0), len(m.sugg), max(budget, 1))
+	list := chrome.List{Start: start, End: end, Total: len(m.sugg)}
+	w := list.ContentWidth(innerWidth)
+	rows := make([]string, 0, end-start)
+	for i := start; i < end; i++ {
+		sg := m.sugg[i]
+		valueStyle := lipgloss.NewStyle().Background(bg).Foreground(styles.TextPrimary)
+		if i == m.suggSel {
+			valueStyle = valueStyle.Foreground(styles.Primary).Bold(true)
+		}
+		line := valueStyle.Render(flattenText(sg.value))
+		if sg.hint != "" {
+			line += "  " + lipgloss.NewStyle().Background(bg).Foreground(styles.TextMuted).Render(flattenText(sg.hint))
+		}
+		if lipgloss.Width(line) > w {
+			line = truncate.StringWithTail(line, uint(w), "…")
+		}
+		if pad := w - lipgloss.Width(line); pad > 0 {
+			line += strings.Repeat(" ", pad)
+		}
+		rows = append(rows, line)
+	}
+	return list.Rows(s, m.suggSel, rows)
 }
 
 // splitAtWidth splits plain (ANSI-free) text at the widest cell

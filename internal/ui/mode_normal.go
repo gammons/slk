@@ -173,6 +173,7 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 
 	case key.Matches(msg, a.keys.WorkspaceSearch):
 		a.searchResults.Open()
+		a.searchResults.SetCompletions(a.searchCompletions())
 		a.SetMode(ModeWorkspaceSearch)
 		return nil
 

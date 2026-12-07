@@ -533,3 +533,38 @@ func TestWorkspaceSearchModeKeys(t *testing.T) {
 		},
 	})
 }
+
+// ctrl+f hands the modal the sidebar's channels and the users with a
+// handle, minus DMs and hidden users, for in:/from: completion (#582).
+func TestWorkspaceSearchCompletesWorkspaceNames(t *testing.T) {
+	a := newTestApp(t, withChannels(
+		sidebar.ChannelItem{ID: "C1", Name: "general", Type: "channel"},
+		sidebar.ChannelItem{ID: "G1", Name: "secret", Type: "private"},
+		sidebar.ChannelItem{ID: "D1", Name: "alice", Type: "dm"},
+	))
+	a.userNames = map[string]string{"U1": "Alice", "U2": "Gone"}
+	a.userHandles = map[string]string{"U1": "alice", "U2": "gone"}
+	a.hideDeactivatedUsers = true
+	a.deactivatedUsers = map[string]bool{"U2": true}
+
+	for _, tc := range []struct{ typed, want string }{
+		{"in:se", "in:#secret "},
+		{"from:al", "from:@alice "},
+		{"in:al", "in:al"},     // the DM is not an in: target
+		{"from:go", "from:go"}, // hidden user
+	} {
+		_ = dispatchModeKey(a, keyMod('f', tea.ModCtrl))
+		if a.mode != ModeWorkspaceSearch {
+			t.Fatalf("mode = %v after ctrl+f", a.mode)
+		}
+		for _, r := range tc.typed {
+			_ = dispatchModeKey(a, keyPress(r))
+		}
+		_ = dispatchModeKey(a, tea.KeyPressMsg{Code: tea.KeyTab})
+		if got := a.searchResults.Query(); got != tc.want {
+			t.Errorf("%q + tab = %q, want %q", tc.typed, got, tc.want)
+		}
+		a.searchResults.Close()
+		a.SetMode(ModeNormal)
+	}
+}

@@ -45,7 +45,7 @@
 | `:marks` | Normal | List every mark in the workspace with its channel and message preview |
 | `:delmarks abc` | Normal | Delete marks by letter (`:delmarks a b c` works too) |
 | `Backspace` | Marks overlay | Delete the selected mark |
-| `Ctrl+f` | Any | Search workspace (Slack server-side; supports modifiers like `from:@user`, `in:#channel`, `before:YYYY-MM-DD`) |
+| `Ctrl+f` | Any | Search workspace (Slack server-side; supports modifiers like `from:@user`, `in:#channel`, `before:YYYY-MM-DD`). Typing `in:`, `from:`, `to:` or `with:` lists matching channels or people: `Tab` completes the highlighted (or first) one, `Up`/`Down` highlight, `Esc` hides the list |
 | `Ctrl+b` | Any | Toggle sidebar |
 | `Ctrl+g` | Normal | Toggle the workspace rail (with it hidden, the status bar shows the active workspace's initials) |
 | `Ctrl+]` | Any | Toggle thread panel |
