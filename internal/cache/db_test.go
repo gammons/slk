@@ -641,8 +641,8 @@ func TestNew_SetsJournalSizeLimitOnAllPoolConnections(t *testing.T) {
 		if err := c.QueryRowContext(ctx, "PRAGMA journal_size_limit").Scan(&limit); err != nil {
 			t.Fatalf("conn %d PRAGMA journal_size_limit: %v", i, err)
 		}
-		if limit <= 0 {
-			t.Errorf("conn %d journal_size_limit = %d, want > 0 (-1 means the WAL file is never truncated)", i, limit)
+		if limit != 67108864 {
+			t.Errorf("conn %d journal_size_limit = %d, want 67108864 (64 MiB; -1 means the WAL file is never truncated)", i, limit)
 		}
 		c.Close()
 	}
