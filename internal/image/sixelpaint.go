@@ -187,6 +187,9 @@ func (p *SixelPainter) Plan(want []SixelPlacement, eraseSGR string, force bool) 
 			continue
 		}
 		writeErase(&eraseBuf, old, eraseSGR)
+		if debuglog.Enabled() {
+			debuglog.ImgRender("sixel erase: slot=%d,%d key=%s", k.row, k.col, old.Key)
+		}
 		erased++
 	}
 
@@ -202,6 +205,10 @@ func (p *SixelPainter) Plan(want []SixelPlacement, eraseSGR string, force bool) 
 			continue
 		}
 		writeSixelAt(&buf, pl)
+		if debuglog.Enabled() {
+			debuglog.ImgRender("sixel paint: slot=%d,%d key=%s rows=%d cols=%d bytes=%d",
+				k.row, k.col, pl.Key, pl.Rows, pl.Cols, len(pl.Bytes))
+		}
 		next[k] = pl
 		painted++
 	}
