@@ -186,6 +186,14 @@ func (p *SixelPainter) Plan(want []SixelPlacement, eraseSGR string, force bool) 
 			next[k] = old
 			continue
 		}
+		if cur, ok := wanted[k]; ok && !force && len(cur.Bytes) > 0 && sameFootprint(cur, old) {
+			// Repainted in this plan: the paint covers the old pixels,
+			// and emitting the erase too would blank the slot for one
+			// displayed frame — the erase applies with the sync
+			// window's deferred text while the paint lands after it —
+			// visible as a flicker on every volatile repaint.
+			continue
+		}
 		writeErase(&eraseBuf, old, eraseSGR)
 		if debuglog.Enabled() {
 			debuglog.ImgRender("sixel erase: slot=%d,%d key=%s", k.row, k.col, old.Key)
@@ -315,6 +323,15 @@ func paintedExtent(pl SixelPlacement) (rows, cols int) {
 		cols = c
 	}
 	return rows, cols
+}
+
+// sameFootprint reports whether cur's paint covers at least the pixels
+// old painted: both anchored at the same slot, the new placement's
+// painted extent must contain the old's.
+func sameFootprint(cur, old SixelPlacement) bool {
+	orows, ocols := paintedExtent(old)
+	crows, ccols := paintedExtent(cur)
+	return crows >= orows && ccols >= ocols
 }
 
 // sortedSlots returns the painter's slot keys in deterministic (row,
