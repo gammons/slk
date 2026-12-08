@@ -231,11 +231,20 @@ func (w *FrameOutput) Write(p []byte) (int, error) {
 		title = osc2(realTitle)
 	}
 
-	// Erase bytes land BEFORE the text diff and paint bytes AFTER it:
-	// ECH also blanks the cells it clears, so erases must run before
-	// the diff rewrites a vacated image region with scrolled-in text,
-	// while paints must overlay the text that was just written.
-	withPaint := insertBeforeSyncReset(sanitized, plan.Bytes)
+	// Erase bytes land BEFORE the text diff and paint bytes AFTER the
+	// sync window's close: ECH also blanks the cells it clears, so
+	// erases must run before the diff rewrites a vacated image region
+	// with scrolled-in text. The paints must not only follow the diff —
+	// they must follow its APPLICATION. Terminals implementing
+	// synchronized output defer the grid updates inside ?2026h..?2026l
+	// and apply them when the window closes, while sixel paints take
+	// effect immediately: paints emitted inside the window land before
+	// the frame's own text and are covered by it when the window
+	// applies — observed on foot: after a screen-wide layout change the
+	// freshly painted avatars were covered by the deferred text and
+	// disappeared. Appending the paints after ?2026l guarantees the
+	// text is on screen before the pixels go over it.
+	withPaint := insertAfterSyncReset(sanitized, plan.Bytes)
 	withErase := insertEraseAfterSyncStart(withPaint, plan.Erase)
 	combined := append(title, withErase...)
 	n, err := w.out.Write(combined)
@@ -325,11 +334,12 @@ func sanitizeFrameTitle(p []byte) (sanitized []byte, realTitle string, id uint64
 	return sanitized, realTitle, id, marked
 }
 
-// insertBeforeSyncReset appends plan to the text diff. When the diff
-// ends with the synchronized-output reset (CSI ?2026l), the plan is
-// inserted immediately before that reset so sixel operations run inside
-// the synchronized output window, not after it.
-func insertBeforeSyncReset(sanitized, plan []byte) []byte {
+// insertAfterSyncReset places the paint bytes after the synchronized-
+// output window's close (?2026l) so the frame's text diff — which the
+// terminal may defer until the window closes — is applied before the
+// sixel pixels go over it. Without a sync reset in the flush the paints
+// are simply appended.
+func insertAfterSyncReset(sanitized, plan []byte) []byte {
 	if len(plan) == 0 {
 		return sanitized
 	}
@@ -340,10 +350,11 @@ func insertBeforeSyncReset(sanitized, plan []byte) []byte {
 		out = append(out, plan...)
 		return out
 	}
+	after := idx + len("\x1b[?2026l")
 	out := make([]byte, 0, len(sanitized)+len(plan))
-	out = append(out, sanitized[:idx]...)
+	out = append(out, sanitized[:after]...)
 	out = append(out, plan...)
-	out = append(out, sanitized[idx:]...)
+	out = append(out, sanitized[after:]...)
 	return out
 }
 
