@@ -593,3 +593,57 @@ func TestSchema_FreshDBHasNoUnreadCountColumn(t *testing.T) {
 		}
 	}
 }
+
+// TestNew_CapsPoolConnectionsForDiskDatabases: database/sql opens an
+// unbounded number of connections by default. The pure-Go sqlite
+// driver serialises every 16-bit atomic load (each WAL hash-index
+// probe in walFindFrame) through one process-wide mutex, so N
+// goroutines querying at once do not run N times faster: they fight
+// over that mutex. Profiled at ~3 cores of lock contention with a
+// 1,000-thread subscriptions list and a 40k-frame WAL. Bound the pool
+// the way internal/matrix/db.go already does.
+func TestNew_CapsPoolConnectionsForDiskDatabases(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "pool.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer db.Close()
+
+	if got := db.conn.Stats().MaxOpenConnections; got != maxOpenConns {
+		t.Errorf("MaxOpenConnections = %d, want %d (0 means unbounded)", got, maxOpenConns)
+	}
+}
+
+// TestNew_SetsJournalSizeLimitOnAllPoolConnections: without a
+// journal_size_limit the -wal file keeps its high-water mark forever
+// after a checkpoint restarts it (observed: 172 MB WAL beside a 50 MB
+// database). Like busy_timeout it is per-connection, so it must come
+// from the DSN.
+func TestNew_SetsJournalSizeLimitOnAllPoolConnections(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "jsl.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	const N = 4
+	conns := make([]*sql.Conn, 0, N)
+	for i := 0; i < N; i++ {
+		c, err := db.conn.Conn(ctx)
+		if err != nil {
+			t.Fatalf("Conn[%d]: %v", i, err)
+		}
+		conns = append(conns, c)
+	}
+	for i, c := range conns {
+		var limit int64
+		if err := c.QueryRowContext(ctx, "PRAGMA journal_size_limit").Scan(&limit); err != nil {
+			t.Fatalf("conn %d PRAGMA journal_size_limit: %v", i, err)
+		}
+		if limit != 67108864 {
+			t.Errorf("conn %d journal_size_limit = %d, want 67108864 (64 MiB; -1 means the WAL file is never truncated)", i, limit)
+		}
+		c.Close()
+	}
+}
