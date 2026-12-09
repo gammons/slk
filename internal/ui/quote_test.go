@@ -70,3 +70,23 @@ func TestQuoteSelected_ThreadReplyGoesToThreadComposer(t *testing.T) {
 		t.Errorf("channel composer = %q, want untouched", got)
 	}
 }
+
+// In the Activity, Threads and Drafts views the channel pane is hidden
+// behind a list; its selection must not be quoted into a hidden composer.
+func TestQuoteSelected_ListViewDoesNothing(t *testing.T) {
+	for _, v := range []View{ViewActivity, ViewThreads, ViewDrafts} {
+		a := newTestApp(t, withMessages(testMessageItems(1)...))
+		focusMessages(t, a)
+		a.view = v
+		a.compose.SetValue("draft")
+
+		a.handleNormalMode(keyPress('>'))
+
+		if got := a.compose.Value(); got != "draft" {
+			t.Errorf("view %v: compose = %q, want draft untouched", v, got)
+		}
+		if a.mode == ModeInsert {
+			t.Errorf("view %v: entered insert mode", v)
+		}
+	}
+}
