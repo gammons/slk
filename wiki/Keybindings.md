@@ -78,6 +78,7 @@
 | `Y` / `C` | Normal (message) | Copy message permalink |
 | `H` / `:huddle` | Normal | Copy the huddle link of the conversation on screen (channels, DMs, group DMs; the focused thread pane, or the highlighted Threads/Activity row, names the channel) |
 | `F` | Normal (message / thread) | Forward selected message using the channel finder; Enter sends, Esc cancels |
+| `>` | Normal (message / thread) | Quote the selected message into the focused composer, above any draft, and start typing |
 | `O` / `v` | Normal (message) | Open full-screen image preview. An image Slack made no thumbnail for (SVG) is downloaded and opened in the system viewer instead |
 | `I` | Normal (message) | Load images on the selected message that `image_loading` held back: shows the hosts it would contact, then `y` loads them, `a` trusts those hosts for the session |
 | `/` | Link / file list (`o` / `d` on a message with several) | Filter the list by label or URL; `↑`/`↓` move, Enter picks the highlighted row, Esc clears the filter (Esc or `q` with no filter closes the list) |

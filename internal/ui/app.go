@@ -5538,16 +5538,19 @@ func (a *App) quoteSelected() tea.Cmd {
 		return toastWithClear(a, a.composeBlockedText(), 2*time.Second)
 	}
 	// EditSource is what the composer takes (markdown); a forward has no
-	// own text, so fall back to its shared content.
+	// own text, so fall back to its shared content, decoded the same way.
 	text := strings.TrimSpace(messages.EditSource(msg))
 	if text == "" {
-		text = strings.TrimSpace(messages.MessageCopyText(msg))
+		text = strings.TrimSpace(messages.EditSource(messages.MessageItem{Text: messages.MessageCopyText(msg)}))
 	}
 	if text == "" {
 		return nil
 	}
 	text = c.MentionsForEdit(text)
 	quote := "> " + strings.ReplaceAll(text, "\n", "\n> ") + "\n\n"
+	if !c.Fits(quote + c.Value()) {
+		return toastWithClear(a, "Quote won't fit in the message box", 2*time.Second)
+	}
 	c.SetValue(quote + c.Value())
 	c.MoveCursorToEnd()
 	return a.beginInsertMode(toThread)
