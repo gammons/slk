@@ -154,3 +154,42 @@ func TestQuoteSelected_ForwardRichTextAsMarkdown(t *testing.T) {
 		t.Errorf("compose = %q, want %q", got, want)
 	}
 }
+
+// A finished upload resets its composer, and insert mode takes no keys
+// while one runs: > is refused and the draft left alone.
+func TestQuoteSelected_RefusedDuringUpload(t *testing.T) {
+	a := newTestApp(t, withMessages(testMessageItems(1)...))
+	focusMessages(t, a)
+	a.compose.SetValue("caption")
+	a.compose.SetUploading(true)
+
+	a.handleNormalMode(keyPress('>'))
+
+	if got := a.compose.Value(); got != "caption" {
+		t.Errorf("compose = %q, want caption untouched", got)
+	}
+	if a.mode == ModeInsert {
+		t.Error("entered insert mode during an upload")
+	}
+}
+
+// Lines inside a code block are not prefixed: the send parser would keep
+// the "> " in the code. "> ```" alone sends the block as quoted code.
+func TestQuoteSelected_CodeBlockLinesKeptWhole(t *testing.T) {
+	a := newTestApp(t, withMessages(testMessageItems(1)...))
+	focusMessages(t, a)
+	a.messagepane.UpdateMessageInPlace(messages.MessageItem{TS: mustSelectedTS(a), Text: "look:\n```\na := 1\nb\n```\nok"})
+
+	a.handleNormalMode(keyPress('>'))
+
+	want := "> look:\n> ```\na := 1\nb\n```\n> ok\n\n"
+	if got := a.compose.Value(); got != want {
+		t.Errorf("compose = %q, want %q", got, want)
+	}
+}
+
+func TestQuoteLines_InlineTripleBackticks(t *testing.T) {
+	if got, want := quoteLines("a ```x``` b\nc"), "> a ```x``` b\n> c"; got != want {
+		t.Errorf("quoteLines = %q, want %q", got, want)
+	}
+}

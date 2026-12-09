@@ -5533,6 +5533,11 @@ func (a *App) quoteSelected() tea.Cmd {
 	if toThread {
 		c = &a.threadCompose
 	}
+	// Insert mode takes no keys during an upload, and a finished upload
+	// resets its composer, which would erase the quote.
+	if a.compose.Uploading() || a.threadCompose.Uploading() {
+		return toastWithClear(a, "Upload in progress", 2*time.Second)
+	}
 	// beginInsertMode would refuse after the draft was already changed.
 	if a.composeDisabled && !toThread {
 		return toastWithClear(a, a.composeBlockedText(), 2*time.Second)
@@ -5554,11 +5559,29 @@ func (a *App) quoteSelected() tea.Cmd {
 		return nil
 	}
 	text = c.MentionsForEdit(text)
-	quote := "> " + strings.ReplaceAll(text, "\n", "\n> ") + "\n\n"
+	quote := quoteLines(text) + "\n\n"
 	if !c.Fits(quote + c.Value()) {
 		return toastWithClear(a, "Quote won't fit in the message box", 2*time.Second)
 	}
 	c.SetValue(quote + c.Value())
 	c.MoveCursorToEnd()
 	return a.beginInsertMode(toThread)
+}
+
+// quoteLines prefixes each line of text with "> ", except lines that
+// start inside a ``` fence: the send parser keeps fenced text as is (a
+// prefix would land in the code), and "> ```" alone already sends the
+// block as quoted code.
+func quoteLines(text string) string {
+	lines := strings.Split(text, "\n")
+	inFence := false
+	for i, l := range lines {
+		if !inFence {
+			lines[i] = "> " + l
+		}
+		if strings.Count(l, "```")%2 == 1 {
+			inFence = !inFence
+		}
+	}
+	return strings.Join(lines, "\n")
 }
