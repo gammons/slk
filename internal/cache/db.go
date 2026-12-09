@@ -209,6 +209,7 @@ func (db *DB) migrate() error {
 
 	CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, ts);
 	CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_ts, channel_id);
+	CREATE INDEX IF NOT EXISTS idx_messages_thread_ts ON messages(channel_id, thread_ts, is_deleted, ts);
 	CREATE INDEX IF NOT EXISTS idx_channels_workspace ON channels(workspace_id);
 	CREATE INDEX IF NOT EXISTS idx_users_workspace ON users(workspace_id);
 	CREATE INDEX IF NOT EXISTS idx_channel_visits_recent ON channel_visits(workspace_id, last_visited DESC);
