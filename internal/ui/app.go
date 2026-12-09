@@ -5538,9 +5538,16 @@ func (a *App) quoteSelected() tea.Cmd {
 		return toastWithClear(a, a.composeBlockedText(), 2*time.Second)
 	}
 	// EditSource is what the composer takes (markdown); a forward has no
-	// own text, so fall back to its shared content, decoded the same way.
+	// own text, so fall back to its shared content, converted the same
+	// way (rich text blocks as markdown, plain text decoded).
 	text := strings.TrimSpace(messages.EditSource(msg))
-	if text == "" {
+	for _, la := range msg.LegacyAttachments {
+		if text != "" {
+			break
+		}
+		text = strings.TrimSpace(messages.EditSource(messages.MessageItem{Text: la.Text, Blocks: la.Blocks}))
+	}
+	if text == "" { // tables, attachment titles
 		text = strings.TrimSpace(messages.EditSource(messages.MessageItem{Text: messages.MessageCopyText(msg)}))
 	}
 	if text == "" {

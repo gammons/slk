@@ -4,7 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/slack-go/slack"
+
 	"github.com/gammons/slk/internal/core/blocks"
+	"github.com/gammons/slk/internal/ui/messages/blockkit"
 
 	"github.com/gammons/slk/internal/ui/messages"
 )
@@ -124,6 +127,30 @@ func TestQuoteSelected_ForwardDecodesEscapes(t *testing.T) {
 	a.handleNormalMode(keyPress('>'))
 
 	if got, want := a.compose.Value(), "> a & b <c>\n\n"; got != want {
+		t.Errorf("compose = %q, want %q", got, want)
+	}
+}
+
+// A forward in Slack's newer shape keeps its content in rich text blocks,
+// whose text is not escaped: a literal "&amp;" must not be decoded to "&".
+func TestQuoteSelected_ForwardRichTextAsMarkdown(t *testing.T) {
+	a := newTestApp(t, withMessages(messages.MessageItem{
+		TS: "1.0", UserID: "U1", UserName: "alice",
+		LegacyAttachments: []blocks.LegacyAttachment{{Blocks: []blocks.Block{
+			blockkit.RichTextBlock{Elements: []slack.RichTextElement{
+				&slack.RichTextSection{Type: slack.RTESection, Elements: []slack.RichTextSectionElement{
+					&slack.RichTextSectionTextElement{Type: slack.RTSEText, Text: "hi "},
+					&slack.RichTextSectionTextElement{Type: slack.RTSEText, Text: "bold", Style: &slack.RichTextSectionTextStyle{Bold: true}},
+					&slack.RichTextSectionTextElement{Type: slack.RTSEText, Text: " &amp;"},
+				}},
+			}},
+		}}},
+	}))
+	focusMessages(t, a)
+
+	a.handleNormalMode(keyPress('>'))
+
+	if got, want := a.compose.Value(), "> hi *bold* &amp;\n\n"; got != want {
 		t.Errorf("compose = %q, want %q", got, want)
 	}
 }
