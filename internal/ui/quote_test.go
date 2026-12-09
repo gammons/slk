@@ -188,8 +188,20 @@ func TestQuoteSelected_CodeBlockLinesKeptWhole(t *testing.T) {
 	}
 }
 
-func TestQuoteLines_InlineTripleBackticks(t *testing.T) {
-	if got, want := quoteLines("a ```x``` b\nc"), "> a ```x``` b\n> c"; got != want {
-		t.Errorf("quoteLines = %q, want %q", got, want)
+// quoteLines must agree with the send parser on where a code block is,
+// or quoted lines lose their "> " (and are posted as the sender's words)
+// or code gains one.
+func TestQuoteLines_FencesAsTheParserSeesThem(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"inline", "a ```x``` b\nc", "> a ```x``` b\n> c"},
+		{"lone marker in text", "Use the ``` marker\nnext", "> Use the ``` marker\n> next"},
+		{"mid-line opener", "see ```\ncode\n``` end\nafter", "> see ```\n> code\n> ``` end\n> after"},
+		{"unclosed opener", "```\nfoo\nbar", "> ```\n> foo\n> bar"},
+		{"block", "```\na\n```\nb", "> ```\na\n```\n> b"},
+		{"indented opener, mid-line closer", "  ```a\nb```\nc", ">   ```a\nb```\n> c"},
+	} {
+		if got := quoteLines(tc.in); got != tc.want {
+			t.Errorf("%s: quoteLines(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
 	}
 }

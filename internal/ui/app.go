@@ -5568,19 +5568,24 @@ func (a *App) quoteSelected() tea.Cmd {
 	return a.beginInsertMode(toThread)
 }
 
-// quoteLines prefixes each line of text with "> ", except lines that
-// start inside a ``` fence: the send parser keeps fenced text as is (a
-// prefix would land in the code), and "> ```" alone already sends the
-// block as quoted code.
+// quoteLines prefixes each line of text with "> ", except lines inside a
+// code block: the send parser keeps fenced text as is (a prefix would land
+// in the code), and "> ```" alone already sends the block as quoted code.
+// Fences are found as the parser finds them (mrkdwn's fenced): one opens
+// only at the start of a line and only if a later "```" closes it, which
+// may be mid-line. A "```" anywhere else is plain text.
 func quoteLines(text string) string {
 	lines := strings.Split(text, "\n")
 	inFence := false
 	for i, l := range lines {
-		if !inFence {
-			lines[i] = "> " + l
+		if inFence {
+			inFence = !strings.Contains(l, "```")
+			continue
 		}
-		if strings.Count(l, "```")%2 == 1 {
-			inFence = !inFence
+		lines[i] = "> " + l
+		rest, opens := strings.CutPrefix(strings.TrimLeft(l, " "), "```")
+		if opens && !strings.Contains(rest, "```") {
+			inFence = strings.Contains(strings.Join(lines[i+1:], "\n"), "```")
 		}
 	}
 	return strings.Join(lines, "\n")
