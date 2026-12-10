@@ -7,6 +7,7 @@ import (
 	"github.com/slack-go/slack"
 
 	"github.com/gammons/slk/internal/core/blocks"
+	"github.com/gammons/slk/internal/slack/mrkdwn"
 	"github.com/gammons/slk/internal/ui/messages/blockkit"
 
 	"github.com/gammons/slk/internal/ui/messages"
@@ -190,7 +191,8 @@ func TestQuoteSelected_CodeBlockLinesKeptWhole(t *testing.T) {
 
 // quoteLines must agree with the send parser on where a code block is,
 // or quoted lines lose their "> " (and are posted as the sender's words)
-// or code gains one.
+// or code gains one. Each quote is also run through that parser, so a
+// change on either side fails here.
 func TestQuoteLines_FencesAsTheParserSeesThem(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{
 		{"inline", "a ```x``` b\nc", "> a ```x``` b\n> c"},
@@ -198,10 +200,25 @@ func TestQuoteLines_FencesAsTheParserSeesThem(t *testing.T) {
 		{"mid-line opener", "see ```\ncode\n``` end\nafter", "> see ```\n> code\n> ``` end\n> after"},
 		{"unclosed opener", "```\nfoo\nbar", "> ```\n> foo\n> bar"},
 		{"block", "```\na\n```\nb", "> ```\na\n```\n> b"},
+		{"quoted block", "> ```\na\n```\nb", "> > ```\na\n```\n> b"},
+		{"tab-indented opener", "\t```\na\n```\nb", "> \t```\na\n```\n> b"},
 		{"indented opener, mid-line closer", "  ```a\nb```\nc", ">   ```a\nb```\n> c"},
 	} {
-		if got := quoteLines(tc.in); got != tc.want {
+		got := quoteLines(tc.in)
+		if got != tc.want {
 			t.Errorf("%s: quoteLines(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+		for _, el := range mrkdwn.Convert(got).Elements {
+			switch el := el.(type) {
+			case *slack.RichTextQuote:
+			case *slack.RichTextPreformatted:
+				code := el.Elements[0].(*slack.RichTextSectionTextElement).Text
+				if el.Border == 0 || strings.Contains(code, ">") {
+					t.Errorf("%s: %q sends code %q with border %d, want it quoted and without a \">\"", tc.name, got, code, el.Border)
+				}
+			default:
+				t.Errorf("%s: %q sends a %T outside the quote", tc.name, got, el)
+			}
 		}
 	}
 }

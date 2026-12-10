@@ -5572,8 +5572,9 @@ func (a *App) quoteSelected() tea.Cmd {
 // code block: the send parser keeps fenced text as is (a prefix would land
 // in the code), and "> ```" alone already sends the block as quoted code.
 // Fences are found as the parser finds them (mrkdwn's fenced): one opens
-// only at the start of a line and only if a later "```" closes it, which
-// may be mid-line. A "```" anywhere else is plain text.
+// only at the start of a line (after any indent or "> " already there) and
+// only if a later "```" closes it, which may be mid-line. A "```" anywhere
+// else is plain text.
 func quoteLines(text string) string {
 	lines := strings.Split(text, "\n")
 	inFence := false
@@ -5583,7 +5584,7 @@ func quoteLines(text string) string {
 			continue
 		}
 		lines[i] = "> " + l
-		rest, opens := strings.CutPrefix(strings.TrimLeft(l, " "), "```")
+		rest, opens := strings.CutPrefix(strings.TrimLeft(l, " \t\f>"), "```")
 		if opens && !strings.Contains(rest, "```") {
 			inFence = strings.Contains(strings.Join(lines[i+1:], "\n"), "```")
 		}
