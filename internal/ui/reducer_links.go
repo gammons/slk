@@ -216,6 +216,27 @@ func (a *App) routeLink(rawURL string) tea.Cmd {
 	if ok {
 		return cmd
 	}
+	// A public channel the sidebar does not hold (one the user is not
+	// in, resolved only from the link) is joined first, the same as a
+	// clicked #channel mention; the join folds it into the sidebar and
+	// the channel load completes the pending navigation.
+	id := string(pl.ChannelID)
+	if id != "" && id[0] == 'C' {
+		name := a.channelNames[id]
+		a.pendingLinkNav = &pendingLinkNav{Location: Location{
+			TeamID:    ids.TeamID(a.activeTeamID),
+			ChannelID: pl.ChannelID,
+			MessageTS: pl.MessageTS,
+			ThreadTS:  pl.ThreadTS,
+		}}
+		channels := a.channels
+		return func() tea.Msg {
+			if channels != nil {
+				return channels.Join(ids.ChannelID(id), name)
+			}
+			return ChannelSelectedMsg{ID: id, Name: name, Type: "channel"}
+		}
+	}
 	return a.browserOpener(rawURL)
 }
 

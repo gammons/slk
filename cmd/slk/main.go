@@ -1048,10 +1048,16 @@ func run() error {
 					return nil
 				}
 				ctx := context.Background()
-				if err := wctx.Client.JoinChannel(ctx, chIDStr); err != nil {
+				joined, err := wctx.Client.JoinChannel(ctx, chIDStr)
+				if err != nil {
 					return ui.ChannelJoinFailedMsg{ID: chIDStr, Name: channelName, Err: err}
 				}
-				return ui.ChannelJoinedMsg{ID: chIDStr, Name: channelName}
+				// A permalink join has no name to start with; Slack's
+				// response carries the real one.
+				if joined == "" {
+					joined = channelName
+				}
+				return ui.ChannelJoinedMsg{ID: chIDStr, Name: joined}
 			},
 		}))
 
