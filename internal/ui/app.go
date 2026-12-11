@@ -687,6 +687,12 @@ type App struct {
 	// walks) records its target here via applyLocation.
 	pendingLinkNav *pendingLinkNav
 
+	// permalinkAroundChannel is the channel whose permalink jump
+	// needed a FetchAround. If that fetch finds no target, the cached
+	// row may name a thread parent, and the jump opens that thread
+	// instead of reporting the message missing.
+	permalinkAroundChannel string
+
 	// pendingFinderPermalink is an archive link chosen in the channel
 	// finder whose workspace is not the one on screen. Nil when
 	// nothing is waiting. takeFinderPermalink navigates once that

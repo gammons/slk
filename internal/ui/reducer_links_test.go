@@ -578,3 +578,26 @@ func TestCompletePendingNav_OffBufferTriggersFetchAround(t *testing.T) {
 		t.Fatal("pendingLinkNav not cleared")
 	}
 }
+
+// A permalink can name a thread reply without ?thread_ts=, but channel
+// history never contains replies. The cached thread parent opens the
+// thread instead of reporting the message missing.
+func TestMessagesAroundLoaded_LinkJumpToReplyOpensThread(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.activeChannelID = "C0FAKE12345"
+	app.permalinkAroundChannel = "C0FAKE12345"
+	_, cmd := app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "1795758938.692249",
+		ThreadTS:  "1795720872.104439",
+		Messages:  []messages.MessageItem{{TS: "1795758877.710699", Text: "adjacent"}},
+	})
+	drainCmd(cmd)
+	if !app.threadVisible || app.threadPanel.ThreadTS() != "1795720872.104439" {
+		t.Fatalf("threadVisible=%v threadTS=%q, want the reply's thread open",
+			app.threadVisible, app.threadPanel.ThreadTS())
+	}
+	if app.permalinkAroundChannel != "" {
+		t.Errorf("permalinkAroundChannel = %q, want cleared", app.permalinkAroundChannel)
+	}
+}
