@@ -29,6 +29,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/gammons/slk/internal/ui/styles"
 	"github.com/gammons/slk/internal/ui/themeswitcher"
 )
 
@@ -311,6 +312,7 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		// workspace name.
 		header := "Theme for " + a.activeTeamName()
 		a.themeSwitcher.OpenWithScope(themeswitcher.ScopeWorkspace, header)
+		a.themeSwitcher.Highlight(styles.CurrentTheme())
 		a.SetMode(ModeThemeSwitcher)
 		return nil
 	case key.Matches(msg, a.keys.ThemeSwitcherGlobal):
