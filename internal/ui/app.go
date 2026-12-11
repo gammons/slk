@@ -2006,8 +2006,13 @@ func (a *App) linkOpensInApp(rawURL string) bool {
 	if !ok || !a.permalinkBelongsToActiveWorkspace(pl) {
 		return false
 	}
-	_, _, found := a.channels.Lookup(pl.ChannelID)
-	return found
+	if _, _, found := a.channels.Lookup(pl.ChannelID); found {
+		return true
+	}
+	// routeLink opens an unknown DM, group DM or public channel by ID
+	// (joining a channel), so the picker must badge it in-app too.
+	id := string(pl.ChannelID)
+	return id != "" && (id[0] == 'D' || id[0] == 'G' || id[0] == 'C')
 }
 
 func (a *App) saveThreadToFile() tea.Cmd {

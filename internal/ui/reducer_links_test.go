@@ -91,13 +91,57 @@ func TestOpenLink_ConfiguredPermalinkDomainAlias_NavigatesInApp(t *testing.T) {
 	}
 }
 
-func TestOpenLink_UnknownChannel_OpensBrowser(t *testing.T) {
+// A permalink to a public channel the sidebar does not hold is joined
+// first, the same as a clicked #channel mention, rather than opening a
+// browser that cannot show the conversation.
+func TestOpenLink_UnknownPublicChannel_Joins(t *testing.T) {
+	app, opened := linkTestApp(t)
+	var joined []string
+	fns := channelFuncsForTest(app)
+	fns.Join = func(id ids.ChannelID, name string) core.Msg {
+		joined = append(joined, string(id))
+		return ChannelJoinedMsg{ID: string(id), Name: name}
+	}
+	setChannelFuncsForTest(app, fns)
+
+	url := "https://myteam.slack.com/archives/C0FAKE12345/p1779284733270139"
+	_, cmd := app.Update(OpenLinkMsg{URL: url})
+	drainCmd(cmd)
+	if len(joined) != 1 || joined[0] != "C0FAKE12345" {
+		t.Fatalf("joined = %v, want one join of C0FAKE12345", joined)
+	}
+	if app.pendingLinkNav == nil || string(app.pendingLinkNav.ChannelID) != "C0FAKE12345" {
+		t.Errorf("pendingLinkNav = %+v, want the channel target kept for the load", app.pendingLinkNav)
+	}
+	if *opened != "" {
+		t.Errorf("browser opened %q", *opened)
+	}
+	if !app.linkOpensInApp(url) {
+		t.Error("link picker would not mark the joinable channel link as in-app")
+	}
+}
+
+// A refused join ends the permalink navigation: a later load of that
+// channel must not pick up the stale target.
+func TestChannelJoinFailed_ClearsPendingLinkNav(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.pendingLinkNav = &pendingLinkNav{Location: Location{ChannelID: "C0FAKE12345"}}
+	app.Update(ChannelJoinFailedMsg{ID: "C0FAKE12345", Name: "gone"})
+	if app.pendingLinkNav != nil {
+		t.Errorf("pendingLinkNav = %+v, want nil after a refused join", app.pendingLinkNav)
+	}
+}
+
+// A channel the sidebar does not hold is no longer sent to a browser
+// that cannot show it; it is joined instead. A link whose domain is
+// another workspace still goes to the browser.
+func TestOpenLink_UnknownChannel_IsNotBrowsed(t *testing.T) {
 	app, opened := linkTestApp(t)
 	url := "https://myteam.slack.com/archives/CUNKNOWN1/p1779284733270139"
 	_, cmd := app.Update(OpenLinkMsg{URL: url})
 	drainCmd(cmd)
-	if *opened != url {
-		t.Errorf("browser opened %q, want %q", *opened, url)
+	if *opened != "" {
+		t.Errorf("browser opened %q; an unknown active-workspace channel must not leave slk", *opened)
 	}
 }
 

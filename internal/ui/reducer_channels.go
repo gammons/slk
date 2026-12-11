@@ -315,6 +315,12 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 
 	case ChannelJoinFailedMsg:
 		log.Printf("warning: failed to join channel %s: %v", m.Name, m.Err)
+		// A permalink navigation that joined this channel cannot
+		// complete now; drop it rather than let a later load of the
+		// same channel pick up a stale target.
+		if p := a.pendingLinkNav; p != nil && string(p.ChannelID) == m.ID {
+			a.pendingLinkNav = nil
+		}
 		// A join can be refused (a private channel the user cannot enter,
 		// one deleted since the mention was written). Say so: a click
 		// that ends in silence reads as a broken link.
