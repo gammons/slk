@@ -53,6 +53,20 @@ func TestConfigDirForOSWindowsReturnsSecondWhenFirstDoestNotExist(t *testing.T) 
 	}
 }
 
+func TestConfigDirForOSWindowsReturnsThirdWhenFirstSecondDoestNotExist(t *testing.T) {
+	localappdata := `C:\Users\x\AppData\Local`
+	second := filepath.Join(localappdata, "Packages", "91750D7E.Slack_8she8kybcnzg4", "LocalCache", "Roaming", "Slack")
+	got := configDirForOS("windows", func(k string) string {
+		if k == "LOCALAPPDATA" {
+			return localappdata
+		}
+		return ""
+	}, func(p string) bool { return p == second })
+	if got != second {
+		t.Errorf("windows config dir = %q, want %q", got, second)
+	}
+}
+
 func TestConfigDirForOSDarwinPrefersFirstExisting(t *testing.T) {
 	home := "/Users/x"
 	first := filepath.Join(home, "Library", "Application Support", "Slack")
