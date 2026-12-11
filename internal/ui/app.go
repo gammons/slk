@@ -5517,3 +5517,77 @@ func (a *App) scheduleChannelSearch(query string) tea.Cmd {
 		return channelSearchDebounceMsg{query: query, gen: gen}
 	})
 }
+
+// quoteSelected puts the selected message into the focused pane's composer
+// as a "> " quote above any existing draft, then enters insert mode.
+func (a *App) quoteSelected() tea.Cmd {
+	if a.editing.IsActive() {
+		return nil
+	}
+	msg, _, ok := a.selectedMessageInFocus()
+	if !ok {
+		return nil
+	}
+	toThread := a.focusedPanel == PanelThread
+	c := &a.compose
+	if toThread {
+		c = &a.threadCompose
+	}
+	// Insert mode takes no keys during an upload, and a finished upload
+	// resets its composer, which would erase the quote.
+	if a.compose.Uploading() || a.threadCompose.Uploading() {
+		return toastWithClear(a, "Upload in progress", 2*time.Second)
+	}
+	// beginInsertMode would refuse after the draft was already changed.
+	if a.composeDisabled && !toThread {
+		return toastWithClear(a, a.composeBlockedText(), 2*time.Second)
+	}
+	// EditSource is what the composer takes (markdown); a forward has no
+	// own text, so fall back to its shared content, converted the same
+	// way (rich text blocks as markdown, plain text decoded).
+	text := strings.TrimSpace(messages.EditSource(msg))
+	for _, la := range msg.LegacyAttachments {
+		if text != "" {
+			break
+		}
+		text = strings.TrimSpace(messages.EditSource(messages.MessageItem{Text: la.Text, Blocks: la.Blocks}))
+	}
+	if text == "" { // tables, attachment titles
+		text = strings.TrimSpace(messages.EditSource(messages.MessageItem{Text: messages.MessageCopyText(msg)}))
+	}
+	if text == "" {
+		return nil
+	}
+	text = c.MentionsForEdit(text)
+	quote := quoteLines(text) + "\n\n"
+	if !c.Fits(quote + c.Value()) {
+		return toastWithClear(a, "Quote won't fit in the message box", 2*time.Second)
+	}
+	c.SetValue(quote + c.Value())
+	c.MoveCursorToEnd()
+	return a.beginInsertMode(toThread)
+}
+
+// quoteLines prefixes each line of text with "> ", except lines inside a
+// code block: the send parser keeps fenced text as is (a prefix would land
+// in the code), and "> ```" alone already sends the block as quoted code.
+// Fences are found as the parser finds them (mrkdwn's fenced): one opens
+// only at the start of a line (after any indent or "> " already there) and
+// only if a later "```" closes it, which may be mid-line. A "```" anywhere
+// else is plain text.
+func quoteLines(text string) string {
+	lines := strings.Split(text, "\n")
+	inFence := false
+	for i, l := range lines {
+		if inFence {
+			inFence = !strings.Contains(l, "```")
+			continue
+		}
+		lines[i] = "> " + l
+		rest, opens := strings.CutPrefix(strings.TrimLeft(l, " \t\f>"), "```")
+		if opens && !strings.Contains(rest, "```") {
+			inFence = strings.Contains(strings.Join(lines[i+1:], "\n"), "```")
+		}
+	}
+	return strings.Join(lines, "\n")
+}
