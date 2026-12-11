@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"fmt"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -285,7 +284,17 @@ func (m Model) View(height int) string {
 		if m.focused && i == m.cursor {
 			right = slot.Render("◂")
 		}
-		rows = append(rows, left+style.Render(item.Initials)+right)
+		// The tile pads one column on each side, which leaves room for two
+		// half-width characters in the 6-column rail. A wide (two-column)
+		// character, as in 日本, would make the row wider than the rail and
+		// lipgloss would wrap it onto a second row, so ClickAt would no
+		// longer find the rows below where it expects them: the tile gives
+		// up its padding for those initials instead.
+		tile := style
+		if lipgloss.Width(item.Initials) > 2 {
+			tile = tile.Padding(0, 0)
+		}
+		rows = append(rows, left+tile.Render(item.Initials)+right)
 	}
 
 	content := strings.Join(rows, "\n\n")
@@ -338,17 +347,25 @@ func (m Model) Width() int {
 	return 6 // 6 content, no border
 }
 
+// WorkspaceInitials is the one- or two-character label the rail and the
+// window title show for a workspace. It takes characters (runes), not
+// bytes: slicing a UTF-8 name by bytes cuts a multibyte character in half
+// and the terminal renders the fragments as U+FFFD (""), which is what
+// a Japanese, Korean or Cyrillic workspace name used to look like.
 func WorkspaceInitials(name string) string {
 	words := strings.Fields(name)
 	switch len(words) {
 	case 0:
 		return "?"
 	case 1:
-		if len(words[0]) >= 2 {
-			return strings.ToUpper(words[0][:2])
+		rs := []rune(words[0])
+		if len(rs) > 2 {
+			rs = rs[:2]
 		}
-		return strings.ToUpper(words[0])
+		return strings.ToUpper(string(rs))
 	default:
-		return strings.ToUpper(fmt.Sprintf("%c%c", words[0][0], words[1][0]))
+		first := []rune(words[0])[0]
+		second := []rune(words[1])[0]
+		return strings.ToUpper(string([]rune{first, second}))
 	}
 }
