@@ -242,10 +242,19 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	case MessagesAroundLoadedMsg:
 		debuglog.Cache("MessagesAroundLoadedMsg: channel=%s active=%s count=%d err=%v",
 			m.ChannelID, a.activeChannelID, len(m.Messages), m.Err)
+		linkJump := a.permalinkAroundChannel != "" && a.permalinkAroundChannel == m.ChannelID
+		if linkJump {
+			a.permalinkAroundChannel = ""
+		}
 		if m.ChannelID != a.activeChannelID {
 			return nil, true // stale: user navigated away
 		}
 		if m.Err != nil || len(m.Messages) == 0 {
+			if linkJump && m.ThreadTS != "" {
+				// Channel history never contains a thread reply; a
+				// cached row is the one place its parent is known.
+				return a.reopenLinkAsThread(m), true
+			}
 			return func() tea.Msg { return ToastMsg{Text: "Failed to load history around message"} }, true
 		}
 		// Confirm the target is actually in the fetched window BEFORE
@@ -260,6 +269,9 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			}
 		}
 		if !found {
+			if linkJump && m.ThreadTS != "" {
+				return a.reopenLinkAsThread(m), true
+			}
 			return func() tea.Msg { return ToastMsg{Text: "Message not found in loaded history"} }, true
 		}
 		a.messagepane.SetMessages(m.Messages)

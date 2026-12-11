@@ -219,6 +219,20 @@ func (a *App) routeLink(rawURL string) tea.Cmd {
 	return a.browserOpener(rawURL)
 }
 
+// reopenLinkAsThread completes a permalink jump whose target is a thread
+// reply: channel history never contains replies, so the cached thread
+// parent (MessagesAroundLoadedMsg.ThreadTS) opens the thread instead of
+// reporting the message missing.
+func (a *App) reopenLinkAsThread(m MessagesAroundLoadedMsg) tea.Cmd {
+	a.pendingLinkNav = &pendingLinkNav{Location: Location{
+		TeamID:    ids.TeamID(a.activeTeamID),
+		ChannelID: ids.ChannelID(m.ChannelID),
+		MessageTS: ids.MessageTS(m.TargetTS),
+		ThreadTS:  ids.ThreadTS(m.ThreadTS),
+	}}
+	return a.completePendingLinkNav(m.ChannelID, true)
+}
+
 // applyLocation is the single applier every in-app jump flows through
 // — a permalink, a mark, or a history walk. It records loc as the
 // pending navigation and dispatches the channel switch, so
@@ -246,6 +260,8 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 	if a.compose.Uploading() || a.threadCompose.Uploading() {
 		return toastWithClear(a, "Upload in progress", 2*time.Second), true
 	}
+	// A new jump supersedes any earlier link fetch that never answered.
+	a.permalinkAroundChannel = ""
 	name, chType, found := a.channels.Lookup(loc.ChannelID)
 	if !found {
 		return nil, false
@@ -375,6 +391,7 @@ func (a *App) completePendingLinkNav(channelID string, authoritative bool) tea.C
 	}
 	if authoritative {
 		a.pendingLinkNav = nil
+		a.permalinkAroundChannel = string(p.ChannelID)
 		channels := a.channels
 		chID, ts := p.ChannelID, p.MessageTS
 		return func() tea.Msg {
