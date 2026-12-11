@@ -16,7 +16,7 @@ import (
 // another image's placement. Cols are relative to the message content;
 // the caller adds contentColBase, as it does for every other inline
 // image.
-func resolveInlineEmojiSixel(content string, sink *emojiutil.InlineSixel, dst []SixelImage) (string, []SixelImage) {
+func resolveInlineEmojiSixel(content string, sink *emojiutil.InlineSixel, dst []SixelImage, inlineText map[int]string) (string, []SixelImage) {
 	images := sink.Images()
 	if len(images) == 0 {
 		return content, dst
@@ -34,7 +34,7 @@ func resolveInlineEmojiSixel(content string, sink *emojiutil.InlineSixel, dst []
 			if cells == 2 && rs[i] == lead {
 				if i+1 < len(rs) {
 					if idx, ok := emojiutil.InlineMarkerIndex(rs[i+1]); ok {
-						addInlineSixel(row, idx, ansi.StringWidth(b.String()), cells, images, &dst)
+						addInlineSixel(row, idx, ansi.StringWidth(b.String()), cells, images, inlineText, &dst)
 						b.WriteString(strings.Repeat(" ", cells))
 						i += 2
 						continue
@@ -64,7 +64,7 @@ func resolveInlineEmojiSixel(content string, sink *emojiutil.InlineSixel, dst []
 			}
 			if cells == 1 {
 				if idx, ok := emojiutil.InlineMarkerIndex(rs[i]); ok {
-					addInlineSixel(row, idx, ansi.StringWidth(b.String()), 1, images, &dst)
+					addInlineSixel(row, idx, ansi.StringWidth(b.String()), 1, images, inlineText, &dst)
 					b.WriteString(" ")
 					i++
 					continue
@@ -161,7 +161,7 @@ func hasInlineMarker(rs []rune, cells int) bool {
 
 // addInlineSixel records the placement of the image at idx, when its
 // payload is warm and the index is one the sink emitted.
-func addInlineSixel(row, idx, col, cells int, images []emojiutil.InlineImage, dst *[]SixelImage) {
+func addInlineSixel(row, idx, col, cells int, images []emojiutil.InlineImage, inlineText map[int]string, dst *[]SixelImage) {
 	if idx < 0 || idx >= len(images) || len(images[idx].Bytes) == 0 {
 		return
 	}
@@ -170,5 +170,6 @@ func addInlineSixel(row, idx, col, cells int, images []emojiutil.InlineImage, ds
 		row: row, col: col,
 		key: img.Key, bytes: img.Bytes, fallback: img.Fallback,
 		height: 1, width: cells,
+		text: inlineText[idx],
 	})
 }

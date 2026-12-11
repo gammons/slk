@@ -535,3 +535,44 @@ func TestPlace_NegativeCache_DispatchesReadyMsgOnFailure(t *testing.T) {
 		t.Errorf("EmojiImageReadyMsg.URL = %q, want %q", msg.URL, badURL)
 	}
 }
+
+func TestImageTextRegistry(t *testing.T) {
+	RegisterImageText(0, ":ignored:")
+	if _, ok := ImageText(0); ok {
+		t.Error("ImageText(0) = ok, want no entry")
+	}
+	RegisterImageText(7, ":cat-roomba-very-fast:")
+	if got, ok := ImageText(7); !ok || got != ":cat-roomba-very-fast:" {
+		t.Errorf("ImageText(7) = %q, %v", got, ok)
+	}
+	if !HasImageTexts() {
+		t.Error("HasImageTexts() = false after a registration")
+	}
+}
+
+func TestShortcodeText(t *testing.T) {
+	customs := map[string]string{"cat-roomba": "https://example.test/cat.gif"}
+	if got := shortcodeText("cat-roomba", customs); got != ":cat-roomba:" {
+		t.Errorf("custom text = %q", got)
+	}
+	if got := shortcodeText("thumbsup", customs); got == "" || got == ":thumbsup:" {
+		t.Errorf("standard text = %q, want a glyph", got)
+	}
+	if got := shortcodeText("1f44d", customs); got == "" || got == ":1f44d:" {
+		t.Errorf("codepoint text = %q, want a glyph", got)
+	}
+	// An alias and its target share one image, so both name the target.
+	alias := map[string]string{
+		"orig":  "https://example.test/orig.gif",
+		"alias": "alias:orig",
+	}
+	if got := shortcodeText("alias", alias); got != ":orig:" {
+		t.Errorf("alias text = %q, want :orig:", got)
+	}
+	if got := shortcodeText("orig", alias); got != ":orig:" {
+		t.Errorf("target text = %q, want :orig:", got)
+	}
+	if got := shortcodeText("loop1", map[string]string{"loop1": "alias:loop2", "loop2": "alias:loop1"}); got == "" {
+		t.Error("alias cycle produced empty text")
+	}
+}
