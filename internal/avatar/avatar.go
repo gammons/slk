@@ -311,12 +311,18 @@ func (c *Cache) preloadInner(userID, avatarURL string) {
 		res, err = c.fetch(userID, avatarURL, target)
 	}
 	if err != nil {
+		debuglog.ImgFetch("avatar: fetch failed user=%s url=%s err=%v", userID, fetchURL, err)
 		return
 	}
 	rendered := c.renderAvatar(userID, avatarURL, res.Img)
 	var sx sixelAvatar
 	if c.useSixel {
 		sx = encodeSixel(userID, res.Img)
+		if sx.bytes == nil {
+			debuglog.ImgFetch("avatar sixel: encode produced no bytes user=%s", userID)
+		} else {
+			debuglog.ImgFetch("avatar sixel: encoded user=%s bytes=%d", userID, len(sx.bytes))
+		}
 	}
 	c.mu.Lock()
 	if gen != c.gen.Load() {
@@ -325,6 +331,7 @@ func (c *Cache) preloadInner(userID, avatarURL string) {
 		// size. Drop them; a fresh preload (the lazy path re-runs on
 		// the next miss) encodes against the new size.
 		c.mu.Unlock()
+		debuglog.ImgFetch("avatar: dropped stale preload user=%s (cell metrics changed)", userID)
 		return
 	}
 	if cur, ok := c.url[userID]; ok && cur != avatarURL {

@@ -3,6 +3,8 @@
 package image
 
 import (
+	"io"
+	"os"
 	"time"
 	"unsafe"
 
@@ -10,6 +12,20 @@ import (
 )
 
 var procReadConsoleInputW = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReadConsoleInputW")
+var procFlushConsoleInputBuffer = windows.NewLazySystemDLL("kernel32.dll").NewProc("FlushConsoleInputBuffer")
+
+// drainInput is probe_unix.go's drainInput for a Windows console: the
+// console input queue is flushed wholesale, since pending records are
+// either stale query replies or debris, and a probe must not read them
+// as the answer to its own query. Best effort: a non-console handle or
+// a failed call leaves the queue as is.
+func drainInput(r io.Reader) {
+	f, ok := r.(*os.File)
+	if !ok {
+		return
+	}
+	procFlushConsoleInputBuffer.Call(windows.Handle(f.Fd()))
+}
 
 // pollProbe is probe_unix.go's pollProbe for a Windows console: fd is the
 // console input handle (os.Stdin's), and the reply is read from console

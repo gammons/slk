@@ -79,8 +79,11 @@ func TestSixelPainter_MarginChangeRepaints(t *testing.T) {
 	second := first
 	second.MarginSGR = "\x1b[48;2;4;5;6m"
 	plan := p.Plan([]SixelPlacement{second}, "", false)
-	if plan.Painted != 1 || plan.Erased != 1 {
-		t.Fatalf("painted=%d erased=%d after a margin change, want 1/1", plan.Painted, plan.Erased)
+	// Same footprint: the repaint covers the old pixels, no erase (the
+	// erase would flicker one frame before the paint under synchronized
+	// output).
+	if plan.Painted != 1 || plan.Erased != 0 {
+		t.Fatalf("painted=%d erased=%d after a margin change, want 1/0", plan.Painted, plan.Erased)
 	}
 	if !strings.Contains(string(plan.Bytes), second.MarginSGR) {
 		t.Errorf("plan does not paint the new margin colour: %q", plan.Bytes)
@@ -149,8 +152,9 @@ func TestSixelPainter_ContentChangeRepaints(t *testing.T) {
 	applyPlan(t, p, []SixelPlacement{pl("a", 5, 12, 4, 20)}, "", false)
 
 	plan := p.Plan([]SixelPlacement{pl("b", 5, 12, 4, 20)}, "", false)
-	if plan.Painted != 1 || plan.Erased != 1 {
-		t.Errorf("painted=%d erased=%d on content change, want 1/1", plan.Painted, plan.Erased)
+	// Same footprint: the repaint covers the old pixels, no erase.
+	if plan.Painted != 1 || plan.Erased != 0 {
+		t.Errorf("painted=%d erased=%d on content change, want 1/0", plan.Painted, plan.Erased)
 	}
 }
 
@@ -204,8 +208,11 @@ func TestSixelPainter_GuardChangeForcesRepaint(t *testing.T) {
 	after := pl("a", 5, 12, 4, 20)
 	after.Guard = "frame-2" // same image, same slot, rewritten underneath
 	plan := p.Plan([]SixelPlacement{after}, "", false)
-	if plan.Painted != 1 || plan.Erased != 1 {
-		t.Errorf("painted=%d erased=%d after an underlying rewrite, want 1/1", plan.Painted, plan.Erased)
+	// The repaint covers the old pixels; the erase is skipped — with
+	// synchronized output the erase would apply a frame before the
+	// paint and flicker.
+	if plan.Painted != 1 || plan.Erased != 0 {
+		t.Errorf("painted=%d erased=%d after an underlying rewrite, want 1/0", plan.Painted, plan.Erased)
 	}
 }
 
@@ -222,6 +229,61 @@ func TestSixelPainter_StableGuardStaysQuiet(t *testing.T) {
 	if plan.Painted != 0 || plan.Erased != 0 || len(plan.Bytes) != 0 || len(plan.Erase) != 0 {
 		t.Errorf("painted=%d erased=%d bytes=%d erase=%d with an unchanged guard, want all zero",
 			plan.Painted, plan.Erased, len(plan.Bytes), len(plan.Erase))
+	}
+}
+
+// A volatile placement is erased and repainted every frame even when the
+// placement is otherwise identical: the renderer erases the wide-char
+// lines under it on every flush, so the pixels never survive a frame.
+func TestSixelPainter_VolatilePlacementRepaintsEveryFrame(t *testing.T) {
+	p := NewSixelPainter()
+	want := pl("a", 5, 12, 2, 4)
+	want.Guard = "frame-1"
+	want.Volatile = true
+
+	applyPlan(t, p, []SixelPlacement{want}, "", false)
+	plan := p.Plan([]SixelPlacement{want}, "", false)
+	// The repaint covers the old pixels; the erase is skipped so the
+	// slot does not blank for a frame between the sync window's
+	// deferred erase and the after-window paint.
+	if plan.Painted != 1 || plan.Erased != 0 {
+		t.Fatalf("painted=%d erased=%d on an identical volatile frame, want 1/0", plan.Painted, plan.Erased)
+	}
+	if !strings.Contains(string(plan.Bytes), "\x1bPqa\x1b\\") {
+		t.Errorf("volatile repaint missing the payload: %q", plan.Bytes)
+	}
+}
+
+// When the replacement paint does NOT cover the old pixels (a smaller
+// footprint), the erase must still run or remnants of the old image
+// stay on screen beside the new one.
+func TestSixelPainter_SmallerRepaintStillErases(t *testing.T) {
+	p := NewSixelPainter()
+	old := pl("a", 5, 12, 4, 20)
+	applyPlan(t, p, []SixelPlacement{old}, "", false)
+
+	// same slot, but a footprint one row shorter
+	newer := pl("b", 5, 12, 3, 20)
+	plan := p.Plan([]SixelPlacement{newer}, "", false)
+	if plan.Painted != 1 || plan.Erased != 1 {
+		t.Errorf("painted=%d erased=%d shrinking in place, want 1/1", plan.Painted, plan.Erased)
+	}
+}
+
+// Once the rows stop being rewritten the placement settles: an unchanged
+// non-volatile frame paints nothing again.
+func TestSixelPainter_VolatilePlacementSettles(t *testing.T) {
+	p := NewSixelPainter()
+	hot := pl("a", 5, 12, 2, 4)
+	hot.Guard = "frame-1"
+	hot.Volatile = true
+	applyPlan(t, p, []SixelPlacement{hot}, "", false)
+
+	stable := pl("a", 5, 12, 2, 4)
+	stable.Guard = "frame-1"
+	plan := p.Plan([]SixelPlacement{stable}, "", false)
+	if plan.Painted != 0 || plan.Erased != 0 {
+		t.Errorf("painted=%d erased=%d after the volatility lifts, want 0/0", plan.Painted, plan.Erased)
 	}
 }
 

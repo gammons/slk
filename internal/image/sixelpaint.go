@@ -43,6 +43,20 @@ type SixelPlacement struct {
 	// disappears permanently.
 	Guard string
 
+	// Volatile marks a placement whose rows the renderer rewrites
+	// wholesale on every flush, so its pixels die frame after frame
+	// however identical the frames look. Ultraviolet's transformLine
+	// repaints any line holding a cell wider than one column — an emoji,
+	// CJK — with an EraseLineRight from column 0 even when the line is
+	// unchanged, and on a terminal that removes sixel data from erased
+	// cells (foot) the erase kills the pixels. The frame text under the
+	// image is unchanged, so the guard cannot see the damage; the stamp
+	// sets Volatile for such rows, and Plan erases and repaints the
+	// placement every frame. Erase and paint land on their usual sides of
+	// the text diff inside the synchronized-output window, so the repaint
+	// does not flicker.
+	Volatile bool
+
 	// Erase, when set, removes this placement from the terminal in
 	// place of the default ECH over its cells. Kitty direct placements
 	// (KittyEmulated) need it: on WezTerm an image with a placement ID
@@ -138,6 +152,9 @@ func NewSixelPainter() *SixelPainter {
 // terminal default; empty disables it. force=true erases and repaints
 // every valid wanted placement even when key, geometry, and guard are
 // unchanged — used for renderer full redraws such as terminal resize.
+// A wanted placement marked Volatile is erased and repainted every
+// frame regardless of its guard: the renderer strips the pixels from
+// its rows on every flush.
 //
 // Returned plan bytes are owned by the plan and safe to append to a
 // write; Commit installs the planned state.
@@ -165,18 +182,30 @@ func (p *SixelPainter) Plan(want []SixelPlacement, eraseSGR string, force bool) 
 	// written text, while paints must stay after the text diff.
 	for _, k := range sortedSlots(p.painted) {
 		old := p.painted[k]
-		if cur, ok := wanted[k]; ok && cur.sameSlot(old) && !force {
+		if cur, ok := wanted[k]; ok && cur.sameSlot(old) && !force && !cur.Volatile {
 			next[k] = old
 			continue
 		}
+		if cur, ok := wanted[k]; ok && !force && len(cur.Bytes) > 0 && sameFootprint(cur, old) {
+			// Repainted in this plan: the paint covers the old pixels,
+			// and emitting the erase too would blank the slot for one
+			// displayed frame — the erase applies with the sync
+			// window's deferred text while the paint lands after it —
+			// visible as a flicker on every volatile repaint.
+			continue
+		}
 		writeErase(&eraseBuf, old, eraseSGR)
+		if debuglog.Enabled() {
+			debuglog.ImgRender("sixel erase: slot=%d,%d key=%s", k.row, k.col, old.Key)
+		}
 		erased++
 	}
 
-	// Paint anything not already on screen.
+	// Paint anything not already on screen, and repaint volatile
+	// placements: their pixels never survive the flush's text diff.
 	for _, k := range sortedSlots(wanted) {
 		pl := wanted[k]
-		if cur, ok := p.painted[k]; ok && cur.sameSlot(pl) && !force {
+		if cur, ok := p.painted[k]; ok && cur.sameSlot(pl) && !force && !pl.Volatile {
 			next[k] = cur
 			continue
 		}
@@ -184,6 +213,10 @@ func (p *SixelPainter) Plan(want []SixelPlacement, eraseSGR string, force bool) 
 			continue
 		}
 		writeSixelAt(&buf, pl)
+		if debuglog.Enabled() {
+			debuglog.ImgRender("sixel paint: slot=%d,%d key=%s rows=%d cols=%d bytes=%d",
+				k.row, k.col, pl.Key, pl.Rows, pl.Cols, len(pl.Bytes))
+		}
 		next[k] = pl
 		painted++
 	}
@@ -290,6 +323,15 @@ func paintedExtent(pl SixelPlacement) (rows, cols int) {
 		cols = c
 	}
 	return rows, cols
+}
+
+// sameFootprint reports whether cur's paint covers at least the pixels
+// old painted: both anchored at the same slot, the new placement's
+// painted extent must contain the old's.
+func sameFootprint(cur, old SixelPlacement) bool {
+	orows, ocols := paintedExtent(old)
+	crows, ccols := paintedExtent(cur)
+	return crows >= orows && ccols >= ocols
 }
 
 // sortedSlots returns the painter's slot keys in deterministic (row,

@@ -4723,6 +4723,13 @@ func (a *App) finalizeSixelView(v tea.View, placements []imgpkg.SixelPlacement) 
 		Force:           a.forceSixelRepaint,
 		RepaintOnScroll: emulated,
 	})
+	if debuglog.Enabled() {
+		for i := range placements {
+			pl := placements[i]
+			debuglog.ImgRender("sixel publish: key=%s row=%d col=%d rows=%d cols=%d volatile=%t bytes=%d",
+				pl.Key, pl.Row, pl.Col, pl.Rows, pl.Cols, pl.Volatile, len(pl.Bytes))
+		}
+	}
 	a.forceSixelRepaint = false
 	v.WindowTitle = imgpkg.FrameTitle(a.windowTitle, id)
 	return v
