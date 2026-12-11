@@ -41,6 +41,9 @@ func (a *App) openFinderPermalink(rawURL string) tea.Cmd {
 		return toastWithClear(a, "Upload in progress", 2*time.Second)
 	}
 	rawURL = strings.TrimSpace(rawURL)
+	// A new jump supersedes a longer-running one: its delayed join
+	// result may update the sidebar but must not open its channel.
+	a.linkSeq++
 	pl, ok := slackurl.Parse(rawURL)
 	if !ok {
 		return a.browserOpener(rawURL)

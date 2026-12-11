@@ -32,7 +32,20 @@ func (a *App) openChannel(r channelfinder.ChannelResult) tea.Cmd {
 	}
 	channels := a.channels
 	id, name := ids.ChannelID(r.ID), r.Name
+	team := a.activeTeamID
 	return func() tea.Msg {
-		return channels.Join(id, name)
+		msg := channels.Join(id, name)
+		// Stamp the workspace the join was started in, so a result
+		// arriving after a switch is dropped instead of folded into
+		// the workspace now on screen.
+		switch m := msg.(type) {
+		case ChannelJoinedMsg:
+			m.TeamID = team
+			return m
+		case ChannelJoinFailedMsg:
+			m.TeamID = team
+			return m
+		}
+		return msg
 	}
 }
