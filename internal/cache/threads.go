@@ -11,28 +11,9 @@ import (
 // ThreadSummary is defined in internal/core, which the TUI shares.
 type ThreadSummary = core.ThreadSummary
 
-// ListSubscribedThreads returns the workspace's subscribed-threads
-// list — the authoritative set from thread_subscriptions joined
-// against cached message/channel data for display. Replaces the v1
-// "involved threads" heuristic with Slack-side subscription state.
-//
-// Threads with no cached messages still appear; their parent
-// text/user fall back to "" and LastReplyTS falls back to the
-// subscription's LastRead so sort still produces a sensible order.
-//
-// Ordering: newest LastReplyTS first.
-//
-// Unread is computed from the subscription's per-thread LastRead
-// (not the per-channel channels.last_read_ts): unread iff the newest
-// activity is later than LastRead. "Newest activity" is the max of the
-// authoritative latest_reply watermark (from subscriptions.thread.getView)
-// and the newest locally-cached reply — so a subscribed thread with
-// unread replies renders unread even when those replies have not been
-// fetched into the cache yet (the boot case). The only suppression is
-// the optimistic just-sent window: a locally-cached newest reply known
-// to be authored by self does not count as unread.
-func (db *DB) ListSubscribedThreads(workspaceID, selfUserID string) ([]ThreadSummary, error) {
-	const q = `
+// listSubscribedThreadsSQL is the statement ListSubscribedThreads runs. It is a
+// package-level constant so a test can ask SQLite for its plan.
+const listSubscribedThreadsSQL = `
 SELECT
     s.channel_id,
     s.thread_ts,
@@ -63,7 +44,29 @@ FROM thread_subscriptions s
 LEFT JOIN channels c ON c.id = s.channel_id
 WHERE s.workspace_id = ? AND s.active = 1
 `
-	rows, err := db.conn.Query(q, workspaceID)
+
+// ListSubscribedThreads returns the workspace's subscribed-threads
+// list — the authoritative set from thread_subscriptions joined
+// against cached message/channel data for display. Replaces the v1
+// "involved threads" heuristic with Slack-side subscription state.
+//
+// Threads with no cached messages still appear; their parent
+// text/user fall back to "" and LastReplyTS falls back to the
+// subscription's LastRead so sort still produces a sensible order.
+//
+// Ordering: newest LastReplyTS first.
+//
+// Unread is computed from the subscription's per-thread LastRead
+// (not the per-channel channels.last_read_ts): unread iff the newest
+// activity is later than LastRead. "Newest activity" is the max of the
+// authoritative latest_reply watermark (from subscriptions.thread.getView)
+// and the newest locally-cached reply — so a subscribed thread with
+// unread replies renders unread even when those replies have not been
+// fetched into the cache yet (the boot case). The only suppression is
+// the optimistic just-sent window: a locally-cached newest reply known
+// to be authored by self does not count as unread.
+func (db *DB) ListSubscribedThreads(workspaceID, selfUserID string) ([]ThreadSummary, error) {
+	rows, err := db.conn.Query(listSubscribedThreadsSQL, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("listing subscribed threads: %w", err)
 	}
