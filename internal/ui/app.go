@@ -687,6 +687,21 @@ type App struct {
 	// walks) records its target here via applyLocation.
 	pendingLinkNav *pendingLinkNav
 
+	// permalinkAroundChannel and permalinkAroundTS identify the
+	// FetchAround one jump started. If that fetch finds no target, the
+	// cached row may name a thread parent, and the jump opens that
+	// thread instead of reporting the message missing. The target ts is
+	// part of the key so a late result for a jump a newer one replaced
+	// is dropped instead of opening the older target's thread.
+	permalinkAroundChannel string
+	permalinkAroundTS      string
+
+	// aroundSeq numbers around-fetches the UI started. A result carries
+	// the number its fetch was dispatched with; a newer jump bumps this,
+	// so a result from a cancelled jump is dropped even after the
+	// marker above was cleared.
+	aroundSeq uint64
+
 	// pendingFinderPermalink is an archive link chosen in the channel
 	// finder whose workspace is not the one on screen. Nil when
 	// nothing is waiting. takeFinderPermalink navigates once that
@@ -2614,6 +2629,10 @@ func (a *App) openThreadPanel(parent messages.MessageItem, channelID, threadTS s
 	if a.compose.Uploading() || a.threadCompose.Uploading() {
 		return toastWithClear(a, "Upload in progress", 2*time.Second)
 	}
+	// A user-requested thread open supersedes an around-fetch still in
+	// flight: its late result must not reopen the old thread over this
+	// one and take focus away.
+	a.cancelAroundFetch()
 	a.cancelEdit()
 	a.threadVisible = true
 	a.statusbar.SetInThread(true)

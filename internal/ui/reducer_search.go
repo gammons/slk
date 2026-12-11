@@ -135,13 +135,24 @@ func (a *App) jumpToCurrentMatch() tea.Cmd {
 	}
 	a.statusbar.SetSearch(fmt.Sprintf("/%s  %d/%d", s.query, s.idx+1, len(s.matches)))
 	ts := s.matches[s.idx]
+	// A search jump supersedes any permalink around-fetch still in
+	// flight, even when the match is already loaded: cancelling it
+	// means its late result cannot steal focus from the match.
+	a.cancelAroundFetch()
+	a.pendingLinkNav = nil
 	if a.messagepane.SelectByTS(ts) {
 		return nil
 	}
+	seq := a.aroundSeq
 	channels := a.channels
 	chID := a.activeChannelID
 	return func() tea.Msg {
-		return channels.FetchAround(ids.ChannelID(chID), ids.MessageTS(ts))
+		msg := channels.FetchAround(ids.ChannelID(chID), ids.MessageTS(ts))
+		if m, ok := msg.(MessagesAroundLoadedMsg); ok {
+			m.Seq = seq
+			return m
+		}
+		return msg
 	}
 }
 

@@ -1036,10 +1036,11 @@ func run() error {
 				}
 				msgItems := fetchMessagesAround(wctx.Client, chIDStr, string(ts), db, wctx.UserNames, tsFormat, router)
 				wctx.Subteams.RequestItems(msgItems)
+				threadTS := cachedThreadTS(db, chIDStr, string(ts))
 				if msgItems == nil {
-					return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), Err: errors.New("history fetch failed")}
+					return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), ThreadTS: threadTS, Err: errors.New("history fetch failed")}
 				}
-				return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), Messages: msgItems}
+				return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), ThreadTS: threadTS, Messages: msgItems}
 			},
 			Join: func(channelID ids.ChannelID, channelName string) core.Msg {
 				chIDStr := string(channelID)

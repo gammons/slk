@@ -112,7 +112,18 @@ type (
 		ChannelID string
 		TargetTS  string
 		Messages  []messages.MessageItem // ascending by TS, like MessagesLoadedMsg
-		Err       error
+		// ThreadTS is the target's thread parent when the cache knows
+		// the target is a reply. Channel history never contains a
+		// reply, so a permalink that names one without ?thread_ts=
+		// opens the thread instead of reporting the message missing.
+		ThreadTS string
+		// Seq numbers the jump that requested this around-fetch. Zero
+		// means an untracked result (a test fixture or another caller)
+		// and is always applied; a non-zero stale number means a newer
+		// jump cancelled the fetch, and the result is dropped instead of
+		// swapping the pane or opening the old thread.
+		Seq uint64
+		Err error
 	}
 	// ChannelSearchResultsMsg delivers in-channel FTS results for the `/`
 	// search. TSes are match timestamps newest-first; Terms are the folded
