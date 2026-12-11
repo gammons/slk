@@ -680,6 +680,15 @@ type App struct {
 	workspaceDomains map[string]string
 	permalinkDomains map[string][]string
 
+	// workspaceEnterprise maps teamID -> Enterprise Grid ID ("" off a
+	// grid) and workspaceGridMember marks member workspaces (false for
+	// the org-level one), both from WorkspaceReadyMsg /
+	// WorkspaceSwitchedMsg. They let an archive link carrying the grid
+	// org's domain open in the member workspace the user is reading,
+	// where the channel actually lives.
+	workspaceEnterprise map[string]string
+	workspaceGridMember map[string]bool
+
 	// pendingLinkNav tracks an in-flight permalink navigation: the
 	// channel was (or is being) opened and the message-select /
 	// thread-open completes when that channel's messages land. See
@@ -1150,6 +1159,8 @@ func NewApp() *App {
 		lastChannelByTeam:     map[string]string{},
 		workspaceDomains:      map[string]string{},
 		permalinkDomains:      map[string][]string{},
+		workspaceEnterprise:   map[string]string{},
+		workspaceGridMember:   map[string]bool{},
 		desktop:               noopDesktopService,
 		editor:                noopEditorService,
 		navHistory:            newNavHistoryStore(),
@@ -4283,7 +4294,31 @@ func (a *App) activeTeamName() string {
 // permalinkBelongsToActiveWorkspace reports whether a parsed archive link
 // uses either the active workspace's auth.test domain or a configured alias.
 func (a *App) permalinkBelongsToActiveWorkspace(pl slackurl.Permalink) bool {
-	return a.permalinkBelongsToTeam(a.activeTeamID, pl)
+	if a.permalinkBelongsToTeam(a.activeTeamID, pl) {
+		return true
+	}
+	return a.gridOrgDomainForActive(pl.Subdomain)
+}
+
+// gridOrgDomainForActive reports whether subdomain is the domain of the
+// Enterprise Grid org workspace the active workspace belongs to. An org
+// token's auth.test URL is the domain every workspace on the grid writes
+// into its links, so on a member workspace the domain cannot
+// distinguish the org's channels from the member's own.
+func (a *App) gridOrgDomainForActive(subdomain string) bool {
+	if subdomain == "" {
+		return false
+	}
+	enterprise := a.workspaceEnterprise[a.activeTeamID]
+	if enterprise == "" || !a.workspaceGridMember[a.activeTeamID] {
+		return false
+	}
+	for teamID, domain := range a.workspaceDomains {
+		if domain == subdomain && a.workspaceEnterprise[teamID] == enterprise && !a.workspaceGridMember[teamID] {
+			return true
+		}
+	}
+	return false
 }
 
 // permalinkBelongsToTeam reports whether pl's subdomain is teamID's
