@@ -67,3 +67,23 @@ func TestEmulationAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoProbedKittyPlacement(t *testing.T) {
+	cases := []struct {
+		name string
+		env  imgpkg.Env
+		cfg  string
+		want imgpkg.KittyPlacement
+	}{
+		{"explicit native wins on a known emulated terminal", imgpkg.Env{TermProgram: "WezTerm"}, "native", imgpkg.KittyNative},
+		{"explicit emulated wins on kitty", imgpkg.Env{Term: "xterm-kitty"}, "emulated", imgpkg.KittyEmulated},
+		{"kitty draws placeholders natively", imgpkg.Env{Term: "xterm-kitty"}, "", imgpkg.KittyNative},
+		{"ghostty draws placeholders natively", imgpkg.Env{TermProgram: "ghostty"}, "auto", imgpkg.KittyNative},
+		{"unknown terminal is emulated", imgpkg.Env{Term: "xterm-256color"}, "", imgpkg.KittyEmulated},
+	}
+	for _, c := range cases {
+		if got := autoProbedKittyPlacement(c.env, c.cfg); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+	}
+}

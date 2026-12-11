@@ -94,6 +94,25 @@ func emulationAllowed(goos, cfg string) bool {
 	return goos != "windows" || strings.EqualFold(strings.TrimSpace(cfg), "emulated")
 }
 
+// autoProbedKittyPlacement picks placement for a terminal that answered
+// the kitty probe but that Detect did not identify. An explicit
+// kitty_placement wins. Otherwise a terminal known to draw unicode
+// placeholders natively is placed native; answering the upload probe
+// does not prove placeholder support, so anything else is placed by slk.
+func autoProbedKittyPlacement(env imgpkg.Env, cfg string) imgpkg.KittyPlacement {
+	switch strings.ToLower(strings.TrimSpace(cfg)) {
+	case "native":
+		return imgpkg.KittyNative
+	case "emulated":
+		return imgpkg.KittyEmulated
+	}
+	if env.KittyWindowID != "" || env.Term == "xterm-kitty" ||
+		env.TermProgram == "ghostty" || env.TermProgram == "Nash" || env.TermProgram == "rex" {
+		return imgpkg.KittyNative
+	}
+	return imgpkg.KittyEmulated
+}
+
 // emulatedPlacementIfMeasured is the protocol and placement for a
 // session that picked kitty emulated placement: kept when the cell size
 // was measured. Otherwise emulation is off and the protocol is what such
