@@ -429,4 +429,23 @@ func TestIntegration(t *testing.T) {
 	if !slices.ContainsFunc(history.Messages, func(it messages.MessageItem) bool { return strings.Contains(it.Text, "while you were away") }) {
 		t.Error("message sent while in the background missing from history")
 	}
+
+	// --- /leave space: the space goes, its rooms stay ---
+	from = bob.mark()
+	if err := bob.b.leave(ids.TeamID(bobWS), ""); err != nil {
+		t.Fatalf("leave space: %v", err)
+	}
+	bob.awaitSince(from, "space off the rail", func(m tea.Msg) bool {
+		wc, ok := m.(ui.WorkspacesChangedMsg)
+		return ok && !slices.ContainsFunc(wc.Items, func(it workspace.WorkspaceItem) bool { return it.ID == bobWS })
+	})
+	if bob.b.room(room) == nil {
+		t.Error("leaving the space left its room too")
+	}
+
+	// --- /leave: the room goes ---
+	if err := bob.b.leave(ids.TeamID(u2), ch); err != nil {
+		t.Fatalf("leave room: %v", err)
+	}
+	bob.await("room left", func(tea.Msg) bool { return bob.b.room(room) == nil })
 }

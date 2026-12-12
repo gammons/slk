@@ -5,6 +5,7 @@ package matrix
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui"
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
@@ -273,5 +275,16 @@ func TestOpenWorkspaceKeepsSwitch(t *testing.T) {
 	b.switchWorkspace(string(testMe))
 	if got := open(b); got != string(testMe) || b.activeWorkspace() != string(testMe) {
 		t.Errorf("switched to Home: opened %q, active %q", got, b.activeWorkspace())
+	}
+}
+
+// /leave space on Home has no space to leave, and says so without a
+// call to the server; another account's space is not this one's either.
+func TestLeaveSpaceNeedsASpace(t *testing.T) {
+	b := spacesBackend(t)
+	for _, ws := range []string{string(testMe), "@other:example.com/!slack"} {
+		if err := b.leave(ids.TeamID(ws), ""); err == nil || !strings.Contains(err.Error(), "not a space") {
+			t.Errorf("leave %q: got %v, want the not-a-space error", ws, err)
+		}
 	}
 }

@@ -180,7 +180,9 @@ a recovery key, slk warns before replacing it.
 Spaces appear in the workspace rail, Home holds
 rooms outside any space, and rooms tagged `m.favourite` appear in their own
 Starred section, like Slack's stars. Bridged chats (Signal, Google Messages)
-show delivery and read ticks on your own messages. `slk --matrix-logout` ends the
+show delivery and read ticks on your own messages. `/leave` leaves the room on
+screen, and `/leave space` leaves the space on screen (its rooms stay, under
+Home or another space they are in). `slk --matrix-logout` ends the
 session and deletes its local data in `~/.local/share/slk/matrix/`. The Matrix
 side uses the same `config.toml` and themes as Slack. For now one slk process
 runs either Slack or Matrix, not both.
