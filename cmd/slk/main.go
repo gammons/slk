@@ -136,7 +136,7 @@ func main() {
 		case "--matrix", "--matrix-logout":
 			fn := runMatrix
 			if os.Args[1] == "--matrix-logout" {
-				fn = matrixLogout
+				fn = func() error { return matrixLogout(os.Args[2:]) }
 			}
 			if err := fn(); err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -215,16 +215,19 @@ Usage:
   slk --dump-sections     Dump raw users.channelSections.list JSON (diagnostic)
   slk export [flags]      Export a channel's messages and threads to Markdown
                           (see 'slk export --help')
-  slk --matrix            Launch the TUI on a Matrix account instead of Slack
-                          (logs in and verifies this device on first run)
-  slk --matrix-logout     Log the Matrix device out and delete its local data
+  slk --matrix            Launch the TUI on Matrix instead of Slack: every
+                          account in [matrix] accounts, or one if unset
+                          (logs in and verifies each device on first run)
+  slk --matrix-logout [account]
+                          Log a Matrix device out and delete its local data
   slk --version          Print version and exit
   slk --help             Show this help
 
 Config:  ~/.config/slk/config.toml
 Data:    ~/.local/share/slk/
 Cache:   ~/.cache/slk/
-Matrix:  ~/.local/share/slk/matrix/ (account, encryption keys, messages),
+Matrix:  ~/.local/share/slk/matrix/ (account, encryption keys, messages;
+         a subdirectory per account named in [matrix] accounts),
          ~/.cache/slk/matrix/ (log, decrypted images)
 
 Docs:    https://github.com/gammons/slk

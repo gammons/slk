@@ -93,6 +93,19 @@ session and deletes its local data in `~/.local/share/slk/matrix/`. The Matrix
 side uses the same `config.toml` and themes as Slack. For now one slk process
 runs either Slack or Matrix, not both.
 
+To connect several Matrix accounts at once, name them in `config.toml`:
+
+```toml
+[matrix]
+accounts = ["personal", "work"]
+```
+
+Each account's workspaces join the rail, the first account's open at startup,
+and each new account logs in on the next `slk --matrix`. An account's data
+lives in `~/.local/share/slk/matrix/<name>/`; the account you used before
+naming any moves into the first one's directory, still logged in.
+`slk --matrix-logout <name>` logs one out.
+
 Building from source with `go build` or `go install`? Add
 `-tags goolm,sqlite_fts5` to include Matrix; `make build`, the release
 binaries and the Nix package already do.

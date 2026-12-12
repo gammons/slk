@@ -58,41 +58,68 @@ func matrixPickleKey(dataDir string) ([]byte, error) {
 	return key, os.WriteFile(path, key, 0o600)
 }
 
-// openMatrixBackend opens the engine on the local account, logging to
-// matrix.log in the cache directory (SLK_DEBUG raises the level).
-func openMatrixBackend() (*matrix.Backend, error) {
-	dataDir := matrixDataDir()
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return nil, fmt.Errorf("creating data dir: %w", err)
-	}
+// openMatrixLog opens the engine's log, matrix.log in the cache
+// directory (SLK_DEBUG raises the level), shared by every account.
+func openMatrixLog() (zerolog.Logger, error) {
 	cacheDir := matrixCacheDir()
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
-		return nil, fmt.Errorf("creating cache dir: %w", err)
+		return zerolog.Logger{}, fmt.Errorf("creating cache dir: %w", err)
 	}
 	logFile, err := os.OpenFile(filepath.Join(cacheDir, "matrix.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("opening log: %w", err)
+		return zerolog.Logger{}, fmt.Errorf("opening log: %w", err)
 	}
 	level := zerolog.InfoLevel
 	if os.Getenv("SLK_DEBUG") != "" {
 		level = zerolog.DebugLevel
 	}
-	logger := zerolog.New(logFile).Level(level).With().Timestamp().Logger()
 	// The standard logger (used by the shared TUI packages) must never
 	// write to the terminal under the TUI.
 	log.SetOutput(logFile)
+	return zerolog.New(logFile).Level(level).With().Timestamp().Logger(), nil
+}
 
-	key, err := matrixPickleKey(dataDir)
+// openMatrixBackend opens the engine on the account in a.dir.
+func openMatrixBackend(a matrixAccount, logger zerolog.Logger) (*matrix.Backend, error) {
+	if err := os.MkdirAll(a.dir, 0o700); err != nil {
+		return nil, fmt.Errorf("creating data dir: %w", err)
+	}
+	if a.name != "" {
+		logger = logger.With().Str("account", a.name).Logger()
+	}
+	key, err := matrixPickleKey(a.dir)
 	if err != nil {
 		return nil, fmt.Errorf("loading pickle key: %w", err)
 	}
-	return matrix.Open(filepath.Join(dataDir, matrixDBFiles[0]), key, logger)
+	return matrix.Open(filepath.Join(a.dir, matrixDBFiles[0]), key, logger)
 }
 
-// matrixLogout ends the Matrix session on the server, then deletes the
-// local account and decrypted images (slk --matrix-logout).
-func matrixLogout() error {
-	b, err := openMatrixBackend()
+// loadMatrixAccounts reads the config's [matrix] accounts.
+func loadMatrixAccounts() (config.Config, []matrixAccount, error) {
+	cfg, err := config.Load(filepath.Join(xdgConfig(), "config.toml"))
+	if err != nil {
+		return cfg, nil, fmt.Errorf("loading config: %w", err)
+	}
+	accts, err := matrixAccounts(matrixDataDir(), cfg.Matrix.Accounts)
+	return cfg, accts, err
+}
+
+// matrixLogout ends a Matrix session on the server, then deletes its
+// local data and the decrypted images (slk --matrix-logout [account]).
+func matrixLogout(args []string) error {
+	_, accts, err := loadMatrixAccounts()
+	if err != nil {
+		return err
+	}
+	acct, err := pickMatrixAccount(accts, args)
+	if err != nil {
+		return err
+	}
+	logger, err := openMatrixLog()
+	if err != nil {
+		return err
+	}
+	b, err := openMatrixBackend(acct, logger)
 	if err != nil {
 		return err
 	}
@@ -101,7 +128,7 @@ func matrixLogout() error {
 	if err != nil {
 		return err
 	}
-	dataDir := matrixDataDir()
+	dataDir := acct.dir
 	if userID == "" {
 		b.Stop()
 		fmt.Printf("Not logged in to Matrix (no account in %s).\n", dataDir)
@@ -118,53 +145,76 @@ func matrixLogout() error {
 		return fmt.Errorf("server logout failed: %w\nLocal data kept in %s; run slk --matrix-logout again, or %s and delete that directory", err, dataDir, hint)
 	}
 	b.Stop()
-	for _, name := range append(matrixDBFiles, "pickle.key") {
+	for _, name := range matrixAccountFiles {
 		_ = os.Remove(filepath.Join(dataDir, name))
 	}
+	if acct.name != "" {
+		_ = os.Remove(dataDir) // only if empty
+	}
 	_ = os.RemoveAll(matrixImageCacheDir())
-	fmt.Println("Logged out of Matrix and removed local data.")
+	fmt.Printf("Logged out of %s (%s) and removed its local data.\n", userID, acct.label())
 	return nil
 }
 
 // runMatrix runs the TUI on a Matrix account (slk --matrix): the same
 // App as Slack, with internal/matrix behind the core service ports.
 func runMatrix() error {
-	configPath := filepath.Join(xdgConfig(), "config.toml")
-	cfg, err := config.Load(configPath)
-	if err != nil {
-		return fmt.Errorf("loading config: %w", err)
-	}
-
-	b, err := openMatrixBackend()
+	cfg, accts, err := loadMatrixAccounts()
 	if err != nil {
 		return err
 	}
-	defer b.Stop()
-	b.TimestampFormat = cfg.Appearance.TimestampFormat
-	b.DownloadDir = cfg.General.DownloadDir
-	b.RecentEmojiPath = filepath.Join(matrixDataDir(), "recent-emoji.json")
+	logger, err := openMatrixLog()
+	if err != nil {
+		return err
+	}
+	var notifier matrix.Notifier
 	if cfg.Notifications.Enabled {
-		b.Notifier = notify.New(true, cfg.Notifications.NotifyCommand)
+		notifier = notify.New(true, cfg.Notifications.NotifyCommand)
+	}
+	for i := range accts {
+		b, err := openMatrixBackend(accts[i], logger)
+		if err != nil {
+			return fmt.Errorf("%s: %w", accts[i].label(), err)
+		}
+		defer b.Stop()
+		b.TimestampFormat = cfg.Appearance.TimestampFormat
+		b.DownloadDir = cfg.General.DownloadDir
+		b.RecentEmojiPath = filepath.Join(accts[i].dir, "recent-emoji.json")
+		b.Notifier = notifier
+		accts[i].b = b
 	}
 
 	// Login and verification prompt on the plain terminal, so they run
 	// before anything that queries the terminal: those queries read
 	// replies from stdin and would swallow typed input.
 	ctx := context.Background()
-	userID, err := b.Load(ctx)
-	if err != nil {
-		return fmt.Errorf("loading account: %w", err)
-	}
 	p := newMatrixPrompter()
-	password := ""
-	if userID == "" {
-		if password, err = matrixLogin(ctx, b, p); err != nil {
+	for _, a := range accts {
+		if len(accts) > 1 {
+			fmt.Printf("%s:\n", a.label())
+		}
+		userID, err := a.b.Load(ctx)
+		if err != nil {
+			return fmt.Errorf("loading %s: %w", a.label(), err)
+		}
+		password := ""
+		if userID == "" {
+			if password, err = matrixLogin(ctx, a.b, p); err != nil {
+				return err
+			}
+		}
+		if err := matrixVerify(ctx, a.b, p, password); err != nil {
 			return err
 		}
 	}
-	if err := matrixVerify(ctx, b, p, password); err != nil {
-		return err
+	// Each account is an engine behind one set of service ports: the
+	// first opens, the others wait in the background until the user
+	// switches to one of their workspaces.
+	engines := make([]*engine, len(accts))
+	for i, a := range accts {
+		engines[i] = &engine{services: a.b.Services(), owns: a.b.Owns, background: a.b.SetBackground}
 	}
+	router := newEngineRouter(engines...)
 
 	styles.LoadCustomThemes(os.DirFS(filepath.Join(xdgConfig(), "themes")))
 	// Before the first Apply: every Apply reads it, theme switches too.
@@ -188,7 +238,7 @@ func runMatrix() error {
 	applyUISettings(app, uiSettingsFromConfig(cfg))
 	// A DM can start with any typed @user:server, known or not.
 	app.SetTypedUserIDs(true)
-	images := setupMatrixImages(cfg, app, b)
+	images := setupMatrixImages(cfg, app, matrixFetchImage(accts, router.activeIndex))
 	app.SetClipboardAvailable(clipboardOK)
 	app.SetClipboardWriter(newClipboardWriter(runtime.GOOS, os.Getenv, writeMacOSClipboard))
 	desktop := core.DesktopServiceFuncs{
@@ -212,20 +262,31 @@ func runMatrix() error {
 	app.SetShowJumpOverlay(cfg.EffectiveShowJumpOverlay())
 	// Themes are not saved per space yet: a switch lasts the session.
 	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(int) {}))
-	avatars := setupMatrixAvatars(app, b, images.fetcher, images.proto)
-	installServices(app, b.Services())
+	avatars := setupMatrixAvatars(app, matrixAvatars{accts: accts, active: router.activeIndex}, images.fetcher, images.proto)
+	installServices(app, router.Services())
 
-	me := b.UserID()
-	_, server, _ := me.Parse()
-	app.SetLoadingWorkspaces([]string{server})
-	app.SetWorkspaces([]workspace.WorkspaceItem{{
-		ID:       string(me),
-		Name:     server,
-		Initials: workspace.WorkspaceInitials(server),
-	}})
+	// Until each account's rooms are loaded, the rail lists their homes.
+	var homes []workspace.WorkspaceItem
+	for _, a := range accts {
+		me := a.b.UserID()
+		_, server, _ := me.Parse()
+		homes = append(homes, workspace.WorkspaceItem{
+			ID:       string(me),
+			Name:     server,
+			Initials: workspace.WorkspaceInitials(server),
+		})
+	}
+	// The startup overlay waits for the first account only: it is the
+	// one that opens.
+	app.SetLoadingWorkspaces([]string{homes[0].Name})
+	app.SetWorkspaces(homes)
 
 	prog := tea.NewProgram(app, tea.WithOutput(images.output))
-	b.SetSender(prog.Send)
+	rail := newRailMerger(len(accts))
+	for i, a := range accts {
+		a.b.SetSender(rail.sender(i, prog.Send))
+		rail.set(i, homes[i:i+1])
+	}
 	if avatars != nil {
 		avatars.SetOnReady(func(userID string) { prog.Send(messages.AvatarReadyMsg{UserID: userID}) })
 	}
@@ -236,26 +297,39 @@ func runMatrix() error {
 	if images.proto == imgpkg.ProtoSixel {
 		go watchCellPixels(prog.Send, avatars)
 	}
-	go func() {
-		// Restarts show the rooms already in the database right away.
-		// After a fresh login there are none until the initial sync,
-		// which can take a while on big accounts.
-		if !b.HasRooms(ctx) {
-			waitCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-			_ = b.WaitSynced(waitCtx)
-			cancel()
-		}
-		ready, err := b.Workspace(ctx)
-		if err != nil {
-			log.Printf("building workspace: %v", err)
-			prog.Send(ui.WorkspaceFailedMsg{TeamName: server})
-			return
-		}
-		// The rail lists Home and the spaces, known now that the rooms
-		// are loaded.
-		prog.Send(ui.WorkspacesChangedMsg{Items: b.RailItems()})
-		prog.Send(ready)
-	}()
+	for i, a := range accts {
+		go startMatrixAccount(ctx, a, i == 0, rail.sender(i, prog.Send))
+	}
 	_, err = prog.Run()
 	return err
+}
+
+// startMatrixAccount loads an account's rooms and puts its workspaces on
+// the rail; the first account (open) also opens its workspace.
+func startMatrixAccount(ctx context.Context, a matrixAccount, open bool, send func(tea.Msg)) {
+	// Restarts show the rooms already in the database right away.
+	// After a fresh login there are none until the initial sync,
+	// which can take a while on big accounts.
+	if !a.b.HasRooms(ctx) {
+		waitCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		_ = a.b.WaitSynced(waitCtx)
+		cancel()
+	}
+	ready, err := a.b.Workspace(ctx)
+	if err != nil {
+		log.Printf("building workspace for %s: %v", a.label(), err)
+		_, server, _ := a.b.UserID().Parse()
+		if open {
+			send(ui.WorkspaceFailedMsg{TeamName: server})
+		} else {
+			send(ui.ToastMsg{Text: fmt.Sprintf("Could not load %s (%s); see matrix.log", a.label(), server)})
+		}
+		return
+	}
+	// The rail lists Home and the spaces, known now that the rooms
+	// are loaded.
+	send(ui.WorkspacesChangedMsg{Items: a.b.RailItems()})
+	if open {
+		send(ready)
+	}
 }
