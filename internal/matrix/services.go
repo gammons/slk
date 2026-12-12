@@ -4,6 +4,7 @@ package matrix
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -46,6 +47,7 @@ func (b *Backend) Services() core.Services {
 			RecordVisit:      b.recordVisit,
 			OpenConversation: b.openConversation,
 			SearchRemote:     b.pendingInvites,
+			Leave:            b.leave,
 		}),
 		Message: core.NewMessageService(core.MessageServiceFuncs{
 			Send:   b.sendMessage,
@@ -312,6 +314,25 @@ func (b *Backend) join(channelID ids.ChannelID, name string) core.Msg {
 
 // ---------------------------------------------------------------------------
 // threads
+
+// leave leaves a room (/leave), declining it if it is only an invite,
+// or with no room the space workspace ws shows (/leave space): the
+// space alone, so its rooms stay joined and move to Home, or to another
+// space they are in. The sync that follows drops the room from the
+// sidebar, or the space from the rail (switching to Home when it was
+// on screen).
+func (b *Backend) leave(ws ids.TeamID, channelID ids.ChannelID) error {
+	room := id.RoomID(channelID)
+	if room == "" {
+		space, ok := b.workspaceSpace(string(ws))
+		if !ok {
+			return errors.New("home is not a space: switch to the space to leave first")
+		}
+		room = space
+	}
+	_, err := b.cli.Client.LeaveRoom(b.ctx(), room)
+	return err
+}
 
 func (b *Backend) threadEvents(ctx context.Context, roomID id.RoomID, threadTS string) (*database.Event, []*database.Event, error) {
 	root, err := b.eventForTS(ctx, roomID, threadTS)
