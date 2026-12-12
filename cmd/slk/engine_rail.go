@@ -1,0 +1,45 @@
+package main
+
+import (
+	"slices"
+	"sync"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/gammons/slk/internal/ui"
+	"github.com/gammons/slk/internal/ui/workspace"
+)
+
+// railMerger builds the one workspace rail from every engine's entries,
+// in engine order. An engine reports its own entries alone (a
+// WorkspacesChangedMsg replaces the whole rail), so each engine's
+// messages go through sender, which swaps its entries in and sends the
+// merged rail instead.
+type railMerger struct {
+	mu    sync.Mutex
+	parts [][]workspace.WorkspaceItem
+}
+
+func newRailMerger(engines int) *railMerger {
+	return &railMerger{parts: make([][]workspace.WorkspaceItem, engines)}
+}
+
+// set records engine i's entries and returns the merged rail, a new
+// slice the caller may hand to the UI.
+func (m *railMerger) set(i int, items []workspace.WorkspaceItem) []workspace.WorkspaceItem {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.parts[i] = slices.Clone(items)
+	return slices.Concat(m.parts...)
+}
+
+// sender wraps send for engine i: its rail changes become the merged
+// rail; every other message passes through.
+func (m *railMerger) sender(i int, send func(tea.Msg)) func(tea.Msg) {
+	return func(msg tea.Msg) {
+		if wc, ok := msg.(ui.WorkspacesChangedMsg); ok {
+			msg = ui.WorkspacesChangedMsg{Items: m.set(i, wc.Items)}
+		}
+		send(msg)
+	}
+}
