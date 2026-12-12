@@ -41,6 +41,10 @@ type Model struct {
 	visible   bool
 	searching bool   // true while typing in the / search input
 	footer    string // optional attribution line rendered above the controls footer
+	// byKey sorts the list by key label instead of description, and makes
+	// the / filter match the key column only. Toggled with s; kept across
+	// Open so a user who checks "is this key taken?" stays in that mode.
+	byKey bool
 }
 
 // New creates a new help overlay.
@@ -120,6 +124,9 @@ func (m Model) IsSearching() bool { return m.searching }
 // Query returns the current filter string.
 func (m Model) Query() string { return m.query }
 
+// SortedByKey reports whether the list is sorted by key label (s toggles it).
+func (m Model) SortedByKey() bool { return m.byKey }
+
 // Selected returns the index of the highlighted row within the filtered list.
 func (m Model) Selected() int { return m.selected }
 
@@ -138,7 +145,8 @@ func (m Model) VisibleEntries() []Entry {
 //   - While searching (/-mode): printable runes append to the query, backspace
 //     deletes, enter exits search mode keeping the filter, esc exits search
 //     mode and clears the query.
-//   - Otherwise: j/k/arrows scroll, / enters search mode, esc/q/? close the modal.
+//   - Otherwise: j/k/arrows scroll, / enters search mode, s toggles sorting
+//     by key, esc/q/? close the modal.
 //
 // Returns the model unchanged for chaining clarity; mutations happen in place.
 func (m *Model) HandleKey(keyStr string) {
@@ -159,6 +167,26 @@ func (m *Model) HandleKey(keyStr string) {
 		}
 	case "/":
 		m.searching = true
+	case "s":
+		m.toggleSort()
+	}
+}
+
+// toggleSort switches between sorting by description and by key label and
+// keeps the highlighted binding highlighted, so the user doesn't lose
+// their place.
+func (m *Model) toggleSort() {
+	keep := -1
+	if m.selected < len(m.filtered) {
+		keep = m.filtered[m.selected]
+	}
+	m.byKey = !m.byKey
+	m.filter()
+	for i, idx := range m.filtered {
+		if idx == keep {
+			m.selected = i
+			break
+		}
 	}
 }
 
@@ -191,20 +219,39 @@ func (m *Model) handleSearchKey(keyStr string) {
 }
 
 // filter rebuilds the filtered index list from the current query, matching
-// against both the key label and the description (case-insensitive substring).
+// against both the key label and the description (case-insensitive
+// substring). Sorted by key, it matches the key column only: the user is
+// asking "what is on this key?", and a description match for "a" would
+// list most of the keymap.
 func (m *Model) filter() {
 	m.filtered = m.filtered[:0]
 	q := text.Fold(m.query)
 	for i, e := range m.entries {
 		if q == "" ||
-			strings.Contains(text.Fold(e.Desc), q) ||
+			(!m.byKey && strings.Contains(text.Fold(e.Desc), q)) ||
 			strings.Contains(text.Fold(e.Key), q) {
 			m.filtered = append(m.filtered, i)
 		}
 	}
+	if m.byKey {
+		// entries arrive sorted by description, so a stable sort leaves
+		// bindings that share a key label in description order.
+		sort.SliceStable(m.filtered, func(i, j int) bool {
+			return keyLess(m.entries[m.filtered[i]].Key, m.entries[m.filtered[j]].Key)
+		})
+	}
 	if m.selected >= len(m.filtered) {
 		m.selected = 0
 	}
+}
+
+// keyLess orders key labels case-insensitively, so g and G sit together,
+// with lowercase first on a tie.
+func keyLess(a, b string) bool {
+	if fa, fb := text.Fold(a), text.Fold(b); fa != fb {
+		return fa < fb
+	}
+	return a > b
 }
 
 // listTopOffset is the box-local row of the first keybinding row.
@@ -285,6 +332,8 @@ func (m Model) renderBox(termWidth, termHeight int) string {
 		inputLine = chrome.FilterInput(s, m.query, "Type to filter...")
 	case m.query != "":
 		inputLine = s.Empty.Render("filter: " + m.query)
+	case m.byKey:
+		inputLine = s.Footer.Render("Sorted by key \u00b7 / searches keys only")
 	default:
 		inputLine = s.Footer.Render("Press / to search")
 	}
@@ -332,7 +381,11 @@ func (m Model) renderBox(termWidth, termHeight int) string {
 		rows = append(rows, ks.Width(maxKeyWidth).Render(keyLabel)+" "+ds.Width(descBudget).Render(desc))
 	}
 
-	footer := s.Footer.Render("/ search   esc/q close")
+	sortHint := "s by key"
+	if m.byKey {
+		sortHint = "s by name"
+	}
+	footer := s.Footer.Render("/ search   " + sortHint + "   esc/q close")
 	if m.footer != "" {
 		// Attribution sits at the very bottom of the modal, centered
 		// across the inner width and below the controls line.
