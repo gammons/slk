@@ -110,10 +110,20 @@ Matrix account do not share a rail yet.
   in place; `recheckUndecrypted` covers the race with a history load.
 - **Workspaces are spaces** (`spaces.go`). The rail lists Home (rooms in
   no space; its workspace ID is the user ID) and each top-level space (ID
-  = the space's room ID), from hicli's `space_edge` table. A room belongs
+  = `<user ID>/<space room ID>`, so two accounts in one space get two
+  entries), from hicli's `space_edge` table. A room belongs
   to every top-level space above it. Events the TUI gates on `TeamID`
   carry the *active* workspace (`activeWorkspace`), and only for rooms in
   it; the channel finder lists every room whichever is active.
+- **Several accounts** (`[matrix] accounts`, `cmd/slk/matrix_accounts.go`)
+  run one `Backend` each, behind `engineRouter` (`cmd/slk/engine_router.go`):
+  a port call that names a workspace goes to the account that `Owns` it,
+  any other to the account on screen; a switch to another account's
+  workspace backgrounds the one before (`Backend.SetBackground`: it then
+  sends the TUI only rail, read-state and toast messages). Each account's
+  `WorkspacesChangedMsg` goes through `railMerger`, which sends the whole
+  rail. Media and avatars try the account on screen first
+  (`matrixFetchImage`, `matrixAvatars`).
 - **Inline images** (`m.image`) reach the TUI as `Kind: "image"`
   attachments whose thumb URLs are `matrix-event:` refs (`imageThumbs`);
   slk's image fetcher downloads them through `Backend.FetchImage`
