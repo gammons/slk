@@ -296,6 +296,9 @@ func (c channelRoute) SetStarred(teamID ids.TeamID, channelID ids.ChannelID, sta
 func (c channelRoute) Info(ctx context.Context, teamID ids.TeamID, channelID ids.ChannelID) (core.ChannelInfo, error) {
 	return c.r.forTeam(string(teamID)).Channel.Info(ctx, teamID, channelID)
 }
+func (c channelRoute) Leave(teamID ids.TeamID, channelID ids.ChannelID) error {
+	return c.r.forTeam(string(teamID)).Channel.Leave(teamID, channelID)
+}
 
 type messageRoute struct{ r *engineRouter }
 
