@@ -31,40 +31,43 @@ const (
 	maxPageTry  = 6
 )
 
-// Wire installs the backend's services on the App.
-func (b *Backend) Wire(app *ui.App) {
-	app.SetChannelService(core.NewChannelService(core.ChannelServiceFuncs{
-		Fetch:            b.fetchChannel,
-		FetchOlder:       b.fetchOlder,
-		ReadCache:        b.readCache,
-		MarkRead:         b.markRead,
-		Lookup:           b.lookup,
-		Join:             b.join,
-		RecordVisit:      b.recordVisit,
-		OpenConversation: b.openConversation,
-		SearchRemote:     b.pendingInvites,
-	}))
-	app.SetMessageService(core.NewMessageService(core.MessageServiceFuncs{
-		Send:   b.sendMessage,
-		Edit:   b.editMessage,
-		Delete: b.deleteMessage,
-	}))
-	app.SetThreadService(core.NewThreadService(core.ThreadServiceFuncs{
-		Fetch:     b.fetchThread,
-		CacheRead: b.threadCache,
-		SendReply: b.sendReply,
-		ListFetch: b.fetchThreads,
-	}))
-	b.wireViews(app)
+// Services returns the backend's implementations of the App's ports. The
+// caller installs them; the backend never touches the App.
+func (b *Backend) Services() core.Services {
 	recent := newRecentEmoji(b.RecentEmojiPath)
-	app.SetReactionService(core.NewReactionService(b.addReaction, b.removeReaction, recent.load, recent.record))
-	app.SetPresenceService(core.NewPresenceService(nil, b.sendTyping, nil, nil))
-	app.SetUnreadService(core.NewUnreadService(b.ReadStates, b.UnreadWorkspaces))
-	app.SetWorkspaceService(core.NewWorkspaceService(b.switchWorkspace))
-	app.SetSearchService(core.NewSearchService(core.SearchServiceFuncs{
-		SearchChannel: b.searchChannel,
-	}))
-	app.SetFileService(core.NewFileService(b.upload, b.download))
+	return core.Services{
+		Channel: core.NewChannelService(core.ChannelServiceFuncs{
+			Fetch:            b.fetchChannel,
+			FetchOlder:       b.fetchOlder,
+			ReadCache:        b.readCache,
+			MarkRead:         b.markRead,
+			Lookup:           b.lookup,
+			Join:             b.join,
+			RecordVisit:      b.recordVisit,
+			OpenConversation: b.openConversation,
+			SearchRemote:     b.pendingInvites,
+		}),
+		Message: core.NewMessageService(core.MessageServiceFuncs{
+			Send:   b.sendMessage,
+			Edit:   b.editMessage,
+			Delete: b.deleteMessage,
+		}),
+		Thread: core.NewThreadService(core.ThreadServiceFuncs{
+			Fetch:     b.fetchThread,
+			CacheRead: b.threadCache,
+			SendReply: b.sendReply,
+			ListFetch: b.fetchThreads,
+		}),
+		Activity:  core.NewActivityService(core.ActivityServiceFuncs{Fetch: b.fetchActivity, Hydrate: b.hydrateActivity}),
+		Reaction:  core.NewReactionService(b.addReaction, b.removeReaction, recent.load, recent.record),
+		Presence:  core.NewPresenceService(nil, b.sendTyping, nil, nil),
+		Unread:    core.NewUnreadService(b.ReadStates, b.UnreadWorkspaces),
+		Workspace: core.NewWorkspaceService(b.switchWorkspace),
+		Search: core.NewSearchService(core.SearchServiceFuncs{
+			SearchChannel: b.searchChannel,
+		}),
+		File: core.NewFileService(b.upload, b.download),
+	}
 }
 
 // ---------------------------------------------------------------------------

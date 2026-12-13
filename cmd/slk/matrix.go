@@ -213,7 +213,7 @@ func runMatrix() error {
 	// Themes are not saved per space yet: a switch lasts the session.
 	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(int) {}))
 	avatars := setupMatrixAvatars(app, b, images.fetcher, images.proto)
-	b.Wire(app)
+	installServices(app, b.Services())
 
 	me := b.UserID()
 	_, server, _ := me.Parse()
