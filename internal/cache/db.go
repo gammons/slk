@@ -208,7 +208,6 @@ func (db *DB) migrate() error {
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, ts);
-	CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_ts, channel_id);
 	CREATE INDEX IF NOT EXISTS idx_messages_thread_ts ON messages(channel_id, thread_ts, is_deleted, ts);
 	CREATE INDEX IF NOT EXISTS idx_channels_workspace ON channels(workspace_id);
 	CREATE INDEX IF NOT EXISTS idx_users_workspace ON users(workspace_id);
@@ -249,6 +248,11 @@ func (db *DB) migrate() error {
 
 	if _, err := db.conn.Exec(schema); err != nil {
 		return err
+	}
+
+	// Replaced by idx_messages_thread_ts, which the schema above creates first.
+	if _, err := db.conn.Exec(`DROP INDEX IF EXISTS idx_messages_thread`); err != nil {
+		return fmt.Errorf("dropping idx_messages_thread: %w", err)
 	}
 
 	// Idempotent column-level migrations for existing databases.
