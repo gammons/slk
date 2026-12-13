@@ -54,10 +54,6 @@ builds:
     goarch:
       - amd64
       - arm64
-    ignore:
-      # Windows on arm64 is rare and not worth the matrix slot for a TUI
-      - goos: windows
-        goarch: arm64
     # The Matrix engine (slk --matrix): pure-Go Olm, and hicli's FTS5
     # guard. Neither needs cgo; see internal/matrix.
     tags:
