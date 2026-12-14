@@ -75,14 +75,15 @@ func (s *diffScanner) touchedPlacements(diff []byte, pls []SixelPlacement) map[s
 		}
 		touched[sixelSlot{row: pls[i].Row, col: pls[i].Col}] = struct{}{}
 	}
-	// hit marks placements on row whose columns meet [col0, col1]
-	// (both inclusive; col1 may exceed the line for to-end erases).
+	// hit marks placements on row whose columns meet [col0, col1)
+	// (col0 inclusive, col1 exclusive; col1 may exceed the line for
+	// to-end erases).
 	hit := func(row, col0, col1 int) {
 		for i := range rects {
 			if row < rects[i].row0 || row > rects[i].row1 {
 				continue
 			}
-			if col1 < rects[i].col0 || col0 > rects[i].col1 {
+			if col1 <= rects[i].col0 || col0 > rects[i].col1 {
 				continue
 			}
 			add(i)
@@ -173,7 +174,7 @@ func (s *diffScanner) touchedPlacements(diff []byte, pls []SixelPlacement) map[s
 				case 0:
 					hit(s.row, s.col, 1<<30)
 				case 1:
-					hit(s.row, 1, s.col)
+					hit(s.row, 1, s.col+1)
 				default:
 					hit(s.row, 1, 1<<30)
 				}
@@ -184,7 +185,7 @@ func (s *diffScanner) touchedPlacements(diff []byte, pls []SixelPlacement) map[s
 					hitRows(s.row+1, 1<<30)
 				case 1:
 					hitRows(1, s.row-1)
-					hit(s.row, 1, s.col)
+					hit(s.row, 1, s.col+1)
 				default:
 					hitRows(1, 1<<30)
 				}

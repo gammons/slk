@@ -156,6 +156,45 @@ func TestSixelPainter_ContentChangeRepaints(t *testing.T) {
 	if plan.Painted != 1 || plan.Erased != 0 {
 		t.Errorf("painted=%d erased=%d on content change, want 1/0", plan.Painted, plan.Erased)
 	}
+	if len(plan.Erase) != 0 {
+		t.Errorf("sixel content change emitted an erase: %q", plan.Erase)
+	}
+}
+
+// A different image taking over a kitty placement's slot must still
+// emit the old image's explicit delete: painting a new image ID at the
+// slot does not remove the old image's placement on WezTerm, so
+// skipping the erase would leave the old pixels alive under the new
+// ones, and removing the newest image would reveal an older one.
+func TestSixelPainter_SameSlotKittyReplacementStillDeletes(t *testing.T) {
+	p := NewSixelPainter()
+	applyPlan(t, p, []SixelPlacement{kittyPl("a", 3, 4)}, "", false)
+
+	plan := p.Plan([]SixelPlacement{kittyPl("b", 3, 4)}, "", false)
+	if got, want := string(plan.Erase), "\x1b_Gdel-a\x1b\\"; got != want {
+		t.Fatalf("same-slot kitty replacement erase = %q, want %q", got, want)
+	}
+	if plan.Painted != 1 {
+		t.Fatalf("painted=%d, want the replacement painted", plan.Painted)
+	}
+}
+
+// The same holds when the repaint comes through the volatile path (a
+// touched slot): the delete goes out even though the paint would cover
+// the slot's cells.
+func TestSixelPainter_VolatileKittyReplacementStillDeletes(t *testing.T) {
+	p := NewSixelPainter()
+	applyPlan(t, p, []SixelPlacement{kittyPl("a", 3, 4)}, "", false)
+
+	volatile := kittyPl("b", 3, 4)
+	volatile.Volatile = true
+	plan := p.Plan([]SixelPlacement{volatile}, "", false)
+	if got, want := string(plan.Erase), "\x1b_Gdel-a\x1b\\"; got != want {
+		t.Fatalf("volatile kitty replacement erase = %q, want %q", got, want)
+	}
+	if plan.Painted != 1 {
+		t.Fatalf("painted=%d, want the replacement painted", plan.Painted)
+	}
 }
 
 // An empty desired frame erases everything previously live — the same

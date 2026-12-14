@@ -169,6 +169,24 @@ func TestScanDiffTouches_CursorPersistsAcrossScans(t *testing.T) {
 	}
 }
 
+// Boundary semantics: a write whose last cell ends right before the
+// avatar's first column must not touch it. hit() treats its column
+// range as [col0, col1), so one character at col 40 covers [40,41) and
+// an avatar at col 41 stays clear; an ECH reaching col 41 does touch.
+func TestScanDiffTouches_BoundaryColumn(t *testing.T) {
+	var s diffScanner
+	top := avatarAt("a", 6)
+	if touched := s.touchedPlacements([]byte("\x1b[6;40Hx"), []SixelPlacement{top}); len(touched) != 0 {
+		t.Fatalf("one char at col 40 touched the avatar at col 41: %v", touched)
+	}
+	if touched := s.touchedPlacements([]byte("\x1b[6;40H\x1b[1X"), []SixelPlacement{top}); len(touched) != 0 {
+		t.Fatalf("ECH 1 at col 40 touched the avatar at col 41: %v", touched)
+	}
+	if touched := s.touchedPlacements([]byte("\x1b[6;40H\x1b[2X"), []SixelPlacement{top}); len(touched) != 1 {
+		t.Fatalf("ECH 2 at col 40 (reaching col 41) did not touch the avatar: %v", touched)
+	}
+}
+
 // A placement that is not in the frame's want list is not reported:
 // its pixels are handled by the painter's erase, not a repaint.
 func TestScanDiffTouches_OnlyRequestedPlacementsReported(t *testing.T) {

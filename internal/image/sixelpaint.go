@@ -186,12 +186,17 @@ func (p *SixelPainter) Plan(want []SixelPlacement, eraseSGR string, force bool) 
 			next[k] = old
 			continue
 		}
-		if cur, ok := wanted[k]; ok && !force && len(cur.Bytes) > 0 && sameFootprint(cur, old) {
+		if cur, ok := wanted[k]; ok && !force && len(cur.Bytes) > 0 && len(old.Erase) == 0 && sameFootprint(cur, old) {
 			// Repainted in this plan: the paint covers the old pixels,
 			// and emitting the erase too would blank the slot for one
 			// displayed frame — the erase applies with the sync
 			// window's deferred text while the paint lands after it —
-			// visible as a flicker on every volatile repaint.
+			// visible as a flicker on every volatile repaint. Sixel
+			// paints are opaque and cover the slot, so the erase is
+			// redundant. Kitty placements (old.Erase set) are
+			// different: painting a new image ID at the slot does not
+			// remove the old image's placement, so their explicit
+			// delete must still go out.
 			continue
 		}
 		writeErase(&eraseBuf, old, eraseSGR)

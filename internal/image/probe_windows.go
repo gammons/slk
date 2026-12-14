@@ -24,7 +24,7 @@ func drainInput(r io.Reader) {
 	if !ok {
 		return
 	}
-	procFlushConsoleInputBuffer.Call(windows.Handle(f.Fd()))
+	procFlushConsoleInputBuffer.Call(f.Fd())
 }
 
 // pollProbe is probe_unix.go's pollProbe for a Windows console: fd is the
