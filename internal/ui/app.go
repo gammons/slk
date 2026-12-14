@@ -33,11 +33,11 @@ import (
 	"github.com/gammons/slk/internal/ui/appview"
 	"github.com/gammons/slk/internal/ui/channelfinder"
 	"github.com/gammons/slk/internal/ui/compose"
-	"github.com/gammons/slk/internal/ui/draftlist"
 	"github.com/gammons/slk/internal/ui/draftsview"
 	"github.com/gammons/slk/internal/ui/emojipicker"
 	"github.com/gammons/slk/internal/ui/help"
 	"github.com/gammons/slk/internal/ui/imgrender"
+	"github.com/gammons/slk/internal/ui/itemlist"
 	"github.com/gammons/slk/internal/ui/marks"
 	"github.com/gammons/slk/internal/ui/mentionpicker"
 	"github.com/gammons/slk/internal/ui/messages"
@@ -636,6 +636,7 @@ type App struct {
 	// memory only, and :drafts refuses.
 	draftSvc      core.DraftService
 	drafts        *draftSync
+	todoSvc       core.TodoService
 	currentUserID string
 
 	// editing tracks in-progress message edit state. See
@@ -724,12 +725,11 @@ type App struct {
 	// by the ' chord and the :marks command.
 	marksOverlay marks.Model
 
-	// draftList is the :drafts dialog (internal/ui/draftlist/): one row
-	// per draft in the active workspace, newest first. draftListItems
-	// keeps the drafts in the order shown, so a key acts on the row it
-	// highlights.
-	draftList      draftlist.Model
+	// draftList is the :drafts dialog. draftListItems holds the drafts
+	// in display order, so keys act on the highlighted draft.
+	draftList      itemlist.Model
 	draftListItems []core.Draft
+	todos          todoDialog
 
 	// showJumpOverlay is the [marks] show_jump_overlay option: whether
 	// beginning a jump (' ) shows the marks list. Defaults to on; the
@@ -1155,7 +1155,8 @@ func NewApp() *App {
 		navHistory:            newNavHistoryStore(),
 		marks:                 newMarksStore(),
 		marksOverlay:          marks.New(),
-		draftList:             draftlist.New(),
+		draftList:             itemlist.New("Drafts", "No drafts", ""),
+		todos:                 newTodoDialog(),
 		drafts:                newDraftSync(),
 		suppression:           noopSuppressionService,
 		suppressList:          suppresslist.New(),
@@ -1392,6 +1393,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		reduceActionPrompt,
 		reduceSlashCommand,
 		reduceDrafts,
+		reduceTodos,
 		reduceChannels,
 		reduceLinks,
 		reduceFiles,
@@ -2762,6 +2764,13 @@ func (a *App) closeModal(mode Mode) {
 		a.marksOverlay.Close()
 	case ModeDrafts:
 		a.draftList.Close()
+	case ModeTodos:
+		a.todos.close()
+	case ModeConfirm:
+		if a.ownsTodoRemovePrompt() {
+			a.confirmPrompt.Close()
+		}
+		a.todos.removePromptSeq = 0
 	case ModeSuppressed:
 		a.suppressList.Close()
 	case ModeOpenSlackLink:

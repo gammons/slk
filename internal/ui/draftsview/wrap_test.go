@@ -7,7 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/gammons/slk/internal/ui/draftlist"
+	"github.com/gammons/slk/internal/ui/itemlist"
 	"github.com/gammons/slk/internal/ui/messages"
 )
 
@@ -26,7 +26,7 @@ func plainLines(view string) []string {
 func TestView_ShortPreviewIsACardLikeThreads(t *testing.T) {
 	m := New()
 	m.SetFocused(true)
-	m.SetRows([]draftlist.Row{
+	m.SetRows([]itemlist.Row{
 		{Destination: "#general", Age: "5m ago", Preview: "hello there"},
 		{Destination: "#random", Age: "2h ago", Marker: "saved", Preview: "later"},
 	})
@@ -52,7 +52,7 @@ func TestView_LongPreviewWrapsUnderTheHeader(t *testing.T) {
 	m := New()
 	m.SetFocused(true)
 	preview := longPreview(30) + " tailtoken"
-	m.SetRows([]draftlist.Row{{Destination: "#general", Age: "5m", Preview: preview}})
+	m.SetRows([]itemlist.Row{{Destination: "#general", Age: "5m", Preview: preview}})
 	lines := plainLines(m.View(12, 28))
 	if strings.Contains(lines[0], "wxxxa") || strings.Contains(lines[0], ">") {
 		t.Fatalf("header swallowed the preview: %q", lines[0])
@@ -95,7 +95,7 @@ func TestView_LongPreviewWrapsUnderTheHeader(t *testing.T) {
 
 func TestView_ResizeRewraps(t *testing.T) {
 	m := New()
-	m.SetRows([]draftlist.Row{{Destination: "#general", Age: "5m", Preview: longPreview(8)}})
+	m.SetRows([]itemlist.Row{{Destination: "#general", Age: "5m", Preview: longPreview(8)}})
 	wide := plainLines(m.View(8, 80))
 	if strings.Contains(wide[0], "wxxxa") || !strings.Contains(wide[1], "wxxxa") {
 		t.Fatalf("wide card header %q body %q, want the preview under the header", wide[0], wide[1])
@@ -111,9 +111,9 @@ func TestView_ResizeRewraps(t *testing.T) {
 
 func TestView_MixedHeightsKeepTheSelectedRowVisible(t *testing.T) {
 	m := New()
-	rows := []draftlist.Row{{Destination: "only-a", Age: "1m", Preview: "short"}}
-	rows = append(rows, draftlist.Row{Destination: "tall", Age: "2m", Preview: longPreview(30)})
-	rows = append(rows, draftlist.Row{Destination: "only-c", Age: "3m", Preview: "endtoken"})
+	rows := []itemlist.Row{{Destination: "only-a", Age: "1m", Preview: "short"}}
+	rows = append(rows, itemlist.Row{Destination: "tall", Age: "2h", Preview: longPreview(30)})
+	rows = append(rows, itemlist.Row{Destination: "only-c", Age: "3m", Preview: "endtoken"})
 	m.SetRows(rows)
 	m.GoToBottom()
 	out := strings.Join(plainLines(m.View(6, 24)), "\n")
@@ -127,13 +127,13 @@ func TestView_MixedHeightsKeepTheSelectedRowVisible(t *testing.T) {
 
 func TestView_ScrollThenMoveKeepsSelection(t *testing.T) {
 	m := New()
-	rows := make([]draftlist.Row, 6)
+	rows := make([]itemlist.Row, 6)
 	for i := range rows {
 		preview := "short"
 		if i == 2 {
 			preview = longPreview(30)
 		}
-		rows[i] = draftlist.Row{Destination: "ch-" + string(rune('a'+i)), Age: "1m", Preview: preview}
+		rows[i] = itemlist.Row{Destination: "ch-" + string(rune('a'+i)), Age: "1m", Preview: preview}
 	}
 	m.SetRows(rows)
 	_ = m.View(8, 30)
@@ -162,7 +162,7 @@ func TestView_ScrollThenMoveKeepsSelection(t *testing.T) {
 
 func TestClickAt_WrappedPreviewLine(t *testing.T) {
 	m := New()
-	m.SetRows([]draftlist.Row{
+	m.SetRows([]itemlist.Row{
 		{Destination: "first", Age: "1m", Preview: longPreview(20)},
 		{Destination: "second", Age: "2m", Preview: "zzz-target"},
 	})
@@ -197,7 +197,7 @@ func TestClickAt_WrappedPreviewLine(t *testing.T) {
 func TestRenderRow_SelectionHighlightCoversWrappedLines(t *testing.T) {
 	m := New()
 	m.SetFocused(true)
-	m.SetRows([]draftlist.Row{{Destination: "#general", Age: "5m ago", Preview: longPreview(20)}})
+	m.SetRows([]itemlist.Row{{Destination: "#general", Age: "5m ago", Preview: longPreview(20)}})
 	on := ansi.Strip(m.View(12, 28))
 	m.SetFocused(false)
 	// A focused and unfocused selection both cover every content line.

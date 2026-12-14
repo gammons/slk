@@ -13,13 +13,13 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/gammons/slk/internal/ui/cardlist"
-	"github.com/gammons/slk/internal/ui/draftlist"
+	"github.com/gammons/slk/internal/ui/itemlist"
 	"github.com/gammons/slk/internal/ui/styles"
 )
 
 // Model is the drafts list.
 type Model struct {
-	rows     []draftlist.Row
+	rows     []itemlist.Row
 	selected int
 	focused  bool
 	list     cardlist.Model
@@ -46,7 +46,7 @@ func (m *Model) SetFocused(f bool) {
 
 // SetRows replaces the rows. The selection stays on the same index,
 // clamped into the new list.
-func (m *Model) SetRows(rows []draftlist.Row) {
+func (m *Model) SetRows(rows []itemlist.Row) {
 	if slices.Equal(m.rows, rows) {
 		return
 	}

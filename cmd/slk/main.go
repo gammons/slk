@@ -1651,6 +1651,7 @@ func run() error {
 		if cfg.EffectiveSyncDrafts() {
 			app.SetDraftService(draftService(router))
 		}
+		app.SetTodoService(todoService(router))
 
 		sendTyping := func(channelID string) {
 			wctx := router.Active()
