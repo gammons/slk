@@ -137,6 +137,11 @@ type FrameOutput struct {
 	lastTitle string
 	haveTitle bool
 
+	// scan carries the terminal cursor across flushes so the diff
+	// touch scan knows where a diff that opens with a relative move
+	// is writing. See difftouch.go.
+	scan diffScanner
+
 	// repaintOnScroll is set once a frame with RepaintOnScroll was
 	// taken. From then on every write is checked for moved lines, also
 	// writes no frame plan was applied to.
@@ -221,7 +226,18 @@ func (w *FrameOutput) Write(p []byte) (int, error) {
 	moved := scrollAware && diffMovesLines(sanitized)
 	if haveFrame {
 		force := frame.Force || (frame.RepaintOnScroll && (moved || w.missedMove))
-		plan = w.painter.Plan(frame.Placements, frame.EraseSGR, force)
+		// The diff the renderer is about to write decides which
+		// pixels survive: any write crossing an image's cells erases
+		// them, even when the frame text at those cells is unchanged
+		// and the guard therefore sees nothing. Repaint everything
+		// the diff touches, in this same flush.
+		touched := w.scan.touchedPlacements(sanitized, frame.Placements)
+		plan = w.painter.Plan(markTouchedPlacements(frame.Placements, touched), frame.EraseSGR, force)
+	} else {
+		// Track the cursor even when nothing is painted, so a later
+		// diff that opens with a relative move scans from the right
+		// position.
+		w.scan.touchedPlacements(sanitized, nil)
 	}
 
 	// Forward the real title only when it changed; otherwise the marked
