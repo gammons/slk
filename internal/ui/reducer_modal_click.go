@@ -90,6 +90,13 @@ func (a *App) activeModalClickTarget() (modalClickTarget, bool) {
 		return modalClickTarget{box: &a.marksOverlay, click: &a.marksOverlay, activation: enter}, true
 	case ModeDrafts:
 		return modalClickTarget{box: &a.draftList, click: &a.draftList, activation: enter}, true
+	case ModeSchedule:
+		// Preset clicks select only; Enter is required to send to Slack.
+		target := modalClickTarget{box: &a.schedulePicker}
+		if !a.schedulePicker.custom {
+			target.click = &a.schedulePicker
+		}
+		return target, true
 	case ModeSuppressed:
 		// A click only moves the highlight: removing is a key.
 		return modalClickTarget{box: &a.suppressList, click: &a.suppressList, activation: nil}, true

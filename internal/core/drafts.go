@@ -60,3 +60,9 @@ var ErrDraftHandsOff = errors.New("slack already has a draft here that slk won't
 // reports the save is no longer current: a send or delete for the same
 // conversation ran first. No API call was made.
 var ErrDraftStale = errors.New("draft save no longer current")
+
+// DraftScheduleRefusedError means Slack rejected the scheduled delivery with Code.
+// Other scheduling errors can leave it unknown whether Slack queued the draft.
+type DraftScheduleRefusedError struct{ Code string }
+
+func (e *DraftScheduleRefusedError) Error() string { return e.Code }

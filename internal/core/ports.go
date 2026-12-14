@@ -105,6 +105,9 @@ type DraftService interface {
 	Discard(key DraftKey) error
 	// Delete deletes one draft by id (the Drafts list).
 	Delete(teamID, draftID string) error
+	// Schedule queues text (wire form) separately from the attached draft.
+	// It returns a confirmed schedule or an error; do not retry an uncertain outcome.
+	Schedule(key DraftKey, text string, at time.Time, broadcast bool) (Draft, error)
 }
 
 // ThreadService is the App's interface to Slack's thread surfaces:

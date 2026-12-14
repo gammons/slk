@@ -730,6 +730,7 @@ type App struct {
 	// highlights.
 	draftList      draftlist.Model
 	draftListItems []core.Draft
+	schedulePicker schedulePicker
 
 	// showJumpOverlay is the [marks] show_jump_overlay option: whether
 	// beginning a jump (' ) shows the marks list. Defaults to on; the
@@ -2762,6 +2763,8 @@ func (a *App) closeModal(mode Mode) {
 		a.marksOverlay.Close()
 	case ModeDrafts:
 		a.draftList.Close()
+	case ModeSchedule:
+		a.schedulePicker = schedulePicker{}
 	case ModeSuppressed:
 		a.suppressList.Close()
 	case ModeOpenSlackLink:

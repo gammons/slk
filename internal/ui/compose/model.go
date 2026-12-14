@@ -364,6 +364,9 @@ func (m *Model) Attachments() []core.PendingAttachment {
 	return out
 }
 
+// HasAttachments reports whether the composer holds any pending files.
+func (m *Model) HasAttachments() bool { return len(m.pending) != 0 }
+
 // ClearAttachments removes all pending attachments.
 func (m *Model) ClearAttachments() {
 	if len(m.pending) == 0 {
@@ -1467,7 +1470,7 @@ func (m *Model) ApplyRemoteDraft(teamID, channelID, threadTS, text string) bool 
 }
 
 // ClearSlot empties a conversation's text, visible or not, keeping its
-// attachments. For a draft the user deleted from the Drafts list.
+// attachments.
 func (m *Model) ClearSlot(teamID, channelID, threadTS string) {
 	if channelID == "" {
 		return
@@ -1476,6 +1479,7 @@ func (m *Model) ClearSlot(teamID, channelID, threadTS string) {
 	if key == m.activeKey {
 		m.closePickers()
 		m.input.Reset()
+		m.vim.Reset("")
 		m.input.SetHeight(1)
 		m.dirty()
 		return

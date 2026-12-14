@@ -526,6 +526,24 @@ func draftService(router *workspaceRouter) core.DraftService {
 			defer cancel()
 			return e.Delete(ctx, id)
 		},
+		Schedule: func(k core.DraftKey, text string, at time.Time, broadcast bool) (core.Draft, error) {
+			w := router.ByID(k.TeamID)
+			if w == nil || w.Client == nil {
+				return core.Draft{}, fmt.Errorf("drafts: workspace %q is unavailable", k.TeamID)
+			}
+			ctx, cancel := call()
+			defer cancel()
+			d, err := w.Client.ScheduleDraft(ctx, slackclient.DraftWrite{
+				ChannelID: k.ChannelID, ThreadTS: k.ThreadTS, Text: text,
+			}, at, broadcast)
+			if code := slackclient.DraftRejectionCode(err); code != "" {
+				return core.Draft{}, &core.DraftScheduleRefusedError{Code: code}
+			}
+			if err != nil {
+				return core.Draft{}, err
+			}
+			return coreDraft(k.TeamID, d), nil
+		},
 	})
 }
 

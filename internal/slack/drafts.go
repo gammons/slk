@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/slack-go/slack"
@@ -60,6 +61,7 @@ func (d Draft) Writable() bool {
 type DraftWrite struct {
 	ChannelID string
 	ThreadTS  string
+	Broadcast bool
 	Text      string
 	Edited    time.Time
 }
@@ -145,7 +147,34 @@ func (c *Client) CreateDraft(ctx context.Context, w DraftWrite) (Draft, error) {
 	if err != nil {
 		return Draft{}, err
 	}
-	return c.draftCall(ctx, "drafts.create", form)
+	return c.draftCall(ctx, "drafts.create", draftReason, form)
+}
+
+// ScheduleDraft creates a scheduled message separate from the attached
+// draft. A response that does not confirm the requested schedule is ambiguous.
+func (c *Client) ScheduleDraft(ctx context.Context, w DraftWrite, at time.Time, broadcast bool) (Draft, error) {
+	if strings.TrimSpace(w.ChannelID) == "" || strings.TrimSpace(w.Text) == "" {
+		return Draft{}, errors.New("scheduling needs a destination and draft text")
+	}
+	w.Broadcast = w.ThreadTS != "" && broadcast
+	form, err := createDraftForm(w, newClientMsgID())
+	if err != nil {
+		return Draft{}, err
+	}
+	ts := at.Unix()
+	form.Set("is_from_composer", "true")
+	form.Set("date_scheduled", strconv.FormatInt(ts, 10))
+	d, err := c.draftCall(ctx, "drafts.create", "schedule-draft", form)
+	if err != nil {
+		return Draft{}, err
+	}
+	if strings.TrimSpace(d.ID) != "" && d.DateScheduled != 0 && d.DateScheduled == ts && len(d.Destinations) == 1 && !d.IsSent && !d.IsDeleted {
+		dest := d.Destinations[0]
+		if dest.ChannelID == w.ChannelID && dest.ThreadTS == w.ThreadTS && dest.Broadcast == w.Broadcast {
+			return d, nil
+		}
+	}
+	return Draft{}, errors.New("Slack did not confirm a matching scheduled draft")
 }
 
 // UpdateDraft replaces draftID's text with w's.
@@ -154,7 +183,7 @@ func (c *Client) UpdateDraft(ctx context.Context, draftID string, w DraftWrite) 
 	if err != nil {
 		return Draft{}, err
 	}
-	return c.draftCall(ctx, "drafts.update", form)
+	return c.draftCall(ctx, "drafts.update", draftReason, form)
 }
 
 // DeleteDraft deletes draftID. Not captured; the shape is the one
@@ -164,26 +193,29 @@ func (c *Client) DeleteDraft(ctx context.Context, draftID string) error {
 		"draft_id":               {draftID},
 		"client_last_updated_ts": {strconv.FormatInt(time.Now().UnixMilli(), 10)},
 	}
-	_, err := c.draftCall(ctx, "drafts.delete", form)
+	_, err := c.draftCall(ctx, "drafts.delete", draftReason, form)
 	return err
 }
 
-func (c *Client) draftCall(ctx context.Context, method string, form url.Values) (Draft, error) {
-	ctx = slackhttp.WithReason(ctx, draftReason)
+func (c *Client) draftCall(ctx context.Context, method, reason string, form url.Values) (Draft, error) {
+	ctx = slackhttp.WithReason(ctx, reason)
 	debuglog.General("%s: draft_id=%s", method, form.Get("draft_id"))
 	raw, err := c.postForm(ctx, method, form)
 	if err != nil {
 		return Draft{}, err
 	}
 	var resp struct {
-		OK    bool   `json:"ok"`
+		OK    *bool  `json:"ok"`
 		Error string `json:"error"`
 		Draft Draft  `json:"draft"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return Draft{}, fmt.Errorf("parsing %s: %w (body=%s)", method, err, truncateForLog(raw))
+		return Draft{}, fmt.Errorf("parsing %s: %w", method, err)
 	}
-	if !resp.OK {
+	if resp.OK == nil {
+		return Draft{}, fmt.Errorf("%s: response is missing ok", method)
+	}
+	if !*resp.OK {
 		debuglog.General("%s: rejected error=%s", method, resp.Error)
 		return Draft{}, &DraftRejectedError{Method: method, Code: resp.Error}
 	}
@@ -200,7 +232,7 @@ func draftForm(w DraftWrite) (url.Values, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encoding draft blocks: %w", err)
 	}
-	dest, err := draftDestinations(w.ChannelID, w.ThreadTS)
+	dest, err := draftDestinations(w.ChannelID, w.ThreadTS, w.Broadcast)
 	if err != nil {
 		return nil, err
 	}
@@ -233,8 +265,8 @@ func updateDraftForm(draftID string, w DraftWrite) (url.Values, error) {
 }
 
 // draftDestinations is the one-destination list, with thread_ts and
-// broadcast:false for a thread, in drafts.list's key order.
-func draftDestinations(channelID, threadTS string) (string, error) {
+// broadcast for a thread, in drafts.list's key order.
+func draftDestinations(channelID, threadTS string, broadcast bool) (string, error) {
 	if threadTS == "" {
 		return marshalUnescaped([]struct {
 			ChannelID string `json:"channel_id"`
@@ -244,7 +276,7 @@ func draftDestinations(channelID, threadTS string) (string, error) {
 		ChannelID string `json:"channel_id"`
 		ThreadTS  string `json:"thread_ts"`
 		Broadcast bool   `json:"broadcast"`
-	}{{channelID, threadTS, false}})
+	}{{channelID, threadTS, broadcast}})
 }
 
 // parseMillis reads a unix-millisecond client_last_updated_ts.

@@ -92,6 +92,12 @@ type (
 		res  core.DraftSaveResult
 		err  error
 	}
+	draftScheduledMsg struct {
+		key   core.DraftKey
+		text  string
+		draft core.Draft
+		err   error
+	}
 	draftDeleteConfirmedMsg struct {
 		teamID string
 		draft  core.Draft
@@ -134,6 +140,8 @@ type draftSync struct {
 	// saw it: the debounce, and the edit time sent to Slack.
 	observed map[core.DraftKey]draftObserved
 	inflight map[core.DraftKey]string
+	// scheduling blocks duplicate schedules and ordinary sends for a slot.
+	scheduling map[core.DraftKey]bool
 	// wire holds the last translation made for a slot while its own
 	// workspace was active, so a slot of a workspace that is not
 	// active right now can still be saved correctly (see draftWire).
@@ -219,6 +227,7 @@ func newDraftSync() *draftSync {
 		synced:          map[core.DraftKey]string{},
 		observed:        map[core.DraftKey]draftObserved{},
 		inflight:        map[core.DraftKey]string{},
+		scheduling:      map[core.DraftKey]bool{},
 		wire:            map[core.DraftKey]draftWireEntry{},
 		gen:             map[core.DraftKey]*atomic.Uint64{},
 		retry:           map[core.DraftKey]draftRetry{},
@@ -266,7 +275,7 @@ func (a *App) eachDraftSlot(fn func(key core.DraftKey, text string, visible bool
 	for _, s := range append(a.compose.Slots(), a.threadCompose.Slots()...) {
 		key := core.DraftKey{TeamID: s.TeamID, ChannelID: s.ChannelID, ThreadTS: s.ThreadTS}
 		text := s.Text
-		if s.Visible && a.editing.IsActive() && (s.ThreadTS != "") == (a.editing.Panel() == PanelThread) {
+		if a.draftStashed(s.ThreadTS, s.Visible) {
 			text = a.editing.StashedDraft()
 		}
 		seen[key] = true
@@ -284,6 +293,10 @@ func (a *App) eachDraftSlot(fn func(key core.DraftKey, text string, visible bool
 			fn(key, "", false)
 		}
 	}
+}
+
+func (a *App) draftStashed(threadTS string, visible bool) bool {
+	return visible && a.editing.IsActive() && (threadTS != "") == (a.editing.Panel() == PanelThread)
 }
 
 // syncable reports a slot the comparison (syncDrafts) and the quit
@@ -626,7 +639,7 @@ func (a *App) restoreRemoteDraft(dr core.Draft) {
 	if draftText(cur) != d.synced[key] {
 		return // typed since: slk's text wins and is saved by the tick
 	}
-	if visible && a.editing.IsActive() && (key.ThreadTS != "") == (a.editing.Panel() == PanelThread) {
+	if a.draftStashed(key.ThreadTS, visible) {
 		return
 	}
 	if draftText(cur) == text || c.ApplyRemoteDraft(key.TeamID, key.ChannelID, key.ThreadTS, text) {
@@ -686,15 +699,16 @@ func sortDrafts(ds []core.Draft) []core.Draft {
 	return out
 }
 
-// upsertRow puts a saved writable draft into its workspace's rows,
-// replacing the conversation's previous one.
+// upsertRow replaces a draft by ID. A new writable draft also replaces
+// the conversation's previous writable draft; a schedule leaves it alone.
 func (d *draftSync) upsertRow(dr core.Draft) {
 	if dr.ID == "" {
 		return
 	}
 	rows := d.rows[dr.Key.TeamID]
+	writable := dr.Writable()
 	rows = slices.DeleteFunc(slices.Clone(rows), func(r core.Draft) bool {
-		return r.ID == dr.ID || (r.Writable() && r.Key == dr.Key)
+		return r.ID == dr.ID || (writable && r.Key == dr.Key && r.Writable())
 	})
 	d.rows[dr.Key.TeamID] = sortDrafts(append(rows, dr))
 }
