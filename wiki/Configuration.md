@@ -155,8 +155,9 @@ mention_pills = false   # true: "↑/↓ Unread mentions" pills while a mentione
                         # channel is scrolled out of view (click to reach it)
 
 [cache]
-message_retention_days = 30
-max_db_size_mb = 500
+message_retention_days = 30   # not implemented: cached messages are never
+                              # pruned by age
+max_db_size_mb = 500          # not implemented: cache.db has no size limit
 max_image_cache_mb = 200
 identity_ttl_days = 7   # refetch a cached user/bot name and avatar this many
                         # days after it was resolved; 0 = never refresh
