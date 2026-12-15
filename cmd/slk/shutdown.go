@@ -14,6 +14,9 @@ type pendingSaver interface {
 	// SavePendingTheme saves a theme a cycle applied but, waiting for
 	// the pause after the last press, has not saved yet.
 	SavePendingTheme()
+	// FinishPendingSchedules applies schedule results still in flight so
+	// the quit flush does not save text Slack already queued.
+	FinishPendingSchedules(ctx context.Context)
 	// UnsyncedDrafts reports drafts typed since the last sync, saved
 	// before the connections close.
 	UnsyncedDrafts() []core.DraftChange
@@ -32,6 +35,7 @@ func shutdown(app pendingSaver, router *workspaceRouter) {
 	// flight for the same conversation (bounded by draftTimeout) cannot
 	// make this flush outlive its own 2s budget.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	app.FinishPendingSchedules(ctx)
 	flushDrafts(ctx, router, app.UnsyncedDrafts())
 	cancel()
 

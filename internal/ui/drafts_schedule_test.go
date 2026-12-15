@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -674,5 +675,58 @@ func TestScheduleLostUpdateKeepsAmbiguousRevisionInDraftsOnly(t *testing.T) {
 	a.Update(a.loadDraftsCmd("T1")())
 	if got := a.compose.Value(); got != "edited elsewhere" {
 		t.Fatalf("held back a distinct revision: %q", got)
+	}
+}
+
+// Quit can be confirmed while Schedule is still in flight, so the result
+// never reaches reduceDraftScheduled. Shutdown has to apply it before the
+// flush, or the attached copy is saved again and comes back next launch.
+func TestQuitAppliesScheduleStillInFlight(t *testing.T) {
+	a := scheduleTestApp(t)
+	key := core.DraftKey{TeamID: "T1", ChannelID: "C1"}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	a.setDraftServiceForTest(core.DraftServiceFuncs{
+		Schedule: func(k core.DraftKey, text string, at time.Time, _ bool) (core.Draft, error) {
+			close(started)
+			<-release
+			return core.Draft{ID: "DrScheduled", Key: k, Text: text, Scheduled: at, Saved: true}, nil
+		},
+		Save: func(core.DraftKey, string, time.Time, func() bool) (core.DraftSaveResult, error) {
+			t.Error("quit saved text Slack was already queueing")
+			return core.DraftSaveResult{}, nil
+		},
+	})
+	a.Update(draftsLoadedMsg{teamID: "T1", drafts: []core.Draft{{
+		ID: "DrAttached", Key: key, Text: "hello", Revision: "1.000000",
+	}}})
+	if a.compose.Value() != "hello" {
+		t.Fatalf("attached draft did not restore: %q", a.compose.Value())
+	}
+	cmd := submitSchedulePrompt(a, "schedule "+scheduleTimeArg)
+	if cmd == nil {
+		t.Fatal("expected a schedule request")
+	}
+	go func() { cmd() }()
+	<-started
+	if changes := a.UnsyncedDrafts(); len(changes) != 0 {
+		t.Fatalf("in-flight schedule was queued for a second save: %+v", changes)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		a.FinishPendingSchedules(ctx)
+		close(done)
+	}()
+	release <- struct{}{}
+	<-done
+	if a.compose.Value() != "" {
+		t.Fatalf("confirmed schedule left %q in the composer", a.compose.Value())
+	}
+	changes := a.UnsyncedDrafts()
+	if len(changes) != 1 || changes[0].Key != key || changes[0].Text != "" || changes[0].Cleanup == nil ||
+		changes[0].Cleanup.ScheduledID != "DrScheduled" || changes[0].Cleanup.ObservedID != "DrAttached" {
+		t.Fatalf("quit flush = %+v, want cleanup of the attached copy", changes)
 	}
 }

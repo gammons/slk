@@ -16,8 +16,9 @@ type recordingSaver struct {
 	drafts []core.DraftChange
 }
 
-func (r *recordingSaver) SavePendingTheme()                  { r.saves++ }
-func (r *recordingSaver) UnsyncedDrafts() []core.DraftChange { return r.drafts }
+func (r *recordingSaver) SavePendingTheme()                      { r.saves++ }
+func (r *recordingSaver) FinishPendingSchedules(context.Context) {}
+func (r *recordingSaver) UnsyncedDrafts() []core.DraftChange     { return r.drafts }
 
 // TestShutdown_SavesPendingTheme pins the exit flush: a theme cycle
 // saves only after a pause, so shutdown must save one still pending.

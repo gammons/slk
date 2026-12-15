@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"time"
@@ -9,6 +10,14 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 )
+
+// scheduleFlight is one Schedule call whose result has not been applied.
+// done is buffered so the command can publish the result and return even
+// when shutdown is not waiting yet.
+type scheduleFlight struct {
+	text string
+	done chan draftScheduledMsg
+}
 
 const (
 	scheduleUsage      = "Usage: :schedule <RFC3339 time>"
@@ -99,25 +108,58 @@ func (a *App) queueSchedule(at time.Time, expected *draftScheduleTarget) (tea.Cm
 	wire := a.composerFor(key.ThreadTS).TranslateMentionsForSend(text)
 	svc := a.draftSvc
 	a.drafts.scheduling[key] = true
+	done := make(chan draftScheduledMsg, 1)
+	a.drafts.flights[key] = scheduleFlight{text: text, done: done}
 	return func() tea.Msg {
 		dr, err := svc.Schedule(key, wire, at, broadcast)
 		if err == nil && dr.Text == "" {
 			dr.Text = wire
 		}
-		return draftScheduledMsg{key: key, text: text, draft: dr, err: err}
+		msg := draftScheduledMsg{key: key, text: text, draft: dr, err: err}
+		done <- msg
+		return msg
 	}, ""
 }
 
+// FinishPendingSchedules applies schedule results that finished after the
+// UI stopped, before the quit flush. A confirmed schedule then clears its
+// composer text and leaves cleanup for UnsyncedDrafts, instead of the
+// flush saving that text a second time.
+func (a *App) FinishPendingSchedules(ctx context.Context) {
+	if a == nil || a.drafts == nil {
+		return
+	}
+	for key, flight := range a.drafts.flights {
+		select {
+		case msg := <-flight.done:
+			delete(a.drafts.flights, key)
+			a.applyDraftScheduled(msg)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 func (a *App) reduceDraftScheduled(m draftScheduledMsg) tea.Cmd {
-	delete(a.drafts.scheduling, m.key)
-	if m.err != nil {
+	delete(a.drafts.flights, m.key)
+	if !a.applyDraftScheduled(m) {
 		var refused *core.DraftScheduleRefusedError
 		if errors.As(m.err, &refused) {
 			return toastWithClear(a, "Slack refused scheduling: "+refused.Code, 4*time.Second)
 		}
 		return toastWithClear(a, "Could not confirm scheduling; check Drafts before retrying", 5*time.Second)
 	}
+	when := m.draft.Scheduled.Local().Format("Jan 2 " + scheduleClockLayout() + " MST (UTC-07:00)")
+	return tea.Batch(a.loadDraftsCmd(m.key.TeamID), toastWithClear(a, "Scheduled for "+when, 4*time.Second))
+}
 
+// applyDraftScheduled records a schedule result. It reports false when
+// Slack did not confirm the schedule, leaving the composer text in place.
+func (a *App) applyDraftScheduled(m draftScheduledMsg) bool {
+	delete(a.drafts.scheduling, m.key)
+	if m.err != nil {
+		return false
+	}
 	k := m.key
 	c := a.composerFor(k.ThreadTS)
 	if text, visible := c.SlotText(k.TeamID, k.ChannelID, k.ThreadTS); text == m.text && !a.draftStashed(k.ThreadTS, visible) {
@@ -133,8 +175,7 @@ func (a *App) reduceDraftScheduled(m draftScheduledMsg) tea.Cmd {
 	if k.TeamID == a.activeTeamID {
 		a.draftRowsChanged()
 	}
-	when := m.draft.Scheduled.Local().Format("Jan 2 " + scheduleClockLayout() + " MST (UTC-07:00)")
-	return tea.Batch(a.loadDraftsCmd(k.TeamID), toastWithClear(a, "Scheduled for "+when, 4*time.Second))
+	return true
 }
 
 func (d *draftSync) beginScheduledCleanup(key core.DraftKey, scheduled core.Draft) {

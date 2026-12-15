@@ -157,6 +157,11 @@ type draftSync struct {
 	inflight map[core.DraftKey]string
 	// scheduling blocks duplicate schedules and ordinary sends for a slot.
 	scheduling map[core.DraftKey]bool
+	// flights are schedules Slack has been asked for and whose result the
+	// UI has not applied yet. Shutdown waits on them so a quit cannot
+	// save the queued text again. The command goroutine only sends on
+	// done; the map itself stays on the Update goroutine until shutdown.
+	flights map[core.DraftKey]scheduleFlight
 	// cleanup keeps cleared scheduled slots from restoring their old autosave
 	// until the engine confirms it is gone, even after leaving the slot.
 	cleanup map[core.DraftKey]scheduledCleanup
@@ -247,6 +252,7 @@ func newDraftSync() *draftSync {
 		observed:        map[core.DraftKey]draftObserved{},
 		inflight:        map[core.DraftKey]string{},
 		scheduling:      map[core.DraftKey]bool{},
+		flights:         map[core.DraftKey]scheduleFlight{},
 		cleanup:         map[core.DraftKey]scheduledCleanup{},
 		wire:            map[core.DraftKey]draftWireEntry{},
 		gen:             map[core.DraftKey]*atomic.Uint64{},
@@ -486,6 +492,11 @@ func (a *App) UnsyncedDrafts() []core.DraftChange {
 	a.eachDraftSlot(func(key core.DraftKey, text string, _ bool) {
 		inflight, busy := d.inflight[key]
 		cleanup, cleaning := d.cleanup[key]
+		if flight, pending := d.flights[key]; pending && !cleaning && text == flight.text {
+			// Slack may already have queued this text. Saving it again
+			// would leave a second copy to send.
+			return
+		}
 		unsynced := text != d.synced[key] || (busy && inflight != text) || d.unknown[key]
 		if !cleaning && (!d.syncable(key) || !unsynced) {
 			return
