@@ -178,3 +178,26 @@ func TestSetItemsWhileOpenKeepsTheHighlightedTheme(t *testing.T) {
 		t.Errorf("after SetItems: enter picked %v, want Dracula", result)
 	}
 }
+
+func TestHighlightSelectsNamedTheme(t *testing.T) {
+	m := New()
+	m.SetItems([]string{"Dark", "Light", "Dracula"})
+	m.Open()
+	m.Highlight("dracula") // case-insensitive, as Neighbor matches
+	result := m.HandleKey("enter")
+	if result == nil || result.Name != "Dracula" {
+		t.Errorf("expected Dracula after Highlight, got %v", result)
+	}
+}
+
+func TestHighlightUnknownKeepsSelection(t *testing.T) {
+	m := New()
+	m.SetItems([]string{"Dark", "Light", "Dracula"})
+	m.Open()
+	m.HandleKey("down")
+	m.Highlight("Nord")
+	result := m.HandleKey("enter")
+	if result == nil || result.Name != "Light" {
+		t.Errorf("expected Light (selection kept), got %v", result)
+	}
+}

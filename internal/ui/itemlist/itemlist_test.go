@@ -1,4 +1,4 @@
-package draftlist
+package itemlist
 
 import (
 	"strings"
@@ -15,7 +15,7 @@ func rows() []Row {
 }
 
 func TestHandleKey(t *testing.T) {
-	m := New()
+	m := New("Drafts", "No drafts", "")
 	m.SetRows(rows())
 	m.Open()
 	if act, _ := m.HandleKey("j"); act != None {
@@ -35,7 +35,7 @@ func TestHandleKey(t *testing.T) {
 }
 
 func TestHandleKey_EmptyListActsOnNothing(t *testing.T) {
-	m := New()
+	m := New("Drafts", "No drafts", "")
 	m.Open()
 	for _, k := range []string{"enter", "d"} {
 		if act, _ := m.HandleKey(k); act != None {
@@ -45,7 +45,7 @@ func TestHandleKey_EmptyListActsOnNothing(t *testing.T) {
 }
 
 func TestView(t *testing.T) {
-	m := New()
+	m := New("Drafts", "No drafts", "")
 	m.SetRows(rows())
 	m.Open()
 	v := ansi.Strip(m.View(100, 30))

@@ -265,6 +265,8 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 		a.workspaceDomains[m.TeamID] = m.Domain
 	}
 	a.permalinkDomains[m.TeamID] = append([]string(nil), m.PermalinkDomains...)
+	a.workspaceEnterprise[m.TeamID] = m.EnterpriseID
+	a.workspaceGridMember[m.TeamID] = m.GridMember
 	var batch []tea.Cmd
 	// Only the workspace flagged InitialActive auto-claims active
 	// state. main.go computes this deterministically
@@ -274,6 +276,7 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 	// is a defensive one-shot guard against any future bug that
 	// delivers InitialActive=true twice.
 	if m.InitialActive && a.bootstrap.ClaimInitialActive() {
+		a.invalidateTodos()
 		a.view = ViewChannels
 		a.sidebar.ClearActiveView()
 		a.threadsView.SetSummaries(nil)
@@ -418,6 +421,8 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 		a.workspaceDomains[m.TeamID] = m.Domain
 	}
 	a.permalinkDomains[m.TeamID] = append([]string(nil), m.PermalinkDomains...)
+	a.workspaceEnterprise[m.TeamID] = m.EnterpriseID
+	a.workspaceGridMember[m.TeamID] = m.GridMember
 	// Remember which channel we were on in the workspace we're
 	// leaving so that switching back lands the user on the same
 	// channel rather than always snapping to the sidebar's first
@@ -481,6 +486,7 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	// three-tier dispatch. For empty workspaces (no Channels) the
 	// pane's empty state is confirmed in the else branch below.
 	a.resetActionPrompts()
+	a.invalidateTodos()
 	a.closeChannelInfo()
 	a.SetMode(ModeNormal)
 	a.compose.Blur()

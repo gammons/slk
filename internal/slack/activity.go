@@ -12,6 +12,7 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/debuglog"
+	"github.com/gammons/slk/internal/ids"
 )
 
 // activityFeedTypes is the full set of activity item types slk requests
@@ -293,9 +294,11 @@ type rawChannelMessages struct {
 }
 
 type rawListedMessage struct {
-	TS   string `json:"ts"`
-	User string `json:"user"`
-	Text string `json:"text"`
+	TS       string `json:"ts"`
+	User     string `json:"user"`
+	Text     string `json:"text"`
+	ThreadTS string `json:"thread_ts"`
+	Subtype  string `json:"subtype"`
 }
 
 type messageIDsGroup struct {
@@ -430,7 +433,12 @@ func parseActivityMessages(body []byte) (map[string]ActivityMessage, error) {
 			if msg.TS == "" {
 				continue
 			}
-			out[core.ActivityMsgKey(ch, msg.TS)] = ActivityMessage{Text: msg.Text, UserID: msg.User}
+			out[core.ActivityMsgKey(ch, msg.TS)] = ActivityMessage{
+				Text:     msg.Text,
+				UserID:   msg.User,
+				ThreadTS: ids.ThreadTS(msg.ThreadTS),
+				Deleted:  msg.Subtype == "tombstone" || msg.Subtype == "message_deleted",
+			}
 		}
 	}
 	return out, nil

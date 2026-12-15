@@ -12,8 +12,8 @@ import (
 	"github.com/gammons/slk/internal/bubbles/linkpicker"
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/core/blocks"
-	"github.com/gammons/slk/internal/ui/draftlist"
 	"github.com/gammons/slk/internal/ui/help"
+	"github.com/gammons/slk/internal/ui/itemlist"
 	"github.com/gammons/slk/internal/ui/marks"
 	"github.com/gammons/slk/internal/ui/mentionpicker"
 	"github.com/gammons/slk/internal/ui/newmessagepicker"
@@ -340,13 +340,26 @@ func dialogGoldens() []dialogGolden {
 		{
 			name: "dialog_drafts", want: "Drafts", shown: draftsShown,
 			open: func(t *testing.T, a *App) {
-				a.draftList.SetRows([]draftlist.Row{
+				a.draftList.SetRows([]itemlist.Row{
 					{Destination: "#general", Age: "5m", Preview: "hello there"},
 					{Destination: "#ops › thread", Age: "2h", Marker: "scheduled Dec 1 9:00 AM", Preview: "deploy at nine"},
 					{Destination: "(no recipient)", Age: "Jan 2", Marker: "saved", Preview: "an idea for later"},
 				})
 				a.draftList.Open()
 				a.SetMode(ModeDrafts)
+			},
+		},
+		{
+			name: "dialog_todos", want: "Slack to-dos", shown: func(a *App) bool { return a.todos.list.IsVisible() },
+			open: func(t *testing.T, a *App) {
+				a.activeTeamID = "T1"
+				a.SetTodoService(core.NewTodoService(core.TodoServiceFuncs{List: func(string) ([]core.TodoItem, error) {
+					return []core.TodoItem{
+						{Ref: core.TodoRef{ChannelID: "C1", MessageTS: todoParentTS}, Text: "Check the release checklist", Found: true},
+						{Ref: core.TodoRef{ChannelID: "C2", MessageTS: todoReplyTS}, Completed: true},
+					}, nil
+				}}))
+				feed(t, a, todoPrompt(a, "todos"), 0)
 			},
 		},
 		{

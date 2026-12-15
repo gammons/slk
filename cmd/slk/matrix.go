@@ -170,6 +170,7 @@ func runMatrix() error {
 	// Before the first Apply: every Apply reads it, theme switches too.
 	styles.SetTransparentBackground(cfg.Appearance.TransparentBackground)
 	styles.Apply(cfg.Appearance.Theme, cfg.Theme)
+	imgpkg.SetEncodeBackground(styles.ThemeBackground())
 	styles.ApplyCompact(cfg.Appearance.Compact)
 	// The date-token clock follows timestamp_format, like message stamps.
 	messages.SetDateTokenTimeLayout(cfg.Appearance.TimestampFormat)
@@ -213,7 +214,7 @@ func runMatrix() error {
 	// Themes are not saved per space yet: a switch lasts the session.
 	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(int) {}))
 	avatars := setupMatrixAvatars(app, b, images.fetcher, images.proto)
-	b.Wire(app)
+	installServices(app, b.Services())
 
 	me := b.UserID()
 	_, server, _ := me.Parse()

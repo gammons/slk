@@ -11,6 +11,7 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ids"
+	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
@@ -751,5 +752,51 @@ func TestCompletePendingNav_OffBufferTriggersFetchAround(t *testing.T) {
 	}
 	if app.pendingLinkNav != nil {
 		t.Fatal("pendingLinkNav not cleared")
+	}
+}
+
+// The grid's org domain also names conversations the member workspace
+// cannot see, such as an org-owned DM. Those must still switch to the
+// org workspace, which can open them, instead of failing in the member.
+func TestTeamForPermalink_GridOrgDomain_OrgOnlyChannelSwitchesToOrg(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.Update(WorkspaceReadyMsg{TeamID: "T1", EnterpriseID: "E1", GridMember: true})
+	app.Update(WorkspaceReadyMsg{TeamID: "TORG", Domain: "grid.enterprise", EnterpriseID: "E1"})
+	pl := slackurl.Permalink{Subdomain: "grid.enterprise", ChannelID: "DORGONLY"}
+	if got, ok := app.teamForPermalink(pl); !ok || got != "TORG" {
+		t.Fatalf("teamForPermalink = %q, %v; want the org workspace TORG for a channel the member does not know", got, ok)
+	}
+}
+
+// On an Enterprise Grid every workspace's links carry the org's domain,
+// so a link clicked in a member workspace names a domain that belongs to
+// the org workspace. The channel lives in the member workspace the user
+// is reading, so the click must stay there instead of switching to the
+// org (where the channel is unknown) or opening a browser.
+func TestOpenLink_GridOrgDomain_StaysInMemberWorkspace(t *testing.T) {
+	app, opened := linkTestApp(t)
+	app.Update(WorkspaceReadyMsg{TeamID: "T1", EnterpriseID: "E1", GridMember: true})
+	app.Update(WorkspaceReadyMsg{TeamID: "TORG", Domain: "grid.enterprise", EnterpriseID: "E1"})
+	if got, ok := app.teamForPermalink(slackurl.Permalink{Subdomain: "grid.enterprise", ChannelID: "C054JFCBN69"}); !ok || got != "T1" {
+		t.Fatalf("teamForPermalink = %q, %v; want the active member workspace T1", got, ok)
+	}
+
+	url := "https://grid.enterprise.slack.com/archives/C054JFCBN69/p1779284733270139"
+	_, cmd := app.Update(OpenLinkMsg{URL: url})
+	msgs := drainCmd(cmd)
+	var sel *ChannelSelectedMsg
+	for _, m := range msgs {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			sel = &cs
+		}
+	}
+	if sel == nil {
+		t.Fatalf("no ChannelSelectedMsg in %#v", msgs)
+	}
+	if sel.ID != "C054JFCBN69" || sel.TeamID != "T1" {
+		t.Errorf("ChannelSelectedMsg = %+v, want the channel in the active workspace", sel)
+	}
+	if *opened != "" {
+		t.Errorf("browser opened %q", *opened)
 	}
 }
