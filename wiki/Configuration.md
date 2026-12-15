@@ -131,7 +131,9 @@ show_unread_in_collapsed = false  # true: a collapsed section still lists its
                                   # unread channels (and the open one)
 enter_keeps_focus = false   # true: Enter opens a conversation (or Threads,
                             # Drafts, Activity, or a workspace in the rail) but keeps
-                            # focus in the list, to skim with j/k; l moves on
+                            # focus in the list, to skim with j/k; l moves on.
+                            # Enter on a message opens its thread and keeps focus on
+                            # the messages, when the thread fits beside them
 
 [compose]
 editor = "nvim"   # Ctrl+E editor, used when $VISUAL and $EDITOR are unset
