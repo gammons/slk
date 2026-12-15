@@ -560,3 +560,21 @@ func themeVersionProbe(a *App) themeVersions {
 		messages: a.messagepane.Version(),
 	}
 }
+
+// TestCtrlYHighlightsAppliedTheme pins that ctrl+y opens the per-workspace
+// picker on the theme already applied, not on the first row: Dark is row 2
+// of themeSwitcherItems, so Enter right after opening must commit Dark.
+func TestCtrlYHighlightsAppliedTheme(t *testing.T) {
+	pinRenderGlobals(t) // applies dark
+	a := newTestApp(t, activeTeamOpts()...)
+	a.SetThemeItems(themeSwitcherItems())
+
+	_ = dispatchModeKey(a, keyMod('y', tea.ModCtrl))
+	if a.mode != ModeThemeSwitcher {
+		t.Fatalf("mode = %v, want ModeThemeSwitcher", a.mode)
+	}
+	r := a.themeSwitcher.HandleKey("enter")
+	if r == nil || r.Name != "Dark" {
+		t.Errorf("enter on open committed %v, want the applied theme Dark", r)
+	}
+}

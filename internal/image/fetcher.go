@@ -292,7 +292,15 @@ func (f *Fetcher) Prerendered(key string, cellTarget image.Point, proto Protocol
 }
 
 func prerenderKey(key string, cellTarget image.Point, proto Protocol) string {
-	return fmt.Sprintf("%s|%dx%d|%d", key, cellTarget.X, cellTarget.Y, proto)
+	return prerenderKeyAt(key, cellTarget, proto, EncodeBackgroundVersion())
+}
+
+// prerenderKeyAt is prerenderKey with the encode background version the
+// pixels were actually composited against. maybePrerender captures it
+// before encoding so a theme switch mid-render cannot file old-coloured
+// pixels under the new theme's key.
+func prerenderKeyAt(key string, cellTarget image.Point, proto Protocol, bg uint64) string {
+	return fmt.Sprintf("%s|%dx%d|%d|bg%d", key, cellTarget.X, cellTarget.Y, proto, bg)
 }
 
 // Fetch returns the decoded image, downloading and caching if needed.
@@ -448,6 +456,7 @@ func (f *Fetcher) maybePrerender(key string, img image.Image, cellT image.Point)
 		return // not configured yet
 	}
 
+	bg := EncodeBackgroundVersion()
 	var r Render
 	switch proto {
 	case ProtoKitty:
@@ -460,7 +469,14 @@ func (f *Fetcher) maybePrerender(key string, img image.Image, cellT image.Point)
 	default:
 		r = RenderImage(proto, img, cellT)
 	}
-	m.Store(prerenderKey(key, cellT, proto), r)
+	// The encoders read the compositing background. If a theme switch
+	// changed it while this render was being encoded, the pixels match
+	// the old colour; storing them under the new theme's key would serve
+	// them to the new theme. Drop the result instead.
+	if EncodeBackgroundVersion() != bg {
+		return
+	}
+	m.Store(prerenderKeyAt(key, cellT, proto, bg), r)
 }
 
 // download fetches url and returns its body bytes + Content-Type.

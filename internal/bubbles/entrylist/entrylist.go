@@ -44,12 +44,31 @@ type Entry struct {
 	// ColOffset is the number of display columns of entry chrome (the
 	// "▌" border) before the content Plain mirrors.
 	ColOffset int
+	// ContentCol is the number of display columns at the left of every
+	// Plain row that hold no text: a message's avatar gutter. Copying a
+	// selection starts each row at ContentCol, so the copied text omits
+	// the gutter and starts at the message content. Zero for entries
+	// without one (dividers, rows rendered without an avatar).
+	ContentCol int
 	// Trail is the number of trailing rows that belong to the entry but
 	// are not scrolled into view when the cursor lands on it (the channel
 	// pane's spacer row).
 	Trail int
 	// Hits are clickable rectangles, relative to Lines.
 	Hits []Hit
+	// ImageText names the text form of image cells, in row-major order.
+	// A copied selection shows an image's text (":name:", a glyph) in
+	// place of its blank cells.
+	ImageText []ImageTextSpan
+}
+
+// ImageTextSpan is one image cell run with a known text form: a copied
+// selection covering any of its Cells columns on Row shows Text.
+type ImageTextSpan struct {
+	Row   int
+	Col   int
+	Cells int
+	Text  string
 }
 
 // HitKind says what a clickable rectangle is.

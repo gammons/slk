@@ -9,11 +9,11 @@
 | `j` / `k`, `Enter` | Normal (workspace rail) | Move the rail cursor; switch to that workspace |
 | `Space` | Normal (sidebar) | Toggle the selected section header (collapse/expand) |
 | Click | Normal (sidebar) | The `Find a DM...` box above Direct Messages opens the workspace people search; the `⇅` / `A-Z` control on the Direct Messages header changes its order |
-| `Enter` | Normal (message) | Open thread |
+| `Enter` | Normal (message) | Open thread (focus moves to the thread; `[sidebar] enter_keeps_focus = true` keeps it on the messages when the thread fits beside them) |
 | `i` | Normal | Enter insert mode |
 | `Esc` | Insert / Command | Return to normal mode |
 | `:` | Normal | Command prompt (`:ws`, `:marks`, `:sp`, … — see [[Commands]]) |
-| `?` / `:help` | Normal | Show every keybinding and `:` command; `/` filters the list |
+| `?` / `:help` | Normal | Show every keybinding and `:` command; `/` filters the list; `s` sorts it by key, and `/` then searches the key column only |
 | `:version` | Normal | Show the running build's version and commit (`slk --version` also prints the build date) |
 | `Tab` / `Shift+Tab` | Command | Complete the command name; press again to cycle through the matches, which the status bar lists beside the prompt |
 | `Enter` | Insert | Send message (`[compose] stay_in_insert_after_send = true` keeps insert mode for the next one, except after sending an attachment, which returns to normal mode while it uploads) |
@@ -79,6 +79,7 @@
 | `Y` / `C` | Normal (message) | Copy message permalink |
 | `H` / `:huddle` | Normal | Copy the huddle link of the conversation on screen (channels, DMs, group DMs; the focused thread pane, or the highlighted Threads/Activity row, names the channel) |
 | `F` | Normal (message / thread) | Forward selected message using the channel finder; Enter sends, Esc cancels |
+| `>` | Normal (message / thread) | Quote the selected message into the focused composer, above any draft, and start typing |
 | `O` / `v` | Normal (message) | Open full-screen image preview. An image Slack made no thumbnail for (SVG) is downloaded and opened in the system viewer instead |
 | `I` | Normal (message) | Load images on the selected message that `image_loading` held back: shows the hosts it would contact, then `y` loads them, `a` trusts those hosts for the session |
 | `/` | Link / file list (`o` / `d` on a message with several) | Filter the list by label or URL; `↑`/`↓` move, Enter picks the highlighted row, Esc clears the filter (Esc or `q` with no filter closes the list) |

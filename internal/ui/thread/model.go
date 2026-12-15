@@ -1262,6 +1262,8 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 		}
 	}
 	parentPlain := messages.PlainLines(parentContent)
+	parentImageText := messages.ImageTextSpans(parentContent, width, len(parentPlain),
+		parentRendered.ContentCol, parentRendered.EmojiImages > 0, parentRendered.SixelRows)
 	// Selection border for the parent row mirrors the per-reply
 	// cache-build treatment (borderSelect / borderInvis below): thick
 	// left border + tint when the cursor sits on the parent, invisible
@@ -1312,10 +1314,12 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 		Selectable: true,
 		Lines:      append(strings.Split(parentContent, "\n"), parentSeparator),
 		ColOffset:  1,
+		ContentCol: parentRendered.ContentCol,
 	}
 	if m.parent.TS != "" {
 		// A parent without a ts cannot be clicked or text-selected.
 		parent.Plain = parentPlain
+		parent.ImageText = parentImageText
 		for _, h := range parentRendered.Hits {
 			if h.Kind == entrylist.HitImage || h.Kind == entrylist.HitFile || h.Kind == entrylist.HitButton {
 				parent.Hits = append(parent.Hits, h)
@@ -1414,6 +1418,8 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 				Selectable: true,
 				Lines:      w.Lines,
 				Plain:      w.Plain,
+				ContentCol: w.ContentCol,
+				ImageText:  w.ImageText,
 				ColOffset:  1,
 				Hits:       append(r.Hits, w.LinkHits...),
 			})

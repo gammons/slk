@@ -456,6 +456,13 @@ type (
 		// whether an archive permalink belongs to this workspace.
 		Domain           string
 		PermalinkDomains []string // configured aliases for archive permalink routing
+		// EnterpriseID is the Enterprise Grid the workspace belongs to
+		// ("" off a grid); GridMember says whether it is a member
+		// workspace rather than the org-level one. On a grid every
+		// workspace's links carry the org's domain, so the domain alone
+		// cannot say which workspace owns an archive channel.
+		EnterpriseID string
+		GridMember   bool
 		// UserHandles maps user ID -> Slack handle for every cached
 		// user, across workspaces: the @ picker matches handles as
 		// well as display names, and a Grid user's row is stored
@@ -575,6 +582,13 @@ type (
 		// whether an archive permalink belongs to this workspace.
 		Domain           string
 		PermalinkDomains []string // configured aliases for archive permalink routing
+		// EnterpriseID is the Enterprise Grid the workspace belongs to
+		// ("" off a grid); GridMember says whether it is a member
+		// workspace rather than the org-level one. On a grid every
+		// workspace's links carry the org's domain, so the domain alone
+		// cannot say which workspace owns an archive channel.
+		EnterpriseID string
+		GridMember   bool
 		// UserHandles maps user ID -> Slack handle for every cached
 		// user, across workspaces: the @ picker matches handles as
 		// well as display names, and a Grid user's row is stored

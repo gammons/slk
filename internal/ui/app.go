@@ -33,11 +33,11 @@ import (
 	"github.com/gammons/slk/internal/ui/appview"
 	"github.com/gammons/slk/internal/ui/channelfinder"
 	"github.com/gammons/slk/internal/ui/compose"
-	"github.com/gammons/slk/internal/ui/draftlist"
 	"github.com/gammons/slk/internal/ui/draftsview"
 	"github.com/gammons/slk/internal/ui/emojipicker"
 	"github.com/gammons/slk/internal/ui/help"
 	"github.com/gammons/slk/internal/ui/imgrender"
+	"github.com/gammons/slk/internal/ui/itemlist"
 	"github.com/gammons/slk/internal/ui/marks"
 	"github.com/gammons/slk/internal/ui/mentionpicker"
 	"github.com/gammons/slk/internal/ui/messages"
@@ -636,6 +636,7 @@ type App struct {
 	// memory only, and :drafts refuses.
 	draftSvc      core.DraftService
 	drafts        *draftSync
+	todoSvc       core.TodoService
 	currentUserID string
 
 	// editing tracks in-progress message edit state. See
@@ -679,6 +680,15 @@ type App struct {
 	// and read only on the Update goroutine.
 	workspaceDomains map[string]string
 	permalinkDomains map[string][]string
+
+	// workspaceEnterprise maps teamID -> Enterprise Grid ID ("" off a
+	// grid) and workspaceGridMember marks member workspaces (false for
+	// the org-level one), both from WorkspaceReadyMsg /
+	// WorkspaceSwitchedMsg. They let an archive link carrying the grid
+	// org's domain open in the member workspace the user is reading,
+	// where the channel actually lives.
+	workspaceEnterprise map[string]string
+	workspaceGridMember map[string]bool
 
 	// pendingLinkNav tracks an in-flight permalink navigation: the
 	// channel was (or is being) opened and the message-select /
@@ -724,12 +734,11 @@ type App struct {
 	// by the ' chord and the :marks command.
 	marksOverlay marks.Model
 
-	// draftList is the :drafts dialog (internal/ui/draftlist/): one row
-	// per draft in the active workspace, newest first. draftListItems
-	// keeps the drafts in the order shown, so a key acts on the row it
-	// highlights.
-	draftList      draftlist.Model
+	// draftList is the :drafts dialog. draftListItems holds the drafts
+	// in display order, so keys act on the highlighted draft.
+	draftList      itemlist.Model
 	draftListItems []core.Draft
+	todos          todoDialog
 
 	// showJumpOverlay is the [marks] show_jump_overlay option: whether
 	// beginning a jump (' ) shows the marks list. Defaults to on; the
@@ -1150,12 +1159,15 @@ func NewApp() *App {
 		lastChannelByTeam:     map[string]string{},
 		workspaceDomains:      map[string]string{},
 		permalinkDomains:      map[string][]string{},
+		workspaceEnterprise:   map[string]string{},
+		workspaceGridMember:   map[string]bool{},
 		desktop:               noopDesktopService,
 		editor:                noopEditorService,
 		navHistory:            newNavHistoryStore(),
 		marks:                 newMarksStore(),
 		marksOverlay:          marks.New(),
-		draftList:             draftlist.New(),
+		draftList:             itemlist.New("Drafts", "No drafts", ""),
+		todos:                 newTodoDialog(),
 		drafts:                newDraftSync(),
 		suppression:           noopSuppressionService,
 		suppressList:          suppresslist.New(),
@@ -1301,6 +1313,19 @@ func (a *App) threadDrawnAlone() bool {
 	return frame.MsgWidth == 0
 }
 
+// threadBesideMessages reports whether an open thread is drawn next to
+// the messages pane, so focus can stay on the list and the thread still
+// shows: not full screen, and wide enough not to stack.
+func (a *App) threadBesideMessages() bool {
+	if a.fullscreen {
+		return false
+	}
+	var scratch panelLayout
+	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(),
+		a.sidebarVisible, true, false, a.compact)
+	return frame.MsgWidth > 0 && frame.ThreadWidth > 0
+}
+
 // fullscreenPanel is the pane drawn while a.fullscreen is set: the
 // focused one. With focus on neither content pane, the one that would
 // be in front when stacked (threadInFront).
@@ -1392,6 +1417,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		reduceActionPrompt,
 		reduceSlashCommand,
 		reduceDrafts,
+		reduceTodos,
 		reduceChannels,
 		reduceLinks,
 		reduceFiles,
@@ -2535,7 +2561,13 @@ func (a *App) handleEnter() tea.Cmd {
 	}
 
 	if a.focusedPanel == PanelMessages {
-		return a.openThreadForSelectedMessage()
+		cmd := a.openThreadForSelectedMessage()
+		// [sidebar] enter_keeps_focus: stay on the list to skim threads
+		// with j/k + Enter, unless the thread would then be hidden.
+		if a.enterKeepsFocus && a.focusedPanel == PanelThread && a.threadBesideMessages() {
+			a.focusedPanel = PanelMessages
+		}
+		return cmd
 	}
 
 	return nil
@@ -2766,6 +2798,13 @@ func (a *App) closeModal(mode Mode) {
 		a.marksOverlay.Close()
 	case ModeDrafts:
 		a.draftList.Close()
+	case ModeTodos:
+		a.todos.close()
+	case ModeConfirm:
+		if a.ownsTodoRemovePrompt() {
+			a.confirmPrompt.Close()
+		}
+		a.todos.removePromptSeq = 0
 	case ModeSuppressed:
 		a.suppressList.Close()
 	case ModeOpenSlackLink:
@@ -3507,7 +3546,8 @@ func (a *App) SetStayInInsertAfterSend(b bool) {
 
 // SetEnterKeepsFocus sets the [sidebar] enter_keeps_focus option: Enter
 // in the sidebar or the workspace rail opens the row but leaves focus
-// there, instead of moving it to the messages pane.
+// there, instead of moving it to the messages pane, and Enter on a
+// message opens its thread with focus left on the messages.
 func (a *App) SetEnterKeepsFocus(b bool) {
 	a.enterKeepsFocus = b
 }
@@ -4314,7 +4354,31 @@ func (a *App) activeTeamName() string {
 // permalinkBelongsToActiveWorkspace reports whether a parsed archive link
 // uses either the active workspace's auth.test domain or a configured alias.
 func (a *App) permalinkBelongsToActiveWorkspace(pl slackurl.Permalink) bool {
-	return a.permalinkBelongsToTeam(a.activeTeamID, pl)
+	if a.permalinkBelongsToTeam(a.activeTeamID, pl) {
+		return true
+	}
+	return a.gridOrgDomainForActive(pl.Subdomain)
+}
+
+// gridOrgDomainForActive reports whether subdomain is the domain of the
+// Enterprise Grid org workspace the active workspace belongs to. An org
+// token's auth.test URL is the domain every workspace on the grid writes
+// into its links, so on a member workspace the domain cannot
+// distinguish the org's channels from the member's own.
+func (a *App) gridOrgDomainForActive(subdomain string) bool {
+	if subdomain == "" {
+		return false
+	}
+	enterprise := a.workspaceEnterprise[a.activeTeamID]
+	if enterprise == "" || !a.workspaceGridMember[a.activeTeamID] {
+		return false
+	}
+	for teamID, domain := range a.workspaceDomains {
+		if domain == subdomain && a.workspaceEnterprise[teamID] == enterprise && !a.workspaceGridMember[teamID] {
+			return true
+		}
+	}
+	return false
 }
 
 // permalinkBelongsToTeam reports whether pl's subdomain is teamID's
@@ -4754,6 +4818,13 @@ func (a *App) finalizeSixelView(v tea.View, placements []imgpkg.SixelPlacement) 
 		Force:           a.forceSixelRepaint,
 		RepaintOnScroll: emulated,
 	})
+	if debuglog.Enabled() {
+		for i := range placements {
+			pl := placements[i]
+			debuglog.ImgRender("sixel publish: key=%s row=%d col=%d rows=%d cols=%d volatile=%t bytes=%d",
+				pl.Key, pl.Row, pl.Col, pl.Rows, pl.Cols, pl.Volatile, len(pl.Bytes))
+		}
+	}
 	a.forceSixelRepaint = false
 	v.WindowTitle = imgpkg.FrameTitle(a.windowTitle, id)
 	return v
@@ -5547,4 +5618,78 @@ func (a *App) scheduleChannelSearch(query string) tea.Cmd {
 	return tea.Tick(delay, func(time.Time) tea.Msg {
 		return channelSearchDebounceMsg{query: query, gen: gen}
 	})
+}
+
+// quoteSelected puts the selected message into the focused pane's composer
+// as a "> " quote above any existing draft, then enters insert mode.
+func (a *App) quoteSelected() tea.Cmd {
+	if a.editing.IsActive() {
+		return nil
+	}
+	msg, _, ok := a.selectedMessageInFocus()
+	if !ok {
+		return nil
+	}
+	toThread := a.focusedPanel == PanelThread
+	c := &a.compose
+	if toThread {
+		c = &a.threadCompose
+	}
+	// Insert mode takes no keys during an upload, and a finished upload
+	// resets its composer, which would erase the quote.
+	if a.compose.Uploading() || a.threadCompose.Uploading() {
+		return toastWithClear(a, "Upload in progress", 2*time.Second)
+	}
+	// beginInsertMode would refuse after the draft was already changed.
+	if a.composeDisabled && !toThread {
+		return toastWithClear(a, a.composeBlockedText(), 2*time.Second)
+	}
+	// EditSource is what the composer takes (markdown); a forward has no
+	// own text, so fall back to its shared content, converted the same
+	// way (rich text blocks as markdown, plain text decoded).
+	text := strings.TrimSpace(messages.EditSource(msg))
+	for _, la := range msg.LegacyAttachments {
+		if text != "" {
+			break
+		}
+		text = strings.TrimSpace(messages.EditSource(messages.MessageItem{Text: la.Text, Blocks: la.Blocks}))
+	}
+	if text == "" { // tables, attachment titles
+		text = strings.TrimSpace(messages.EditSource(messages.MessageItem{Text: messages.MessageCopyText(msg)}))
+	}
+	if text == "" {
+		return nil
+	}
+	text = c.MentionsForEdit(text)
+	quote := quoteLines(text) + "\n\n"
+	if !c.Fits(quote + c.Value()) {
+		return toastWithClear(a, "Quote won't fit in the message box", 2*time.Second)
+	}
+	c.SetValue(quote + c.Value())
+	c.MoveCursorToEnd()
+	return a.beginInsertMode(toThread)
+}
+
+// quoteLines prefixes each line of text with "> ", except lines inside a
+// code block: the send parser keeps fenced text as is (a prefix would land
+// in the code), and "> ```" alone already sends the block as quoted code.
+// Fences are found as the parser finds them (mrkdwn's fenced): one opens
+// only at the start of a line (after any indent or "> " already there) and
+// only if a later "```" closes it, which may be mid-line. A "```" anywhere
+// else is plain text.
+func quoteLines(text string) string {
+	lines := strings.Split(text, "\n")
+	inFence := false
+	for i, l := range lines {
+		if inFence {
+			inFence = !strings.Contains(l, "```")
+			continue
+		}
+		lines[i] = "> " + l
+		rest, opens := strings.CutPrefix(strings.TrimLeft(l, " \t\f>"), "```")
+		if opens && !strings.Contains(rest, "```") {
+			inFence = strings.Contains(strings.Join(lines[i+1:], "\n"), "```")
+		}
+	}
+	return strings.Join(lines, "\n")
 }

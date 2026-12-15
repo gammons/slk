@@ -30,10 +30,6 @@ const viewLimit = 100
 // in the requested workspace.
 const viewMaxPages = 20
 
-func (b *Backend) wireViews(app *ui.App) {
-	app.SetActivityService(core.NewActivityService(core.ActivityServiceFuncs{Fetch: b.fetchActivity, Hydrate: b.hydrateActivity}))
-}
-
 // summaryText renders an event as a single line of TUI text.
 func (b *Backend) summaryText(ctx context.Context, evt *database.Event) string {
 	items := b.convert(ctx, evt.RoomID, []*database.Event{evt})
