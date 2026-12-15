@@ -333,7 +333,7 @@ func (m Model) renderBox(termWidth, termHeight int) string {
 	case m.query != "":
 		inputLine = s.Empty.Render("filter: " + m.query)
 	case m.byKey:
-		inputLine = s.Footer.Render("Sorted by key \u00b7 / searches keys only")
+		inputLine = s.Footer.Render("By key \u00b7 / matches keys")
 	default:
 		inputLine = s.Footer.Render("Press / to search")
 	}

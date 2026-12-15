@@ -1,6 +1,7 @@
 package help
 
 import (
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
 )
@@ -117,5 +118,23 @@ func TestFooterShowsSortHint(t *testing.T) {
 	m.HandleKey("s")
 	if v := m.ViewOverlay(100, 40, ""); !strings.Contains(v, "s by name") {
 		t.Error("footer should offer s by name when sorted by key")
+	}
+}
+
+// TestByKeyHintFitsNarrowBox: the by-key hint must not wrap at the
+// narrowest box, or the rows move down while ClickRow keeps the fixed
+// listTopOffset and clicks land one binding low.
+func TestByKeyHintFitsNarrowBox(t *testing.T) {
+	m := New()
+	m.SetEntries(sortEntries())
+	m.Open()
+	m.HandleKey("s")
+	if !m.ClickRow(40, 24, listTopOffset()+2) {
+		t.Fatal("ClickRow on a populated row should return true")
+	}
+	lines := strings.Split(ansi.Strip(m.renderBox(40, 24)), "\n")
+	row := listTopOffset() + 2
+	if row >= len(lines) || !strings.Contains(lines[row], "▌") {
+		t.Errorf("clicked box row %d is not the highlighted one:\n%s", row, strings.Join(lines, "\n"))
 	}
 }
