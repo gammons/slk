@@ -13,7 +13,9 @@ import (
 //     0 = prefix on display name OR username
 //     1 = substring on display name OR username
 //     2 = subsequence on display name OR username
-//     Non-matchers are dropped.
+//     3 = no local match, but the server returned the user for
+//     exactly this query (AddRemote)
+//     Other non-matchers are dropped.
 //  2. Recency DESC.
 //  3. DisplayName ASC (case-insensitive).
 //
@@ -49,7 +51,10 @@ func (m *Model) filter() {
 		}
 		tier, ok := matchTier(u, q)
 		if !ok {
-			continue
+			if _, found := m.remote[u.ID]; !found || m.query != m.remoteQuery {
+				continue
+			}
+			tier = 3
 		}
 		matches = append(matches, match{idx: i, tier: tier})
 	}

@@ -9,6 +9,7 @@
 package newmessagepicker
 
 import (
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -64,6 +65,12 @@ type Model struct {
 	// typedIDs offers a row for a complete user ID typed into the query
 	// even when the picker does not know that user (SetTypedUserIDs).
 	typedIDs bool
+	// remote holds the IDs the server returned for remoteQuery. While
+	// the query is still remoteQuery they are listed even when the
+	// local match rules reject them (the server also matches email
+	// and fuzzy spellings).
+	remote      map[string]struct{}
+	remoteQuery string
 }
 
 // New constructs an empty picker. SetUsers and (optionally)
@@ -80,6 +87,39 @@ func New() Model {
 func (m *Model) SetUsers(users []User) {
 	m.users = users
 	m.typed = -1
+}
+
+// Query returns the text typed into the filter line.
+func (m *Model) Query() string {
+	return m.query
+}
+
+// AddRemote merges the users a server-side search returned for query
+// into the list. A user the picker does not hold is added; one it
+// holds keeps its row. A result for a query the user has typed past,
+// or for a closed picker, is dropped. The highlight stays on the user
+// it was on, so a late answer never changes what Enter opens.
+func (m *Model) AddRemote(query string, users []User) {
+	if !m.visible || query != m.query {
+		return
+	}
+	var held string
+	if m.highlight >= 0 && m.highlight < len(m.filtered) {
+		held = m.users[m.filtered[m.highlight]].ID
+	}
+	m.dropTyped()
+	m.remote = make(map[string]struct{}, len(users))
+	m.remoteQuery = query
+	// Clip so the append never writes into the caller's array.
+	m.users = slices.Clip(m.users)
+	for _, u := range users {
+		m.remote[u.ID] = struct{}{}
+		if !slices.ContainsFunc(m.users, func(k User) bool { return k.ID == u.ID }) {
+			m.users = append(m.users, u)
+		}
+	}
+	m.filter()
+	m.highlight = max(0, slices.IndexFunc(m.filtered, func(i int) bool { return m.users[i].ID == held }))
 }
 
 // SetTypedUserIDs makes a complete Matrix user ID typed into the
@@ -110,6 +150,7 @@ func (m *Model) Open() {
 	m.query = ""
 	m.selected = map[string]struct{}{}
 	m.highlight = 0
+	m.remote, m.remoteQuery = nil, ""
 	m.filter()
 }
 

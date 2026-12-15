@@ -341,6 +341,15 @@ type ChannelService interface {
 	// before this existed.
 	SearchRemote(query string) []ChannelFinderItem
 
+	// SearchUsers asks the server which people match query, including
+	// ones this client has never resolved, and blocks until it answers.
+	// currentChannel is the conversation on screen and topUsers the
+	// people the user talks to, most recent first; both are ranking
+	// hints and may be empty. Callers run it from a Cmd, debounced —
+	// see App.scheduleUserSearch. Nil (no client, a failed request, an
+	// engine with no such search) leaves the picker on its local list.
+	SearchUsers(query, currentChannel string, topUsers []string) []UserMatch
+
 	// MessagingCapability probes whether channelID can be sent a
 	// message at all. Returns a Cmd whose resolved Msg is
 	// ChannelMessagingCapabilityMsg. Costs a round trip, so only call

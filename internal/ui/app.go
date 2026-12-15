@@ -542,6 +542,11 @@ type App struct {
 	// cancels the request that was about to go out.
 	pendingChannelSearchGen uint64
 
+	// pendingUserSearchGen does for the new-message picker's people
+	// search what pendingChannelSearchGen does for the finder. Both
+	// share channelSearchDebounce.
+	pendingUserSearchGen uint64
+
 	// channelSearchDebounce is the finder's debounce window. A field
 	// rather than the constant so tests can collapse it.
 	channelSearchDebounce time.Duration
@@ -5586,6 +5591,24 @@ func (a *App) scheduleChannelSearch(query string) tea.Cmd {
 	}
 	return tea.Tick(delay, func(time.Time) tea.Msg {
 		return channelSearchDebounceMsg{query: query, gen: gen}
+	})
+}
+
+// scheduleUserSearch defers a users/search for the new-message
+// picker's current query. Same rules as scheduleChannelSearch: every
+// call bumps the generation, and an empty query issues nothing.
+func (a *App) scheduleUserSearch(query string) tea.Cmd {
+	a.pendingUserSearchGen++
+	if query == "" {
+		return nil
+	}
+	gen := a.pendingUserSearchGen
+	delay := a.channelSearchDebounce
+	if delay <= 0 {
+		delay = channelSearchDebounceDelay
+	}
+	return tea.Tick(delay, func(time.Time) tea.Msg {
+		return userSearchDebounceMsg{query: query, gen: gen}
 	})
 }
 
