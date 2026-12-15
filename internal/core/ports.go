@@ -96,7 +96,7 @@ type DraftService interface {
 	// when the text was last changed. ErrDraftHandsOff when the
 	// conversation's draft is one slk won't overwrite. current, checked
 	// under the engine's per-conversation lock before any API call, is
-	// an escape hatch for a save built before a later send or delete
+	// an escape hatch for a save built before a send, delete or schedule
 	// for the same conversation: when current reports false the call
 	// makes no API call and answers ErrDraftStale. nil means always
 	// current (the quit flush passes nil).
@@ -108,6 +108,9 @@ type DraftService interface {
 	// Schedule queues text (wire form) separately from the attached draft.
 	// It returns a confirmed schedule or an error; do not retry an uncertain outcome.
 	Schedule(key DraftKey, text string, at time.Time, broadcast bool) (Draft, error)
+	// CleanScheduledDraft rechecks the attached autosave before discarding it.
+	// It returns any newer writable draft that was left untouched.
+	CleanScheduledDraft(key DraftKey, cleanup DraftCleanup) (Draft, error)
 }
 
 // ThreadService is the App's interface to Slack's thread surfaces:

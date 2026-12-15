@@ -102,7 +102,7 @@ func TestSchedulePromptPublishesAndRefreshesDrafts(t *testing.T) {
 	a.Update(keyPress('i'))
 	a.Update(keyCode(tea.KeyEscape)) // wait for the response in compose Vim normal mode
 	_, refresh := a.Update(cmd())
-	if calls != 1 || a.compose.Value() != "" || !toastShows(a, "Scheduled for "+at.Local().Format("Jan 2 3:04 PM MST")) {
+	if calls != 1 || a.compose.Value() != "" || !toastShows(a, "Scheduled for "+at.Local().Format("Jan 2 3:04:05 PM MST (UTC-07:00)")) {
 		t.Fatalf("schedule calls %d, draft %q, status %q", calls, a.compose.Value(), statusbarText(a))
 	}
 	a.Update(keyPress('u'))
@@ -129,6 +129,33 @@ func TestSchedulePromptPublishesAndRefreshesDrafts(t *testing.T) {
 	}
 	if !slices.Equal(loads, []string{"T1", "T1", "T1"}) {
 		t.Errorf("refreshes = %v, want the initial T1 request and two refreshes", loads)
+	}
+}
+
+func TestScheduleToastFollowsTimestampLayout(t *testing.T) {
+	previous := messages.TimestampLayout()
+	t.Cleanup(func() { messages.SetDateTokenTimeLayout(previous) })
+	a := scheduleTestApp(t)
+	a.setDraftServiceForTest(core.DraftServiceFuncs{Schedule: func(k core.DraftKey, text string, at time.Time, _ bool) (core.Draft, error) {
+		return core.Draft{ID: "DrClock", Key: k, Text: text, Scheduled: at}, nil
+	}})
+	at := time.Date(2030, 3, 5, 17, 26, 43, 0, time.Local)
+	for _, tt := range []struct{ layout, clock string }{
+		{"15:04", "17:26:43"},
+		{"03:04:05 PM", "05:26:43 PM"},
+		{"15:04 MST", "17:26:43"},
+	} {
+		messages.SetDateTokenTimeLayout(tt.layout)
+		a.compose.SetValue("hello")
+		cmd := submitSchedulePrompt(a, "schedule "+at.UTC().Format(time.RFC3339))
+		if cmd == nil {
+			t.Fatal("expected a schedule request")
+		}
+		a.Update(cmd())
+		want := "Scheduled for Mar 5 " + tt.clock + at.Format(" MST (UTC-07:00)")
+		if !toastShows(a, want) {
+			t.Errorf("schedule toast = %q, want %q", statusbarText(a), want)
+		}
 	}
 }
 
@@ -426,19 +453,16 @@ func TestScheduleCompletionDiscardsSeparateAutosaveAfterInflightSave(t *testing.
 		Schedule: func(k core.DraftKey, text string, at time.Time, _ bool) (core.Draft, error) {
 			return core.Draft{ID: "DrScheduled", Key: k, Text: text, Scheduled: at, Saved: true}, nil
 		},
-		Save: func(k core.DraftKey, text string, _ time.Time, current func() bool) (core.DraftSaveResult, error) {
-			if !current() {
-				t.Fatal("schedule invalidated the pending autosave")
-			}
+		Save: func(k core.DraftKey, text string, _ time.Time, _ func() bool) (core.DraftSaveResult, error) {
 			calls = append(calls, "save")
 			return core.DraftSaveResult{Draft: core.Draft{ID: "DrAutosave", Key: k, Text: text}}, nil
 		},
-		Discard: func(k core.DraftKey) error {
-			if k != key {
-				t.Errorf("discarded slot %+v, want %+v", k, key)
+		CleanScheduledDraft: func(k core.DraftKey, cleanup core.DraftCleanup) (core.Draft, error) {
+			if k != key || cleanup.ScheduledID != "DrScheduled" {
+				t.Errorf("cleanup of %+v for %+v", k, cleanup)
 			}
 			calls = append(calls, "discard")
-			return nil
+			return core.Draft{}, nil
 		},
 		Delete: func(_, id string) error {
 			t.Errorf("schedule explicitly deleted %q", id)
@@ -451,16 +475,17 @@ func TestScheduleCompletionDiscardsSeparateAutosaveAfterInflightSave(t *testing.
 	if len(saves) != 1 {
 		t.Fatalf("expected one in-flight autosave, got %d", len(saves))
 	}
+	saveResult := saves[0]() // Slack accepted the save before the schedule answered.
 	cmd := submitSchedulePrompt(a, "schedule "+scheduleTimeArg)
 	if cmd == nil {
 		t.Fatal("expected scheduling request")
 	}
 	a.Update(cmd())
 	tick(t, a)
-	if len(calls) != 0 {
+	if !slices.Equal(calls, []string{"save"}) {
 		t.Fatalf("cleaned up before the autosave arrived: %v", calls)
 	}
-	a.Update(saves[0]())
+	a.Update(saveResult)
 	tick(t, a)
 	tick(t, a)
 	if !slices.Equal(calls, []string{"save", "discard"}) {
@@ -469,5 +494,137 @@ func TestScheduleCompletionDiscardsSeparateAutosaveAfterInflightSave(t *testing.
 	submitSchedulePrompt(a, "drafts")
 	if v := a.draftList.View(a.width, a.height); !strings.Contains(v, "scheduled") || strings.Count(v, "hello") != 1 {
 		t.Errorf("cleanup lost the schedule or kept the autosave: %q", v)
+	}
+}
+
+func TestScheduleLostAutosaveStaysPendingAfterLeavingSlot(t *testing.T) {
+	a := scheduleTestApp(t)
+	a.compose.SetValue("hello")
+	origin := core.DraftKey{TeamID: "T1", ChannelID: "C1"}
+	var cleaned bool
+	a.setDraftServiceForTest(core.DraftServiceFuncs{
+		Save: func(core.DraftKey, string, time.Time, func() bool) (core.DraftSaveResult, error) {
+			return core.DraftSaveResult{}, errors.New("autosave response lost")
+		},
+		Schedule: func(k core.DraftKey, text string, at time.Time, _ bool) (core.Draft, error) {
+			return core.Draft{ID: "DrScheduled", Key: k, Text: text, Scheduled: at, Saved: true}, nil
+		},
+		CleanScheduledDraft: func(k core.DraftKey, cleanup core.DraftCleanup) (core.Draft, error) {
+			cleaned = k == origin && cleanup.ScheduledID == "DrScheduled"
+			return core.Draft{}, nil
+		},
+	})
+	a.Update(draftsLoadedMsg{teamID: "T1"})
+	tick(t, a)
+	saves := a.syncDrafts(a.now())
+	if len(saves) != 1 {
+		t.Fatal("expected one in-flight autosave")
+	}
+	saveResult := saves[0]()
+	a.Update(submitSchedulePrompt(a, "schedule "+scheduleTimeArg)())
+	a.Update(saveResult)
+	a.compose.SetDraftContext("T1", "C2", "")
+	a.compose.SetValue("new draft in another slot")
+	changes := a.UnsyncedDrafts()
+	if !slices.ContainsFunc(changes, func(c core.DraftChange) bool {
+		return c.Key == origin && c.Text == "" && c.Cleanup != nil && c.Cleanup.ScheduledID == "DrScheduled"
+	}) {
+		t.Fatalf("quit dropped cleanup of the detached slot: %+v", changes)
+	}
+	tick(t, a)
+	if !cleaned || slices.ContainsFunc(a.UnsyncedDrafts(), func(c core.DraftChange) bool { return c.Key == origin }) {
+		t.Fatal("tick did not finish cleanup for the detached slot")
+	}
+	if a.compose.Value() != "new draft in another slot" {
+		t.Fatal("clearing the scheduled draft changed the new slot")
+	}
+}
+
+func TestScheduleCleanupUsesRevisionAtSubmission(t *testing.T) {
+	a := scheduleTestApp(t)
+	key := core.DraftKey{TeamID: "T1", ChannelID: "C1"}
+	old := core.Draft{ID: "DrAttached", Revision: "123.000001", Key: key, Text: "hello"}
+	var observed string
+	a.setDraftServiceForTest(core.DraftServiceFuncs{
+		Schedule: func(k core.DraftKey, text string, at time.Time, _ bool) (core.Draft, error) {
+			return core.Draft{Key: k, ID: "DrScheduled", Text: text, Scheduled: at}, nil
+		},
+		CleanScheduledDraft: func(k core.DraftKey, cleanup core.DraftCleanup) (core.Draft, error) {
+			observed = cleanup.ObservedRevision
+			return core.Draft{}, nil
+		},
+	})
+	a.Update(draftsLoadedMsg{teamID: "T1", drafts: []core.Draft{old}})
+	cmd := submitSchedulePrompt(a, "schedule "+scheduleTimeArg)
+	if cmd == nil {
+		t.Fatal("expected a schedule request")
+	}
+	// Another device edited the same ID while Slack was queueing the send.
+	newer := old
+	newer.Revision = "123.000002"
+	a.Update(draftsLoadedMsg{teamID: "T1", drafts: []core.Draft{newer}})
+	a.Update(cmd())
+	tick(t, a)
+	if observed != old.Revision {
+		t.Fatalf("cleanup targeted revision %q, want submitted revision %q", observed, old.Revision)
+	}
+}
+
+func TestScheduleCleanupDoesNotUndoANewerSendOrBlockANewerSave(t *testing.T) {
+	for _, action := range []string{"send before cleanup response", "save after failed cleanup"} {
+		t.Run(action, func(t *testing.T) {
+			a := scheduleTestApp(t)
+			now := a.now()
+			a.now = func() time.Time { return now }
+			key := core.DraftKey{TeamID: "T1", ChannelID: "C1"}
+			var cleanups int
+			var saved string
+			a.setDraftServiceForTest(core.DraftServiceFuncs{
+				Schedule: func(k core.DraftKey, text string, at time.Time, _ bool) (core.Draft, error) {
+					return core.Draft{Key: k, ID: "DrScheduled", Text: text, Scheduled: at}, nil
+				},
+				CleanScheduledDraft: func(k core.DraftKey, _ core.DraftCleanup) (core.Draft, error) {
+					cleanups++
+					if action == "save after failed cleanup" {
+						return core.Draft{}, errors.New("delete failed")
+					}
+					return core.Draft{Key: k, ID: "DrNewer", Text: "consumed by the send"}, nil
+				},
+				Save: func(k core.DraftKey, text string, _ time.Time, _ func() bool) (core.DraftSaveResult, error) {
+					saved = text
+					return core.DraftSaveResult{Draft: core.Draft{Key: k, ID: "DrNewer", Text: text}}, nil
+				},
+			})
+			a.Update(draftsLoadedMsg{teamID: "T1", drafts: []core.Draft{{Key: key, ID: "DrAttached", Text: "first"}}})
+			a.Update(submitSchedulePrompt(a, "schedule "+scheduleTimeArg)())
+			cmds := a.syncDrafts(now)
+			if len(cmds) != 1 {
+				t.Fatalf("expected one cleanup; got %d", len(cmds))
+			}
+			result := cmds[0]()
+			a.compose.SetValue("next message")
+			if action == "send before cleanup response" {
+				a.Update(keyPress('i'))
+				_, send := a.Update(keyCode(tea.KeyEnter))
+				if send == nil || send() != (SendMessageMsg{ChannelID: "C1", Text: "next message"}) {
+					t.Fatal("expected a normal send")
+				}
+				a.Update(result)
+				if text := a.compose.Value(); text != "" {
+					t.Fatalf("stale cleanup restored %q after send", text)
+				}
+			} else {
+				a.Update(result)
+				now = now.Add(time.Minute)
+				tick(t, a)
+				tick(t, a)
+				if saved != "next message" {
+					t.Fatalf("failed cleanup blocked newer save: %q", saved)
+				}
+			}
+			if cleanups != 1 || len(a.UnsyncedDrafts()) != 0 {
+				t.Fatalf("obsolete cleanup still pending; got %d attempts", cleanups)
+			}
+		})
 	}
 }

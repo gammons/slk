@@ -135,11 +135,12 @@ func (c commandAdapter) Run(teamID string, channelID ids.ChannelID, threadTS ids
 // DraftServiceFuncs bundles the closures behind a DraftService. A nil
 // func makes its method return errors.ErrUnsupported.
 type DraftServiceFuncs struct {
-	Load     func(teamID string) ([]Draft, error)
-	Save     func(key DraftKey, text string, edited time.Time, current func() bool) (DraftSaveResult, error)
-	Discard  func(key DraftKey) error
-	Delete   func(teamID, draftID string) error
-	Schedule func(key DraftKey, text string, at time.Time, broadcast bool) (Draft, error)
+	Load                func(teamID string) ([]Draft, error)
+	Save                func(key DraftKey, text string, edited time.Time, current func() bool) (DraftSaveResult, error)
+	Discard             func(key DraftKey) error
+	Delete              func(teamID, draftID string) error
+	Schedule            func(key DraftKey, text string, at time.Time, broadcast bool) (Draft, error)
+	CleanScheduledDraft func(key DraftKey, cleanup DraftCleanup) (Draft, error)
 }
 
 // NewDraftService builds a DraftService from fns. Used by
@@ -181,6 +182,13 @@ func (d draftAdapter) Schedule(key DraftKey, text string, at time.Time, broadcas
 		return Draft{}, errors.ErrUnsupported
 	}
 	return d.fns.Schedule(key, text, at, broadcast)
+}
+
+func (d draftAdapter) CleanScheduledDraft(key DraftKey, cleanup DraftCleanup) (Draft, error) {
+	if d.fns.CleanScheduledDraft == nil {
+		return Draft{}, errors.ErrUnsupported
+	}
+	return d.fns.CleanScheduledDraft(key, cleanup)
 }
 
 func (c commandAdapter) List() []SlashCommand {

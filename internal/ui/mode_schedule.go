@@ -18,13 +18,10 @@ import (
 const (
 	scheduleLocalLayout  = "2006-01-02 15:04"
 	scheduleLocalHint    = "YYYY-MM-DD HH:MM"
-	scheduleDatePreview  = "Mon, Jan 2 2006 3:04:05 PM MST (UTC-07:00)"
 	scheduleTargetLines  = 2
 	scheduleCustomRow    = 3
 	scheduleInputTooLong = "Date and time is too long; use " + scheduleLocalHint
 )
-
-var scheduleLabels = [...]string{"Tomorrow at 9:00 AM", "In 30 minutes", "Next Monday at 9:00 AM", "Custom date and time…"}
 
 type scheduleChoice struct {
 	at      time.Time
@@ -36,6 +33,7 @@ type schedulePicker struct {
 	destination string
 	location    *time.Location
 	presets     [scheduleCustomRow]scheduleChoice
+	labels      [scheduleCustomRow + 1]string
 	selected    int
 	custom      bool
 	input       string
@@ -49,15 +47,27 @@ func (a *App) openSchedulePicker(target draftScheduleTarget) {
 	// Do calendar arithmetic on the wall date, not elapsed 24-hour days.
 	// Resolve each future wall time in the actual local zone at that date.
 	wallNine := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, time.UTC)
+	layout := messages.TimestampLayout()
+	preset := func(days int) (scheduleChoice, string) {
+		wall := wallNine.AddDate(0, 0, days)
+		choice := resolveScheduleWallTime(wall, now.Location())
+		if !choice.at.IsZero() {
+			wall = choice.at
+		}
+		return choice, wall.Format(layout)
+	}
+	tomorrow, tomorrowClock := preset(1)
+	monday, mondayClock := preset(daysToMonday)
 	a.schedulePicker = schedulePicker{
 		target:      target,
 		destination: a.draftLabel(core.DraftKey{ChannelID: target.key.ChannelID}),
 		location:    now.Location(),
 		presets: [scheduleCustomRow]scheduleChoice{
-			resolveScheduleWallTime(wallNine.AddDate(0, 0, 1), now.Location()),
+			tomorrow,
 			{at: now.Add(30 * time.Minute).Truncate(time.Second)},
-			resolveScheduleWallTime(wallNine.AddDate(0, 0, daysToMonday), now.Location()),
+			monday,
 		},
+		labels: [scheduleCustomRow + 1]string{"Tomorrow at " + tomorrowClock, "In 30 minutes", "Next Monday at " + mondayClock, "Custom date and time…"},
 	}
 	a.SetMode(ModeSchedule)
 }
@@ -78,7 +88,7 @@ func resolveScheduleWallTime(wall time.Time, loc *time.Location) scheduleChoice 
 			continue
 		}
 		neighbor := bound
-		if bound == start {
+		if bound.Equal(start) {
 			neighbor = bound.Add(-time.Nanosecond)
 		}
 		_, otherOffset := neighbor.Zone()
@@ -108,7 +118,7 @@ func handleScheduleMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	}
 	switch k {
 	case "down", "j":
-		p.selectRow(min(p.selected+1, len(scheduleLabels)-1))
+		p.selectRow(min(p.selected+1, len(p.labels)-1))
 	case "up", "k":
 		p.selectRow(max(p.selected-1, 0))
 	case "enter":
@@ -205,7 +215,7 @@ func (p *schedulePicker) selectRow(i int) {
 // The body reserves two destination lines and one exact-time line around
 // the shared list. Keep the preview on screen even when the list scrolls.
 func (p *schedulePicker) presetList(s chrome.Styles, termHeight int) chrome.List {
-	total := len(scheduleLabels)
+	total := len(p.labels)
 	start, end := chrome.Window(p.selected, total, max(termHeight-scheduleBoxHeight(s), 1))
 	return chrome.List{Start: start, End: end, Total: total}
 }
@@ -236,14 +246,21 @@ func (p *schedulePicker) ClickRow(_, termHeight, localY int) bool {
 	return true
 }
 
+// Both schedule displays supply their own zone, so a configured clock
+// that includes MST must not repeat it or crowd out the numeric offset.
+func scheduleClockLayout() string {
+	return strings.TrimSpace(strings.ReplaceAll(messages.TimestampLayoutWithSeconds(), "MST", ""))
+}
+
 func scheduleDateLine(at time.Time, width int) string {
-	full := "When: " + at.Format(scheduleDatePreview)
+	clock := scheduleClockLayout()
+	full := "When: " + at.Format("Mon, Jan 2 2006 "+clock+" MST (UTC-07:00)")
 	if ansi.Truncate(full, width) == full {
 		return full
 	}
 	// Drop the weekday and zone abbreviation before cutting either the
 	// date or numeric offset.
-	return at.Format("2006-01-02 15:04:05 UTC-07:00")
+	return at.Format("2006-01-02 " + clock + " UTC-07:00")
 }
 
 func (p *schedulePicker) view(termWidth, termHeight int) string {
@@ -278,7 +295,7 @@ func (p *schedulePicker) view(termWidth, termHeight int) string {
 			if i == p.selected {
 				style = s.RowSelected
 			}
-			label := ansi.Truncate(scheduleLabels[i], rowWidth)
+			label := ansi.Truncate(p.labels[i], rowWidth)
 			rows = append(rows, style.Width(rowWidth).Render(label))
 		}
 		frame.Body = append(frame.Body, list.Rows(s, p.selected, rows)...)

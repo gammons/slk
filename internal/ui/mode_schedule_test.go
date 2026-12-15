@@ -96,14 +96,41 @@ func TestSchedulePickerPresetsUseLocalTime(t *testing.T) {
 	}
 }
 
-func TestSchedulePickerNarrowPreviewKeepsExactTimeAndZone(t *testing.T) {
+func TestSchedulePickerFollowsTimestampLayout(t *testing.T) {
+	t.Cleanup(func() { messages.SetDateTokenTimeLayout("3:04 PM") })
 	for _, tt := range []struct {
-		name, input, preview, utc string
+		layout, tomorrow, monday, date string
 	}{
-		{"preset", "", "2030-01-03 09:00:00 UTC+05:45", "2030-01-03T03:15:00Z"},
-		{"custom", "2030-01-04 17:26", "2030-01-04 17:26:00 UTC+05:45", "2030-01-04T11:41:00Z"},
+		{"15:04 MST", "09:00 EST", "09:00 EDT", "Mar 5 2030 00:15:15"},
+		{"3.04.05 PM", "9.00.00 AM", "9.00.00 AM", "Mar 5 2030 12.15.15 AM"},
+	} {
+		t.Run(tt.layout, func(t *testing.T) {
+			messages.SetDateTokenTimeLayout(tt.layout)
+			a := schedulePickerTestApp(t, "America/New_York", "2030-03-05T04:45:15Z")
+			a.setDraftServiceForTest(core.DraftServiceFuncs{})
+			submitSchedulePrompt(a, "schedule")
+			requireScheduleScreen(t, a, "Tomorrow at "+tt.tomorrow, "Next Monday at "+tt.monday)
+			a.Update(keyPress('j'))
+			requireScheduleScreen(t, a, "When: Tue, "+tt.date, "EST (UTC-05:00)")
+			if strings.Contains(scheduleScreen(a), "EST EST") {
+				t.Fatal("preview repeated the configured zone")
+			}
+		})
+	}
+}
+
+func TestSchedulePickerNarrowPreviewKeepsExactTimeAndZone(t *testing.T) {
+	t.Cleanup(func() { messages.SetDateTokenTimeLayout("3:04 PM") })
+	for _, tt := range []struct {
+		name, layout, input, preview, utc string
+	}{
+		{"preset 12h", "3:04 PM", "", "2030-01-03 9:00:00 AM UTC+05:45", "2030-01-03T03:15:00Z"},
+		{"custom 24h", "15:04", "2030-01-04 17:26", "2030-01-04 17:26:00 UTC+05:45", "2030-01-04T11:41:00Z"},
+		{"custom with zone", "15:04 MST", "2030-01-04 17:26", "2030-01-04 17:26:00 UTC+05:45", "2030-01-04T11:41:00Z"},
+		{"custom with seconds", "03.04.05 PM", "2030-01-04 17:26", "2030-01-04 05.26.00 PM UTC+05:45", "2030-01-04T11:41:00Z"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			messages.SetDateTokenTimeLayout(tt.layout)
 			a := schedulePickerTestApp(t, "Asia/Kathmandu", "2030-01-02T00:00:00Z")
 			a.Update(tea.WindowSizeMsg{Width: 40, Height: 20})
 			a.setDraftServiceForTest(core.DraftServiceFuncs{Schedule: func(k core.DraftKey, text string, at time.Time, _ bool) (core.Draft, error) {

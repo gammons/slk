@@ -53,11 +53,12 @@ func TestDraftService_SchedulesAndDiscardsOnlyAttachedDraftInOriginWorkspace(t *
 	if err != nil || len(rows) != 3 || rows[2].ID != "DrSlackUI" {
 		t.Fatalf("refresh = %+v, %v", rows, err)
 	}
-	if err := svc.Discard(key); err != nil {
+	cleanup := core.DraftCleanup{ScheduledID: dr.ID, ObservedID: rows[0].ID, ObservedRevision: rows[0].Revision}
+	if _, err := svc.CleanScheduledDraft(key, cleanup); err != nil {
 		t.Fatal(err)
 	}
-	if len(origin.reqs) != 3 || len(other.reqs) != 0 {
-		t.Fatalf("requests: %d origin, %d active workspace; want 3 and 0", len(origin.reqs), len(other.reqs))
+	if len(origin.reqs) != 4 || len(other.reqs) != 0 {
+		t.Fatalf("requests: %d origin, %d active workspace; want 4 and 0", len(origin.reqs), len(other.reqs))
 	}
 	create := origin.requestTo(t, "/api/drafts.create").form
 	if create.Get("_x_reason") != "schedule-draft" || create.Get("date_scheduled") != "1893528245" ||

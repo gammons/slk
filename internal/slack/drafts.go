@@ -21,11 +21,13 @@ import (
 // return it (undocumented web-client API). Captures:
 // docs/superpowers/specs/2026-11-25-slack-drafts-captures/.
 type Draft struct {
-	ID            string       `json:"id"`
-	DateCreated   int64        `json:"date_created"`
-	LastUpdatedTS string       `json:"last_updated_ts"`
-	Blocks        slack.Blocks `json:"blocks"`
-	FileIDs       []string     `json:"file_ids"`
+	ID                  string       `json:"id"`
+	ClientMsgID         string       `json:"client_msg_id"`
+	DateCreated         int64        `json:"date_created"`
+	LastUpdatedTS       string       `json:"last_updated_ts"`
+	ClientLastUpdatedTS string       `json:"client_last_updated_ts"`
+	Blocks              slack.Blocks `json:"blocks"`
+	FileIDs             []string     `json:"file_ids"`
 	// IsFromComposer is true for a draft saved with Slack's "Save as
 	// draft" and for one started in "New message"; false for the text
 	// sitting in a conversation's composer (an attached draft).
@@ -142,12 +144,19 @@ func (c *Client) ListDrafts(ctx context.Context) ([]Draft, error) {
 }
 
 // CreateDraft makes the attached draft of w's destination.
+// If the response is lost, the returned ClientMsgID still identifies the
+// attempt in drafts.list. It does not by itself mean the write succeeded.
 func (c *Client) CreateDraft(ctx context.Context, w DraftWrite) (Draft, error) {
-	form, err := createDraftForm(w, newClientMsgID())
+	clientMsgID := newClientMsgID()
+	form, err := createDraftForm(w, clientMsgID)
 	if err != nil {
 		return Draft{}, err
 	}
-	return c.draftCall(ctx, "drafts.create", draftReason, form)
+	draft, err := c.draftCall(ctx, "drafts.create", draftReason, form)
+	if err != nil {
+		draft.ClientMsgID = clientMsgID
+	}
+	return draft, err
 }
 
 // ScheduleDraft creates a scheduled message separate from the attached
@@ -174,7 +183,7 @@ func (c *Client) ScheduleDraft(ctx context.Context, w DraftWrite, at time.Time, 
 			return d, nil
 		}
 	}
-	return Draft{}, errors.New("Slack did not confirm a matching scheduled draft")
+	return Draft{}, errors.New("slack did not confirm a matching scheduled draft")
 }
 
 // UpdateDraft replaces draftID's text with w's.

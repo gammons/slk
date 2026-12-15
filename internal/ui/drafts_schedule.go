@@ -118,8 +118,7 @@ func (a *App) reduceDraftScheduled(m draftScheduledMsg) tea.Cmd {
 	k := m.key
 	c := a.composerFor(k.ThreadTS)
 	if text, visible := c.SlotText(k.TeamID, k.ChannelID, k.ThreadTS); text == m.text && !a.draftStashed(k.ThreadTS, visible) {
-		// Clearing text leaves attachments alone. The regular draft tick
-		// discards the separate attached draft after any in-flight save.
+		a.drafts.beginScheduledCleanup(k, m.draft.ID)
 		c.ClearSlot(k.TeamID, k.ChannelID, k.ThreadTS)
 		if visible && k.ThreadTS != "" {
 			// A confirmed schedule consumes the visible reply's one-send toggle.
@@ -131,5 +130,29 @@ func (a *App) reduceDraftScheduled(m draftScheduledMsg) tea.Cmd {
 	if k.TeamID == a.activeTeamID {
 		a.draftRowsChanged()
 	}
-	return tea.Batch(a.loadDraftsCmd(k.TeamID), toastWithClear(a, "Scheduled for "+m.draft.Scheduled.Local().Format("Jan 2 3:04 PM MST"), 4*time.Second))
+	when := m.draft.Scheduled.Local().Format("Jan 2 " + scheduleClockLayout() + " MST (UTC-07:00)")
+	return tea.Batch(a.loadDraftsCmd(k.TeamID), toastWithClear(a, "Scheduled for "+when, 4*time.Second))
+}
+
+func (d *draftSync) beginScheduledCleanup(key core.DraftKey, scheduledID string) {
+	if _, pending := d.cleanup[key]; pending && d.inflight[key] == "" {
+		return
+	}
+	_, saving := d.inflight[key]
+	_, failed := d.retry[key]
+	synced := d.synced[key] != ""
+	if !synced && !saving && !failed && !d.unknown[key] {
+		return
+	}
+	cleanup := d.restored[key]
+	cleanup.ScheduledID = scheduledID
+	d.cleanup[key] = cleanup
+	delete(d.synced, key)
+	delete(d.restored, key)
+	delete(d.observed, key)
+	// A save already holding the engine lock can settle. A queued one must
+	// not recreate the old text after a quit flush has cleaned up the slot.
+	d.genPtr(key).Add(1)
+	delete(d.retry, key)
+	d.removeRowsFor(key)
 }
