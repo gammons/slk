@@ -253,7 +253,7 @@ func (a *App) reduceDraftDeleted(m draftDeletedMsg) tea.Cmd {
 		// so no save built since could still be holding the old one.
 		a.composerFor(k.ThreadTS).ClearSlot(k.TeamID, k.ChannelID, k.ThreadTS)
 		delete(d.synced, k)
-		delete(d.restored, k)
+		delete(d.source, k)
 		delete(d.observed, k)
 	}
 	a.draftRowsChanged()

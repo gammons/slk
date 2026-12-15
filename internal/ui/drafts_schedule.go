@@ -101,6 +101,9 @@ func (a *App) queueSchedule(at time.Time, expected *draftScheduleTarget) (tea.Cm
 	a.drafts.scheduling[key] = true
 	return func() tea.Msg {
 		dr, err := svc.Schedule(key, wire, at, broadcast)
+		if err == nil && dr.Text == "" {
+			dr.Text = wire
+		}
 		return draftScheduledMsg{key: key, text: text, draft: dr, err: err}
 	}, ""
 }
@@ -118,7 +121,7 @@ func (a *App) reduceDraftScheduled(m draftScheduledMsg) tea.Cmd {
 	k := m.key
 	c := a.composerFor(k.ThreadTS)
 	if text, visible := c.SlotText(k.TeamID, k.ChannelID, k.ThreadTS); text == m.text && !a.draftStashed(k.ThreadTS, visible) {
-		a.drafts.beginScheduledCleanup(k, m.draft.ID)
+		a.drafts.beginScheduledCleanup(k, m.draft)
 		c.ClearSlot(k.TeamID, k.ChannelID, k.ThreadTS)
 		if visible && k.ThreadTS != "" {
 			// A confirmed schedule consumes the visible reply's one-send toggle.
@@ -134,7 +137,7 @@ func (a *App) reduceDraftScheduled(m draftScheduledMsg) tea.Cmd {
 	return tea.Batch(a.loadDraftsCmd(k.TeamID), toastWithClear(a, "Scheduled for "+when, 4*time.Second))
 }
 
-func (d *draftSync) beginScheduledCleanup(key core.DraftKey, scheduledID string) {
+func (d *draftSync) beginScheduledCleanup(key core.DraftKey, scheduled core.Draft) {
 	if _, pending := d.cleanup[key]; pending && d.inflight[key] == "" {
 		return
 	}
@@ -144,11 +147,13 @@ func (d *draftSync) beginScheduledCleanup(key core.DraftKey, scheduledID string)
 	if !synced && !saving && !failed && !d.unknown[key] {
 		return
 	}
-	cleanup := d.restored[key]
-	cleanup.ScheduledID = scheduledID
-	d.cleanup[key] = cleanup
+	target := core.DraftCleanup{ScheduledID: scheduled.ID}
+	if src := d.source[key]; !src.listOnly {
+		target.ObservedID, target.ObservedRevision = src.id, src.revision
+	}
+	d.cleanup[key] = scheduledCleanup{target: target, text: scheduled.Text}
 	delete(d.synced, key)
-	delete(d.restored, key)
+	delete(d.source, key)
 	delete(d.observed, key)
 	// A save already holding the engine lock can settle. A queued one must
 	// not recreate the old text after a quit flush has cleaned up the slot.

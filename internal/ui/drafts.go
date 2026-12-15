@@ -127,6 +127,18 @@ type draftWireEntry struct {
 	text, wire string
 }
 
+// A list-only revision matched the scheduled text, but Slack didn't
+// establish that it was our autosave. Neither discard nor compose it.
+type draftSource struct {
+	id, revision string
+	listOnly     bool
+}
+
+type scheduledCleanup struct {
+	target core.DraftCleanup
+	text   string // scheduled message in the same wire form as the listing
+}
+
 // draftSync is the App's draft sync state. Text is composer form
 // (mentions as @names).
 type draftSync struct {
@@ -137,8 +149,8 @@ type draftSync struct {
 	loaded map[string]bool
 	// synced is the text Slack last had from slk, per slot.
 	synced map[core.DraftKey]string
-	// restored identifies the exact revision last restored from Slack.
-	restored map[core.DraftKey]core.DraftCleanup
+	// source identifies the revision restored or held back from the slot.
+	source map[core.DraftKey]draftSource
 	// observed is the text the last comparison saw and when it first
 	// saw it: the debounce, and the edit time sent to Slack.
 	observed map[core.DraftKey]draftObserved
@@ -147,7 +159,7 @@ type draftSync struct {
 	scheduling map[core.DraftKey]bool
 	// cleanup keeps cleared scheduled slots from restoring their old autosave
 	// until the engine confirms it is gone, even after leaving the slot.
-	cleanup map[core.DraftKey]core.DraftCleanup
+	cleanup map[core.DraftKey]scheduledCleanup
 	// wire holds the last translation made for a slot while its own
 	// workspace was active, so a slot of a workspace that is not
 	// active right now can still be saved correctly (see draftWire).
@@ -231,11 +243,11 @@ func newDraftSync() *draftSync {
 	return &draftSync{
 		loaded:          map[string]bool{},
 		synced:          map[core.DraftKey]string{},
-		restored:        map[core.DraftKey]core.DraftCleanup{},
+		source:          map[core.DraftKey]draftSource{},
 		observed:        map[core.DraftKey]draftObserved{},
 		inflight:        map[core.DraftKey]string{},
 		scheduling:      map[core.DraftKey]bool{},
-		cleanup:         map[core.DraftKey]core.DraftCleanup{},
+		cleanup:         map[core.DraftKey]scheduledCleanup{},
 		wire:            map[core.DraftKey]draftWireEntry{},
 		gen:             map[core.DraftKey]*atomic.Uint64{},
 		retry:           map[core.DraftKey]draftRetry{},
@@ -354,7 +366,7 @@ func (a *App) syncDrafts(now time.Time) []tea.Cmd {
 		// path. Cleanup retries must not indefinitely block that write.
 		if cleaning && text == "" {
 			d.inflight[key] = ""
-			cmds = append(cmds, a.cleanScheduledDraftCmd(key, cleanup))
+			cmds = append(cmds, a.cleanScheduledDraftCmd(key, cleanup.target))
 			return
 		}
 		if text == d.synced[key] && !d.unknown[key] {
@@ -488,7 +500,7 @@ func (a *App) UnsyncedDrafts() []core.DraftChange {
 		}
 		change := core.DraftChange{Key: key, Text: wire, Edited: edited}
 		if cleaning && wire == "" {
-			change.Cleanup = &cleanup
+			change.Cleanup = &cleanup.target
 		} else if cleaning && busy {
 			d.genPtr(key).Add(1)
 		}
@@ -504,7 +516,7 @@ func (a *App) noteDraftSent(key core.DraftKey) {
 	d := a.drafts
 	d.genPtr(key).Add(1)
 	delete(d.synced, key)
-	delete(d.restored, key)
+	delete(d.source, key)
 	delete(d.observed, key)
 	d.removeRowsFor(key)
 	d.touch(key)
@@ -630,7 +642,7 @@ func (a *App) reduceDraftsLoaded(m draftsLoadedMsg) tea.Cmd {
 		}
 		c.ApplyRemoteDraft(key.TeamID, key.ChannelID, key.ThreadTS, "")
 		delete(d.synced, key)
-		delete(d.restored, key)
+		delete(d.source, key)
 		delete(d.observed, key)
 		d.touch(key)
 	}
@@ -688,6 +700,9 @@ func (a *App) restoreRemoteDraft(dr core.Draft) {
 	if _, busy := d.inflight[key]; busy {
 		return
 	}
+	if src := d.source[key]; src.listOnly && src.id == dr.ID && src.revision == dr.Revision {
+		return
+	}
 	c := a.composerFor(key.ThreadTS)
 	text := draftText(c.MentionsForEdit(dr.Text))
 	cur, visible := c.SlotText(key.TeamID, key.ChannelID, key.ThreadTS)
@@ -699,7 +714,7 @@ func (a *App) restoreRemoteDraft(dr core.Draft) {
 	}
 	if draftText(cur) == text || c.ApplyRemoteDraft(key.TeamID, key.ChannelID, key.ThreadTS, text) {
 		d.synced[key] = text
-		d.restored[key] = core.DraftCleanup{ObservedID: dr.ID, ObservedRevision: dr.Revision}
+		d.source[key] = draftSource{id: dr.ID, revision: dr.Revision}
 		delete(d.observed, key)
 	}
 }
@@ -727,15 +742,18 @@ func (a *App) reduceDraftSaved(m draftSavedMsg) tea.Cmd {
 	case m.err == nil:
 		delete(d.retry, m.key)
 		delete(d.unknown, m.key)
-		delete(d.restored, m.key)
+		delete(d.source, m.key)
 		if m.text == "" {
 			delete(d.synced, m.key)
 			d.removeRowsFor(m.key)
 			if m.cleanup {
+				scheduledText := d.cleanup[m.key].text
 				delete(d.cleanup, m.key)
 				if remaining := m.res.Draft; remaining.ID != "" {
 					d.upsertRow(remaining)
-					if m.key.TeamID == a.activeTeamID {
+					if remaining.Text == scheduledText {
+						d.source[m.key] = draftSource{id: remaining.ID, revision: remaining.Revision, listOnly: true}
+					} else if m.key.TeamID == a.activeTeamID {
 						a.restoreRemoteDraft(remaining)
 					}
 				}

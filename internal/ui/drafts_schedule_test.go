@@ -628,3 +628,51 @@ func TestScheduleCleanupDoesNotUndoANewerSendOrBlockANewerSave(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleLostUpdateKeepsAmbiguousRevisionInDraftsOnly(t *testing.T) {
+	a := scheduleTestApp(t)
+	key := core.DraftKey{TeamID: "T1", ChannelID: "C1"}
+	attached := core.Draft{ID: "DrAttached", Key: key, Text: "before", Revision: "123.000001"}
+	var scheduled core.Draft
+	var cleaned int
+	a.setDraftServiceForTest(core.DraftServiceFuncs{
+		Save: func(_ core.DraftKey, text string, _ time.Time, _ func() bool) (core.DraftSaveResult, error) {
+			attached.Text, attached.Revision = text, "123.000002"
+			return core.DraftSaveResult{}, errors.New("update response lost")
+		},
+		Schedule: func(k core.DraftKey, text string, at time.Time, _ bool) (core.Draft, error) {
+			scheduled = core.Draft{Key: k, ID: "DrScheduled", Text: text, Scheduled: at}
+			return scheduled, nil
+		},
+		CleanScheduledDraft: func(core.DraftKey, core.DraftCleanup) (core.Draft, error) {
+			cleaned++
+			return attached, nil // No client_last_updated_ts to prove ownership.
+		},
+		Load: func(string) ([]core.Draft, error) { return []core.Draft{attached, scheduled}, nil },
+	})
+	a.Update(draftsLoadedMsg{teamID: "T1", drafts: []core.Draft{attached}})
+	a.compose.SetValue("after")
+	tick(t, a)
+	tick(t, a)
+	if attached.Text != "after" {
+		t.Fatal("expected a lost autosave update")
+	}
+	a.Update(submitSchedulePrompt(a, "schedule "+scheduleTimeArg)())
+	tick(t, a)
+	if got := a.compose.Value(); got != "" || cleaned != 1 {
+		t.Fatalf("after cleanup: composer=%q, cleanups=%d", got, cleaned)
+	}
+	a.Update(submitSchedulePrompt(a, "drafts")())
+	if got := a.compose.Value(); got != "" || strings.Count(a.draftList.View(a.width, a.height), "after") != 2 {
+		t.Fatalf("refresh restored or dropped the ambiguous draft: composer=%q, list=%q", got, a.draftList.View(a.width, a.height))
+	}
+	tick(t, a)
+	if cleaned != 1 || len(a.UnsyncedDrafts()) != 0 {
+		t.Fatal("an unverified remote revision must not be discarded or retried")
+	}
+	attached.Text, attached.Revision = "edited elsewhere", "123.000003"
+	a.Update(a.loadDraftsCmd("T1")())
+	if got := a.compose.Value(); got != "edited elsewhere" {
+		t.Fatalf("held back a distinct revision: %q", got)
+	}
+}
