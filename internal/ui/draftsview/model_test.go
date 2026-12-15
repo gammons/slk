@@ -6,7 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/gammons/slk/internal/ui/draftlist"
+	"github.com/gammons/slk/internal/ui/itemlist"
 )
 
 func TestView_EmptySaysNoDrafts(t *testing.T) {
@@ -19,7 +19,7 @@ func TestView_EmptySaysNoDrafts(t *testing.T) {
 
 func TestView_ShowsTheRowAndTheSelectionBar(t *testing.T) {
 	m := New()
-	m.SetRows([]draftlist.Row{
+	m.SetRows([]itemlist.Row{
 		{Destination: "#general", Age: "5m", Preview: "hello there"},
 		{Destination: "#random", Age: "2h", Marker: "saved", Preview: "later"},
 	})
@@ -54,7 +54,7 @@ func TestView_ShowsTheRowAndTheSelectionBar(t *testing.T) {
 
 func TestGoToBottomAndClick(t *testing.T) {
 	m := New()
-	m.SetRows([]draftlist.Row{{Destination: "a"}, {Destination: "b"}, {Destination: "c"}})
+	m.SetRows([]itemlist.Row{{Destination: "a"}, {Destination: "b"}, {Destination: "c"}})
 	m.GoToBottom()
 	if i, _ := m.Selected(); i != 2 {
 		t.Fatalf("bottom selected %d, want 2", i)

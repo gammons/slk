@@ -276,6 +276,7 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 	// is a defensive one-shot guard against any future bug that
 	// delivers InitialActive=true twice.
 	if m.InitialActive && a.bootstrap.ClaimInitialActive() {
+		a.invalidateTodos()
 		a.view = ViewChannels
 		a.sidebar.ClearActiveView()
 		a.threadsView.SetSummaries(nil)
@@ -485,6 +486,7 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	// three-tier dispatch. For empty workspaces (no Channels) the
 	// pane's empty state is confirmed in the else branch below.
 	a.resetActionPrompts()
+	a.invalidateTodos()
 	a.closeChannelInfo()
 	a.SetMode(ModeNormal)
 	a.compose.Blur()
