@@ -13,6 +13,7 @@ import (
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/ui/wintree"
 )
 
 func linkTestApp(t *testing.T) (*App, *string) {
@@ -751,6 +752,61 @@ func TestChannelSelectionCancelsPendingReplyFetch(t *testing.T) {
 	})
 	if app.threadVisible {
 		t.Fatalf("an old jump opened thread %q after the user changed channels", app.threadPanel.ThreadTS())
+	}
+}
+
+// Focusing another split window, even one showing the same channel,
+// swaps the pane an in-flight reply fetch would write. The late result
+// must not open the old reply's thread over the newly focused window.
+func TestFocusWindowCancelsPendingReplyFetch(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.width, app.height = 200, 50
+	app.Update(ChannelSelectedMsg{ID: "C0FAKE12345", Name: "general", Type: "channel", TeamID: "T1"})
+	first := app.focusedWin
+	if cmd := app.splitWindow(wintree.SplitSideBySide); cmd != nil {
+		t.Fatal("split failed")
+	}
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "5.0"
+	app.aroundSeq = 7
+
+	app.focusWindow(first)
+
+	app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "5.0",
+		ThreadTS:  "4.0",
+		Seq:       7,
+		Messages:  []messages.MessageItem{{TS: "1.0", Text: "old"}},
+	})
+	if app.threadVisible {
+		t.Fatalf("an old jump opened thread %q after the user focused another window", app.threadPanel.ThreadTS())
+	}
+}
+
+// Splitting focuses a new pane on the same channel. A reply fetch still
+// in flight must not open its thread in that new pane.
+func TestSplitWindowCancelsPendingReplyFetch(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.width, app.height = 200, 50
+	app.Update(ChannelSelectedMsg{ID: "C0FAKE12345", Name: "general", Type: "channel", TeamID: "T1"})
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "5.0"
+	app.aroundSeq = 7
+
+	if cmd := app.splitWindow(wintree.SplitSideBySide); cmd != nil {
+		t.Fatal("split failed")
+	}
+
+	app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "5.0",
+		ThreadTS:  "4.0",
+		Seq:       7,
+		Messages:  []messages.MessageItem{{TS: "1.0", Text: "old"}},
+	})
+	if app.threadVisible {
+		t.Fatalf("an old jump opened thread %q in the new window", app.threadPanel.ThreadTS())
 	}
 }
 
