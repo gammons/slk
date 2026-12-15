@@ -1301,6 +1301,19 @@ func (a *App) threadDrawnAlone() bool {
 	return frame.MsgWidth == 0
 }
 
+// threadBesideMessages reports whether an open thread is drawn next to
+// the messages pane, so focus can stay on the list and the thread still
+// shows: not full screen, and wide enough not to stack.
+func (a *App) threadBesideMessages() bool {
+	if a.fullscreen {
+		return false
+	}
+	var scratch panelLayout
+	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(),
+		a.sidebarVisible, true, false, a.compact)
+	return frame.MsgWidth > 0 && frame.ThreadWidth > 0
+}
+
 // fullscreenPanel is the pane drawn while a.fullscreen is set: the
 // focused one. With focus on neither content pane, the one that would
 // be in front when stacked (threadInFront).
@@ -2531,7 +2544,13 @@ func (a *App) handleEnter() tea.Cmd {
 	}
 
 	if a.focusedPanel == PanelMessages {
-		return a.openThreadForSelectedMessage()
+		cmd := a.openThreadForSelectedMessage()
+		// [sidebar] enter_keeps_focus: stay on the list to skim threads
+		// with j/k + Enter, unless the thread would then be hidden.
+		if a.enterKeepsFocus && a.focusedPanel == PanelThread && a.threadBesideMessages() {
+			a.focusedPanel = PanelMessages
+		}
+		return cmd
 	}
 
 	return nil
@@ -3503,7 +3522,8 @@ func (a *App) SetStayInInsertAfterSend(b bool) {
 
 // SetEnterKeepsFocus sets the [sidebar] enter_keeps_focus option: Enter
 // in the sidebar or the workspace rail opens the row but leaves focus
-// there, instead of moving it to the messages pane.
+// there, instead of moving it to the messages pane, and Enter on a
+// message opens its thread with focus left on the messages.
 func (a *App) SetEnterKeepsFocus(b bool) {
 	a.enterKeepsFocus = b
 }
