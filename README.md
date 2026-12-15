@@ -72,6 +72,12 @@ No desktop app (a server, a container, an SSH session)? `slk --add-workspace
 Copy as cURL any request to `/api/` on app.slack.com, and paste it. slk also
 offers this when it cannot read the desktop app's session.
 
+Or let slk open the sign-in window itself: `slk --add-workspace --login`
+drives your installed Chrome/Chromium (or `$SLK_BROWSER`) on a browser profile
+of slk's own. Sign in there (SSO and 2FA as usual) and slk picks the session
+up. When Slack later signs the session out, slk renews it from that profile at
+startup, or asks to open the sign-in window again.
+
 Full walkthrough: [Setup wiki page](https://github.com/gammons/slk/wiki/Setup).
 
 ### Matrix (experimental)

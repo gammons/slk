@@ -76,6 +76,32 @@ replace it by accident. When Slack signs it out,
 run `slk --add-workspace --browser` again: it refreshes the token and leaves
 your `config.toml` as it is.
 
+### Signing in through a window slk opens
+
+```bash
+slk --add-workspace --login
+```
+
+slk starts a Chromium-family browser (Chrome, Chromium, Brave or Edge on your
+`PATH`, or the one `$SLK_BROWSER` names) with a profile of its own in
+`~/.local/share/slk/browser-profile/`, and opens Slack's sign-in page. Sign in
+as usual, SSO and 2FA included; slk never sees your password. slk then walks
+the browser through each workspace so the web client hands over its `xoxc-`
+tokens, closes the window, and lets you pick which workspaces to add. With a
+profile that already holds a live session, no sign-in is needed and the whole
+run is automatic.
+
+The profile keeps the session, so renewing it is cheap. At every start slk
+checks these workspaces; when Slack has signed one out it first renews it
+headlessly from the profile — no window, no prompt — and only if that session
+has ended too does it ask whether to open the sign-in window again (on a
+terminal only). One window renews every signed-out workspace. Offline is not
+treated as signed out.
+
+The profile holds live Slack session cookies: it is created `0700` and is as
+sensitive as the token files next to it. How often you must sign in again is
+set by your workspace's session policy; slk only makes the sign-in quick.
+
 ## Removing a workspace
 
 ```bash

@@ -28,6 +28,18 @@ type Token struct {
 // desktop app may be signed in to the same workspace as someone else.
 const TokenSourceBrowser = "browser"
 
+// TokenSourceLogin marks a token harvested from slk's own browser profile
+// (slk --add-workspace --login). Startup re-minting from the desktop app
+// leaves it alone for the same reason as TokenSourceBrowser; it is renewed
+// from that profile instead.
+const TokenSourceLogin = "login"
+
+// SelfManaged reports whether the token is renewed by slk's own sign-in
+// paths rather than from the Slack desktop app's session.
+func (t Token) SelfManaged() bool {
+	return t.Source == TokenSourceBrowser || t.Source == TokenSourceLogin
+}
+
 // TokenStore persists Slack tokens as JSON files in a directory,
 // one file per workspace ({teamID}.json).
 type TokenStore struct {

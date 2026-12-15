@@ -73,14 +73,12 @@ func tokensFromLevelDB(dbDir string) (map[string]string, error) {
 		if !strings.HasSuffix(string(iter.Key()), localConfigKey) {
 			continue
 		}
-		var cfg localConfig
-		if err := json.Unmarshal([]byte(decodeLSValue(iter.Value())), &cfg); err != nil {
+		toks, err := TeamTokens(decodeLSValue(iter.Value()))
+		if err != nil {
 			continue
 		}
-		for teamID, t := range cfg.Teams {
-			if t.Token != "" {
-				out[teamID] = t.Token
-			}
+		for teamID, tok := range toks {
+			out[teamID] = tok
 		}
 	}
 	if err := iter.Error(); err != nil {
@@ -88,6 +86,24 @@ func tokensFromLevelDB(dbDir string) (map[string]string, error) {
 	}
 	if len(out) == 0 {
 		return nil, ErrNotSignedIn
+	}
+	return out, nil
+}
+
+// TeamTokens parses one localConfig_v2 value (the JSON Slack's web and
+// desktop client keep in localStorage) into team ID → xoxc token, leaving
+// out teams with no token. Shared with internal/slacklogin, which reads the
+// same value from a live browser instead of the desktop app's LevelDB.
+func TeamTokens(raw string) (map[string]string, error) {
+	var cfg localConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for teamID, t := range cfg.Teams {
+		if t.Token != "" {
+			out[teamID] = t.Token
+		}
 	}
 	return out, nil
 }

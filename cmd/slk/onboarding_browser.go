@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -82,12 +81,7 @@ func parseBrowserSession(paste string) (token, cookie string) {
 // desktop flow stores and the one Slack sends. DevTools' Application tab can
 // show it decoded (xoxd-AbC/def+Ghi==); an encoded value has none of /+= and
 // is kept as is.
-func encodeCookie(cookie string) string {
-	if !strings.ContainsAny(cookie, "/+=") {
-		return cookie
-	}
-	return url.QueryEscape(cookie)
-}
+func encodeCookie(cookie string) string { return slackclient.EncodeDCookie(cookie) }
 
 // pasteComplete reports whether the text read so far ends a pasted command.
 // A line ending with a continuation (\ for bash, ^ for cmd, ` for
