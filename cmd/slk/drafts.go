@@ -440,6 +440,9 @@ func (e *draftEngine) CleanScheduledDraft(ctx context.Context, dest draftDest, c
 		return core.Draft{}, err
 	}
 	defer unlock()
+	if cleanup.Current != nil && !cleanup.Current() {
+		return core.Draft{}, core.ErrDraftStale
+	}
 	rows, err := e.reload(ctx, &dest)
 	if err != nil {
 		return core.Draft{}, err

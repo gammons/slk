@@ -61,6 +61,9 @@ type DraftCleanup struct {
 	ScheduledID      string
 	ObservedID       string
 	ObservedRevision string
+	// Current is checked under the destination lock, just like Save's
+	// guard. Nil for cleanup owned by the quit flush.
+	Current func() bool
 }
 
 // ErrDraftHandsOff is Save's answer when the conversation's Slack draft is
@@ -68,9 +71,8 @@ type DraftCleanup struct {
 // still holding the slot).
 var ErrDraftHandsOff = errors.New("slack already has a draft here that slk won't overwrite")
 
-// ErrDraftStale is Save's answer when current (see DraftService.Save)
-// reports the save is no longer current: a send, delete or schedule for
-// the same conversation ran first. No API call was made.
+// ErrDraftStale means a queued save or cleanup lost its generation
+// before taking the destination lock. No API call was made.
 var ErrDraftStale = errors.New("draft save no longer current")
 
 // DraftScheduleRefusedError means Slack rejected the scheduled delivery with Code.

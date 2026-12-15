@@ -117,10 +117,11 @@ func TestScheduledCleanupAfterLostAutosave(t *testing.T) {
 		name                                 string
 		quit, remote, retry, early, sameText bool
 		olderCreation, differentClient, skew bool
-		sameSecondEdit                       bool
+		sameSecondEdit, saveOnQuit           bool
 	}{
 		{name: "busy refresh before lost response"},
 		{name: "quit before response or refresh", quit: true},
+		{name: "quit saves newer text before queued cleanup runs", saveOnQuit: true},
 		{name: "tick before any refresh", early: true},
 		{name: "newer remote revision", remote: true},
 		{name: "newer revision with the same text", remote: true, sameText: true},
@@ -177,6 +178,20 @@ func TestScheduledCleanupAfterLostAutosave(t *testing.T) {
 						row["id"], row["is_from_composer"], row["date_scheduled"] = "DrScheduled", true, at.Unix()
 						scheduled, _ = json.Marshal(row)
 						_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "draft": scheduled})
+					case "/api/drafts.update":
+						if !tt.saveOnQuit || r.Form.Get("draft_id") != "DrAutosave" {
+							t.Error("unexpected draft update")
+							return
+						}
+						var row map[string]json.RawMessage
+						if err := json.Unmarshal(attached, &row); err != nil {
+							t.Error(err)
+							return
+						}
+						row["blocks"] = json.RawMessage(r.Form.Get("blocks"))
+						row["last_updated_ts"] = json.RawMessage(`"1900000000.123456"`)
+						attached, _ = json.Marshal(row)
+						_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "draft": attached})
 					case "/api/drafts.list":
 						if failList {
 							failList = false
@@ -298,6 +313,22 @@ func TestScheduledCleanupAfterLostAutosave(t *testing.T) {
 						app.Update(reload())
 						if frame := ansi.Strip(app.View().Content); strings.Contains(frame, "hello from lost autosave") {
 							t.Error("refresh restored the scheduled text into the composer")
+						}
+						if tt.saveOnQuit {
+							_, tickBatch := app.Update(nextTick())
+							queuedCleanup := tickBatch().(tea.BatchMsg)[0]
+							for _, r := range "ikeep this newer draft" {
+								app.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+							}
+							flushDrafts(t.Context(), router, app.UnsyncedDrafts())
+							if !strings.Contains(string(attached), "keep this newer draft") {
+								t.Fatal("quit did not save the new text")
+							}
+							queuedCleanup()
+							if deletes != 0 || !strings.Contains(string(attached), "keep this newer draft") {
+								t.Fatal("delayed cleanup deleted the new revision saved at quit")
+							}
+							return
 						}
 						if !tt.remote {
 							_, outstanding := app.Update(ui.DraftsStaleMsg{TeamID: teamID})

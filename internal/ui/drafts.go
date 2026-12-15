@@ -447,7 +447,9 @@ func (a *App) saveDraftCmd(key core.DraftKey, text, wire string, edited time.Tim
 
 func (a *App) cleanScheduledDraftCmd(key core.DraftKey, cleanup core.DraftCleanup) tea.Cmd {
 	svc := a.draftSvc
-	gen := a.drafts.genPtr(key).Load()
+	ptr := a.drafts.genPtr(key)
+	gen := ptr.Load()
+	cleanup.Current = func() bool { return ptr.Load() == gen }
 	return func() tea.Msg {
 		remaining, err := svc.CleanScheduledDraft(key, cleanup)
 		return draftSavedMsg{key: key, gen: gen, cleanup: true, res: core.DraftSaveResult{Draft: remaining}, err: err}
@@ -460,6 +462,9 @@ func (a *App) cleanScheduledDraftCmd(key core.DraftKey, cleanup core.DraftCleanu
 // B, change back to A before quitting: text equals synced ("A"), but
 // the in-flight save for B must not be left as Slack's last word, so
 // quit saves A again over it). Text is wire form; "" discards.
+// Before handing a newer draft to the quit flush, retire queued work for
+// its slot. A cleanup that already holds the lock finishes before the save;
+// one that gets the lock afterwards must not delete the replacement.
 func (a *App) UnsyncedDrafts() []core.DraftChange {
 	if a.draftSvc == nil {
 		return nil
@@ -484,6 +489,8 @@ func (a *App) UnsyncedDrafts() []core.DraftChange {
 		change := core.DraftChange{Key: key, Text: wire, Edited: edited}
 		if cleaning && wire == "" {
 			change.Cleanup = &cleanup
+		} else if cleaning && busy {
+			d.genPtr(key).Add(1)
 		}
 		out = append(out, change)
 	})
