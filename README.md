@@ -68,9 +68,33 @@ slk lists the workspaces you're signed in to; pick the ones you want and
 you're done.
 
 No desktop app (a server, a container, an SSH session)? `slk --add-workspace
---browser` signs in from your browser session instead: in DevTools > Network,
-Copy as cURL any request to `/api/` on app.slack.com, and paste it. slk also
-offers this when it cannot read the desktop app's session.
+--browser` signs in from a pasted browser session instead: "Copy as cURL" any
+request to `/api/` on app.slack.com and paste it, or paste an `xoxc-` token
+plus Slack's `d` cookie. slk also offers this when it cannot read the desktop
+app's session. A bare `d` cookie is still tried as a fallback, but modern
+Slack no longer embeds the `xoxc` token in the workspace page, so prefer the
+browser extension below.
+
+Or use your normal browser's SSO session with a small extension. Once:
+
+```bash
+slk --browser-extension
+```
+
+This writes the extension for Chrome/Chromium and Firefox under
+`~/.local/share/slk/browser-extension/` and prints a pairing code. Load the
+Chrome or Firefox unpacked extension from there, open its popup, and paste
+the code. Then `slk --add-workspace --login` opens Slack in your default
+browser; the extension hands slk the `d` cookie and the workspace tokens
+Slack's web client keeps in localStorage (`localConfig_v2`), with no separate
+browser window and no browser automation.
+
+When a token expires, slk first tries to re-mint it from the saved `d` cookie
+at startup — no browser needed. Modern Slack no longer embeds that token in
+the workspace page, so that path often falls through to the extension: slk
+asks to open your browser, and signing in as usual (SSO/2FA) lets the
+extension hand over the fresh cookie and workspace tokens. Offline is not
+treated as signed out.
 
 Full walkthrough: [Setup wiki page](https://github.com/gammons/slk/wiki/Setup).
 

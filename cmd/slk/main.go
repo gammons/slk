@@ -93,12 +93,22 @@ func main() {
 		case "--help", "-h", "help":
 			printHelp()
 			return
-		case "--add-workspace", "--browser":
-			browser, err := addWorkspaceArgs(os.Args[1:])
+		case "--add-workspace", "--browser", "--login":
+			browser, login, err := addWorkspaceMode(os.Args[1:])
 			if err == nil {
-				err = addWorkspace(browser)
+				if login {
+					err = addWorkspaceLogin()
+				} else {
+					err = addWorkspace(browser)
+				}
 			}
 			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		case "--browser-extension":
+			if err := browserExtensionCommand(); err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
@@ -208,7 +218,13 @@ Usage:
   slk                    Launch the TUI
   slk --add-workspace     Add a Slack workspace (interactive)
   slk --add-workspace --browser
-                          Add one from a browser session (no desktop app)
+                          Add one from a pasted browser session (Copy as cURL
+                          or xoxc token + d cookie; no desktop app)
+  slk --add-workspace --login
+                          Sign in through your normal browser using the slk
+                          browser extension (no desktop app)
+  slk --browser-extension Install the browser extension and show its pairing
+                          code (needed once for --login and its renewals)
   slk --remove-workspace  Remove a configured workspace (interactive)
   slk --list-workspaces   List configured workspaces (TeamID, Slug, Name)
   slk --open <permalink>  Open a Slack message link in the running slk
@@ -351,6 +367,10 @@ func run() error {
 		slackclient.MintToken,
 		tokenStore.Save,
 	)
+	// Tokens from a browser session: renew an expired token from the saved
+	// d cookie, or ask the browser extension for a fresh session, before
+	// the TUI starts.
+	tokens = healLoginTokens(context.Background(), tokens, tokenStore)
 
 	// Initialize services
 	wsMgr := service.NewWorkspaceManager(db)

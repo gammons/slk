@@ -18,15 +18,30 @@ type Token struct {
 	Domain      string `json:"domain"`       // workspace subdomain (to re-mint)
 	TeamID      string `json:"team_id"`
 	TeamName    string `json:"team_name"`
-	// Source is TokenSourceBrowser for a token signed in from a browser
-	// session, empty for one read from the Slack desktop app.
+	// Source is TokenSourceBrowser for a token signed in from a pasted
+	// browser session, TokenSourceLogin for one from the browser extension
+	// (slk --add-workspace --login), and empty for one read from the Slack
+	// desktop app.
 	Source string `json:"source,omitempty"`
 }
 
-// TokenSourceBrowser marks a token the user signed in from a browser session
-// (slk --add-workspace --browser). Startup re-minting leaves it alone: the
-// desktop app may be signed in to the same workspace as someone else.
+// TokenSourceBrowser marks a token the user signed in from a pasted browser
+// session (slk --add-workspace --browser). Startup re-minting leaves it
+// alone: the desktop app may be signed in to the same workspace as someone
+// else. healLoginTokens renews it from its saved d cookie.
 const TokenSourceBrowser = "browser"
+
+// TokenSourceLogin marks a token signed in through the browser extension
+// (slk --add-workspace --login). Startup re-minting from the desktop app
+// leaves it alone for the same reason as TokenSourceBrowser; healLoginTokens
+// renews it from its saved d cookie or the browser extension instead.
+const TokenSourceLogin = "login"
+
+// SelfManaged reports whether the token is renewed by slk's own browser
+// sign-in paths rather than from the Slack desktop app's session.
+func (t Token) SelfManaged() bool {
+	return t.Source == TokenSourceBrowser || t.Source == TokenSourceLogin
+}
 
 // TokenStore persists Slack tokens as JSON files in a directory,
 // one file per workspace ({teamID}.json).

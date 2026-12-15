@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
@@ -24,13 +23,17 @@ import (
 // same two values the desktop flow reads: the xoxc token and the d cookie.
 // The d cookie is HttpOnly, so no DevTools console snippet can read it, but a
 // "Copy as cURL" of any request to a Slack /api/ endpoint carries both. The
-// user pastes that (the bash, cmd or PowerShell form); a bare xoxc token
-// followed by the d cookie also works.
+// user pastes that (the bash, cmd or PowerShell form), or a bare xoxc token
+// followed by the d cookie. A bare d cookie is a legacy fallback: slk finds
+// the workspaces it serves and tries to mint tokens, but modern Slack no
+// longer embeds api_token in workspace HTML, so the browser extension is the
+// better route for those workspaces.
 //
 // Such a token is saved with Source = TokenSourceBrowser and remintTokens
 // skips it, even when a desktop cookie is readable: the desktop app may hold
-// the same workspace under another account. So it lasts as long as the
-// browser session it came from.
+// the same workspace under another account. Startup renewal mints from its
+// saved d cookie, and falls back to the browser extension or another paste
+// when Slack ended the session.
 
 var (
 	errPasteCancelled = errors.New("paste cancelled")
@@ -49,15 +52,18 @@ var (
 	bareCookiePattern = regexp.MustCompile(`(?m)^[ \t]*(xoxd-[^;\s"'\\]+);?[ \t]*\r?$`)
 )
 
-const browserSessionSteps = `No Slack desktop app needed: sign in from your browser instead.
+const browserSessionSteps = `No Slack desktop app needed: use your browser session instead.
 
   1. Open https://app.slack.com in your browser and sign in.
-  2. DevTools > Network, filter on api/, click a channel, then right click
-     one of the requests > Copy > Copy as cURL.
+  2. Copy Slack's d cookie (DevTools > Application > Cookies >
+     https://app.slack.com > d), or use Network > Copy as cURL on any
+     request to /api/.
   3. Paste it below and press Enter (nothing is shown while you paste).
 
-A bare xoxc- token works too; slk then asks for the d cookie
-(DevTools > Application > Cookies > https://app.slack.com).`
+A bare xoxc- token works too; slk then asks for the d cookie. A bare d
+cookie is a legacy fallback (slk tries to mint workspace tokens from it);
+modern Slack usually requires the xoxc token from cURL or the browser
+extension (slk --add-workspace --login).`
 
 // parseBrowserSession pulls the xoxc token and the d cookie out of pasted
 // text. Either may be empty; the caller decides what to ask for next.
@@ -82,12 +88,7 @@ func parseBrowserSession(paste string) (token, cookie string) {
 // desktop flow stores and the one Slack sends. DevTools' Application tab can
 // show it decoded (xoxd-AbC/def+Ghi==); an encoded value has none of /+= and
 // is kept as is.
-func encodeCookie(cookie string) string {
-	if !strings.ContainsAny(cookie, "/+=") {
-		return cookie
-	}
-	return url.QueryEscape(cookie)
-}
+func encodeCookie(cookie string) string { return slackclient.EncodeDCookie(cookie) }
 
 // pasteComplete reports whether the text read so far ends a pasted command.
 // A line ending with a continuation (\ for bash, ^ for cmd, ` for
@@ -231,19 +232,27 @@ type browserLogin struct {
 	read func(prompt string) (string, error)
 	// auth checks the pair with Slack and returns the token to save.
 	auth func(token, cookie string) (slackclient.Token, error)
-	// save persists it.
+	// save persists a token.
 	save func(slackclient.Token) error
+	// scrape and mint turn a bare d cookie into workspace domains and tokens.
+	scrape func(ctx context.Context, cookie string) ([]string, error)
+	mint   minter
+	// pick chooses among workspaces found from a bare d cookie.
+	pick func([]slackclient.Token) ([]slackclient.Token, error)
 }
 
 func (b browserLogin) run(st onboardingStyles) error {
-	paste, err := b.read("cURL command or xoxc token: ")
+	paste, err := b.read("cURL command, xoxc token, or d cookie: ")
 	if err != nil {
 		return err
 	}
 	token, cookie := parseBrowserSession(paste)
 	if token == "" {
-		fmt.Println(st.errorText.Render("  " + errNoToken.Error()))
-		return errNoToken
+		if cookie == "" {
+			fmt.Println(st.errorText.Render("  " + errNoToken.Error()))
+			return errNoToken
+		}
+		return b.runCookie(st, cookie)
 	}
 	if cookie == "" {
 		paste, err = b.read("d cookie: ")
@@ -266,6 +275,46 @@ func (b browserLogin) run(st onboardingStyles) error {
 	// session, which may belong to another account of the same workspace.
 	tok.Source = slackclient.TokenSourceBrowser
 	return b.save(tok)
+}
+
+// runCookie signs in from just a d cookie: it lists the workspaces the
+// session serves, mints each one's token, and saves the chosen ones.
+func (b browserLogin) runCookie(st onboardingStyles, cookie string) error {
+	if b.scrape == nil || b.mint == nil {
+		fmt.Println(st.errorText.Render("  " + errNoToken.Error()))
+		return errNoToken
+	}
+	domains, err := b.scrape(context.Background(), encodeCookie(cookie))
+	if err != nil {
+		fmt.Println(st.errorText.Render("  Could not check the d cookie: " + err.Error()))
+		return fmt.Errorf("checking d cookie: %w", err)
+	}
+	if len(domains) == 0 {
+		err := errors.New("slack did not accept the d cookie (the session may have expired)")
+		fmt.Println(st.errorText.Render("  " + err.Error()))
+		return err
+	}
+	fmt.Println(st.step.Render("Connecting..."))
+	toks, failed := mintWorkspaceTokens(context.Background(), cookie, domains, b.mint, b.auth, slackclient.TokenSourceBrowser)
+	for id, ferr := range failed {
+		fmt.Println(st.dim.Render(fmt.Sprintf("  %s: skipped (%v)", id, ferr)))
+	}
+	if len(toks) == 0 {
+		err := errors.New("could not get a workspace token from the d cookie alone: modern Slack no longer embeds the xoxc token in the workspace page; paste a cURL or an xoxc token with the d cookie, or use slk --add-workspace --login with the browser extension")
+		fmt.Println(st.errorText.Render("  " + err.Error()))
+		return err
+	}
+	if len(toks) > 1 && b.pick != nil {
+		if toks, err = b.pick(toks); err != nil {
+			return err
+		}
+	}
+	for _, tok := range toks {
+		if err := b.save(tok); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // authBrowserSession checks the pair with auth.test, which also yields the
@@ -323,17 +372,21 @@ func addWorkspaceFromBrowser(tokenStore *slackclient.TokenStore, st onboardingSt
 	fmt.Println()
 
 	login := browserLogin{
-		read: func(prompt string) (string, error) { return readSecret(os.Stdin, prompt) },
-		auth: authBrowserSession,
-		save: func(tok slackclient.Token) error { return saveWorkspace(tokenStore, tok, st) },
+		read:   func(prompt string) (string, error) { return readSecret(os.Stdin, prompt) },
+		auth:   authBrowserSession,
+		save:   func(tok slackclient.Token) error { return saveWorkspace(tokenStore, tok, st) },
+		scrape: slackclient.WorkspaceDomains,
+		mint:   slackclient.MintToken,
+		pick:   pickLoginTokens,
 	}
 	if err := login.run(st); err != nil {
 		return err
 	}
 
 	fmt.Println()
-	fmt.Println(st.dim.Render("  This session lasts as long as the browser's. When Slack signs it out, run"))
-	fmt.Println(st.dim.Render("  slk --add-workspace --browser again."))
+	fmt.Println(st.dim.Render("  slk renews this session from the saved cookie when the token expires."))
+	fmt.Println(st.dim.Render("  If Slack signs the browser out, run slk --add-workspace --login (browser"))
+	fmt.Println(st.dim.Render("  extension) or slk --add-workspace --browser again."))
 	fmt.Println(st.dim.Render("  Run ") + st.step.Render("slk") + st.dim.Render(" to start."))
 	fmt.Println()
 	return nil

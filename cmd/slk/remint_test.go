@@ -115,3 +115,25 @@ func TestRemintTokensLeavesBrowserSessionsAlone(t *testing.T) {
 		t.Errorf("minted for %v, want only the desktop workspace", mintedFor)
 	}
 }
+
+// A token from slk's own login profile is renewed from that profile, never
+// from the desktop app's session.
+func TestRemintTokensLeavesLoginSessionsAlone(t *testing.T) {
+	login := slackclient.Token{
+		AccessToken: "xoxc-login", Cookie: "c-login", Domain: "acme",
+		TeamID: "T1", TeamName: "Acme", Source: slackclient.TokenSourceLogin,
+	}
+	saved := map[string]slackclient.Token{}
+	out := remintTokens(context.Background(), []slackclient.Token{login},
+		func() (string, error) { return "c-desktop", nil },
+		func() (map[string]string, error) { return map[string]string{"T1": "xoxc-desktop-user"}, nil },
+		func(_ context.Context, domain, _ string) (string, error) { return "xoxc-" + domain, nil },
+		func(tok slackclient.Token) error { saved[tok.TeamID] = tok; return nil },
+	)
+	if out[0] != login {
+		t.Errorf("login session changed: %+v", out[0])
+	}
+	if len(saved) != 0 {
+		t.Errorf("login session was saved over: %+v", saved)
+	}
+}
