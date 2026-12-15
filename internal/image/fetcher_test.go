@@ -389,6 +389,37 @@ func TestFetcher_FetchPopulatesPrerender(t *testing.T) {
 	}
 }
 
+// bgChangeImage changes the encode background the first time its pixels
+// are read, the way a theme switch landing mid-encode would.
+type bgChangeImage struct {
+	image.Image
+	once sync.Once
+}
+
+func (i *bgChangeImage) At(x, y int) imgcolor.Color {
+	i.once.Do(func() { SetEncodeBackground(imgcolor.RGBA{R: 7, G: 8, B: 9, A: 255}) })
+	return i.Image.At(x, y)
+}
+
+// TestMaybePrerender_DropsResultWhenBackgroundChanges pins the theme
+// race: the encoders read the compositing background while they run, so
+// a render encoded before a switch must not be stored under the new
+// theme's cache key, or the new theme serves old-coloured pixels.
+func TestMaybePrerender_DropsResultWhenBackgroundChanges(t *testing.T) {
+	SetEncodeBackground(imgcolor.RGBA{R: 1, G: 2, B: 3, A: 255})
+	cache, _ := NewCache(t.TempDir(), 10)
+	f := NewFetcher(cache, http.DefaultClient)
+	f.ConfigurePrerender(ProtoHalfBlock)
+
+	cellTarget := image.Pt(4, 2)
+	src := &bgChangeImage{Image: image.NewRGBA(image.Rect(0, 0, 8, 4))}
+	f.maybePrerender("bgkey", src, cellTarget)
+
+	if _, ok := f.Prerendered("bgkey", cellTarget, ProtoHalfBlock); ok {
+		t.Fatal("prerender stored pixels encoded against the old background under the new key")
+	}
+}
+
 // TestFetcher_DecodesWebP exercises the WebP decode path that Slack's
 // avatar CDN now serves for many users. Without a registered WebP
 // decoder the download succeeds but image.Decode fails with "image:
