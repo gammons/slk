@@ -1,4 +1,4 @@
-package draftlist
+package itemlist
 
 import (
 	"testing"
@@ -18,15 +18,17 @@ func clickRows() []Row {
 // geometry the click router uses cannot drift from what renderBox draws.
 func TestBoxSizeMatchesRender(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		rows []Row
+		name   string
+		rows   []Row
+		footer string
 	}{
-		{"rows", clickRows()},
-		{"empty", nil},
-		{"scrolling", make([]Row, maxVisibleRows+4)},
+		{"rows", clickRows(), ""},
+		{"empty", nil, ""},
+		{"scrolling", make([]Row, maxVisibleRows+4), ""},
+		{"footer", clickRows(), "Enter Open · c Complete · d Cancel · Esc Close"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := New()
+			m := New("Items", "No items", tc.footer)
 			m.SetRows(tc.rows)
 			m.Open()
 			w, h := m.BoxSize(80, 24)
@@ -44,15 +46,15 @@ func TestBoxSizeMatchesRender(t *testing.T) {
 // TestClickRowSelectsRow checks that a click on a list row selects it,
 // and that clicks on the title or below the last row do nothing.
 func TestClickRowSelectsRow(t *testing.T) {
-	m := New()
+	m := New("Drafts", "No drafts", "")
 	m.SetRows(clickRows())
 	m.Open()
 
 	if !m.ClickRow(80, 24, listTopOffset()+2) {
 		t.Fatal("ClickRow on a row should return true")
 	}
-	if m.selected != 2 {
-		t.Errorf("selected = %d, want 2", m.selected)
+	if i, ok := m.Selected(); !ok || i != 2 {
+		t.Errorf("selected = %d, %t; want 2, true", i, ok)
 	}
 	if m.ClickRow(80, 24, listTopOffset()-1) {
 		t.Error("ClickRow above the list should return false")
@@ -60,7 +62,7 @@ func TestClickRowSelectsRow(t *testing.T) {
 	if m.ClickRow(80, 24, listTopOffset()+3) {
 		t.Error("ClickRow past the last row should return false")
 	}
-	if m.selected != 2 {
-		t.Errorf("a missed click moved the selection to %d", m.selected)
+	if i, ok := m.Selected(); !ok || i != 2 {
+		t.Errorf("a missed click moved the selection to %d, %t", i, ok)
 	}
 }

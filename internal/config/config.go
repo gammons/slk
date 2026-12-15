@@ -299,6 +299,8 @@ type Sidebar struct {
 	// EnterKeepsFocus leaves focus where it is when Enter opens a
 	// conversation, the Threads or Activity row, or (in the workspace
 	// rail) a workspace, so j/k and Enter can skim them; l moves on.
+	// Enter on a message likewise opens its thread with focus left on
+	// the messages, when the thread is drawn beside them.
 	// Default off: focus moves to the messages pane.
 	EnterKeepsFocus bool `toml:"enter_keeps_focus"`
 }

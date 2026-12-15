@@ -194,7 +194,7 @@ func TestFrameOutput_MissingFramePassesTextWithoutPainterMutation(t *testing.T) 
 
 // The sixel plan belongs inside synchronized output: immediately before
 // the final CSI ?2026l reset, never after it.
-func TestFrameOutput_InsertsSixelBeforeSynchronizedOutputReset(t *testing.T) {
+func TestFrameOutput_InsertsSixelAfterSynchronizedOutputReset(t *testing.T) {
 	var raw bytes.Buffer
 	frames := NewSixelFrameStore()
 	out := NewFrameOutput(&raw, frames)
@@ -211,15 +211,20 @@ func TestFrameOutput_InsertsSixelBeforeSynchronizedOutputReset(t *testing.T) {
 	if diffAt < 0 || paintAt < 0 || resetAt < 0 {
 		t.Fatalf("output missing components; got %q", got)
 	}
-	if !(diffAt < paintAt && paintAt < resetAt) {
-		t.Fatalf("expected diff < DCS < ?2026l; got %q", got)
+	// The paints must follow the sync window's CLOSE: a terminal defers
+	// the grid updates inside ?2026h..?2026l and applies them at the
+	// close, which would cover paints emitted inside the window (foot:
+	// screen-wide layout changes covered freshly painted avatars).
+	if !(diffAt < resetAt && resetAt < paintAt) {
+		t.Fatalf("expected diff < ?2026l < DCS; got %q", got)
 	}
 }
 
 // When a placement moves on scroll, its erase must land BEFORE the text
 // diff (ECH blanks the cells it clears — after the diff it would wipe
 // the text that scrolled into the vacated region) while the paint lands
-// after the diff. Both stay inside the synchronized-output window.
+// after the sync window's close, so the terminal applies the frame's
+// text before the pixels go over it.
 func TestFrameOutput_ErasePrecedesTextDiffPaintFollows(t *testing.T) {
 	var raw bytes.Buffer
 	frames := NewSixelFrameStore()
@@ -244,8 +249,8 @@ func TestFrameOutput_ErasePrecedesTextDiffPaintFollows(t *testing.T) {
 	if eraseAt < 0 || paintAt < 0 || textAt < 0 || resetAt < 0 {
 		t.Fatalf("output missing components; got %q", got)
 	}
-	if !(eraseAt < textAt && textAt < paintAt && paintAt < resetAt) {
-		t.Fatalf("expected erase < diff-text < DCS < ?2026l; got %q", got)
+	if !(eraseAt < textAt && textAt < resetAt && resetAt < paintAt) {
+		t.Fatalf("expected erase < diff-text < ?2026l < DCS; got %q", got)
 	}
 }
 

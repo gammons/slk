@@ -273,6 +273,7 @@ func run() error {
 	// which avoids a flash of the wrong theme without needing to know
 	// the active TeamID up front (workspaces connect in goroutines).
 	styles.Apply(cfg.Appearance.Theme, cfg.Theme)
+	imgpkg.SetEncodeBackground(styles.ThemeBackground())
 
 	styles.ApplyCompact(cfg.Appearance.Compact)
 
@@ -1652,6 +1653,7 @@ func run() error {
 		if cfg.EffectiveSyncDrafts() {
 			app.SetDraftService(draftService(router))
 		}
+		app.SetTodoService(todoService(router))
 
 		sendTyping := func(channelID string) {
 			wctx := router.Active()
@@ -1707,6 +1709,8 @@ func run() error {
 			TeamName:         wctx.TeamName,
 			Domain:           wctx.Client.TeamSubdomain(),
 			PermalinkDomains: snap.PermalinkDomains(teamID),
+			EnterpriseID:     wctx.Client.EnterpriseID(),
+			GridMember:       wctx.Client.IsGridMember(),
 			UserHandles:      userIDHandles(db),
 			Theme:            snap.ResolveTheme(teamID),
 			SidebarWidth:     snap.ResolveWidth(teamID),
@@ -2015,6 +2019,8 @@ func run() error {
 				TeamName:         wctx.TeamName,
 				Domain:           wctx.Client.TeamSubdomain(),
 				PermalinkDomains: cfgSnap.PermalinkDomains(wctx.TeamID),
+				EnterpriseID:     wctx.Client.EnterpriseID(),
+				GridMember:       wctx.Client.IsGridMember(),
 				UserHandles:      userIDHandles(db),
 				Theme:            cfgSnap.ResolveTheme(wctx.TeamID),
 				SidebarWidth:     cfgSnap.ResolveWidth(wctx.TeamID),

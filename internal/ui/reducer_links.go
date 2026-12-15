@@ -38,6 +38,7 @@ type pendingLinkNav struct {
 	threadOpened bool
 	loadsDone    int
 	fetchApplied bool
+	fromTodo     bool // invalidated with the to-do list's workspace scope
 }
 
 // Only permalink loads carry this envelope; ordinary thread refreshes must
@@ -407,7 +408,7 @@ func (a *App) completePendingLinkNav(channelID string, authoritative bool) tea.C
 		seq := a.aroundSeq
 		channels := a.channels
 		chID, ts := p.ChannelID, p.MessageTS
-		return func() tea.Msg {
+		cmd := func() tea.Msg {
 			msg := channels.FetchAround(chID, ts)
 			if m, ok := msg.(MessagesAroundLoadedMsg); ok {
 				m.Seq = seq
@@ -415,6 +416,10 @@ func (a *App) completePendingLinkNav(channelID string, authoritative bool) tea.C
 			}
 			return msg
 		}
+		if p.fromTodo {
+			return scopeTodoJump(a.todoScope(), cmd)
+		}
+		return cmd
 	}
 	return nil
 }

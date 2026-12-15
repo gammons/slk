@@ -7,14 +7,14 @@ package ui
 import (
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/gammons/slk/internal/ui/draftlist"
+	"github.com/gammons/slk/internal/ui/itemlist"
 )
 
 func handleDraftsMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	act, i := a.draftList.HandleKey(normalizeFinderKey(msg))
-	if act != draftlist.None && i < len(a.draftListItems) {
+	if act != itemlist.None && i < len(a.draftListItems) {
 		d := a.draftListItems[i]
-		if act == draftlist.Delete {
+		if act == itemlist.Delete {
 			a.confirmDeleteDraft(d) // switches to ModeConfirm, closing the list
 			return nil
 		}

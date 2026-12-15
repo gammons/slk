@@ -131,7 +131,9 @@ show_unread_in_collapsed = false  # true: a collapsed section still lists its
                                   # unread channels (and the open one)
 enter_keeps_focus = false   # true: Enter opens a conversation (or Threads,
                             # Drafts, Activity, or a workspace in the rail) but keeps
-                            # focus in the list, to skim with j/k; l moves on
+                            # focus in the list, to skim with j/k; l moves on.
+                            # Enter on a message opens its thread and keeps focus on
+                            # the messages, when the thread fits beside them
 
 [compose]
 editor = "nvim"   # Ctrl+E editor, used when $VISUAL and $EDITOR are unset
@@ -155,8 +157,9 @@ mention_pills = false   # true: "↑/↓ Unread mentions" pills while a mentione
                         # channel is scrolled out of view (click to reach it)
 
 [cache]
-message_retention_days = 30
-max_db_size_mb = 500
+message_retention_days = 30   # not implemented: cached messages are never
+                              # pruned by age
+max_db_size_mb = 500          # not implemented: cache.db has no size limit
 max_image_cache_mb = 200
 identity_ttl_days = 7   # refetch a cached user/bot name and avatar this many
                         # days after it was resolved; 0 = never refresh

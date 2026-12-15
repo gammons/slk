@@ -58,6 +58,8 @@ type KeyMap struct {
 	MarksList           key.Binding
 	MarksDelete         key.Binding
 	DraftsList          key.Binding
+	TodoAdd             key.Binding
+	TodosList           key.Binding
 	NextUnread          key.Binding
 	PrevUnread          key.Binding
 	NextMention         key.Binding
@@ -145,7 +147,7 @@ func DefaultKeyMap() KeyMap {
 		OpenSlackLink:   key.NewBinding(key.WithKeys("P"), key.WithHelp("P", "open a pasted Slack message link")),
 		DownloadFile:    key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "download file in message")),
 		MarkUnread:      key.NewBinding(key.WithKeys("U"), key.WithHelp("U", "mark unread")),
-		MarkSet:         key.NewBinding(key.WithKeys("m"), key.WithHelp("m", "set mark (sidebar: conversation)")),
+		MarkSet:         key.NewBinding(key.WithKeys("m"), key.WithHelp("m", "set mark (A-Z persist; sidebar: conversation)")),
 		JumpMark:        key.NewBinding(key.WithKeys("'", "`"), key.WithHelp("'/`", "jump to mark")),
 		JumpToParent:    key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "go to the open thread's message in its channel")),
 		// Keyless help-only entries (same trick as WorkspaceFinder
@@ -157,6 +159,8 @@ func DefaultKeyMap() KeyMap {
 		MarksList:      key.NewBinding(key.WithHelp(":marks", "list marks")),
 		MarksDelete:    key.NewBinding(key.WithHelp(":delmarks", "delete marks by letter")),
 		DraftsList:     key.NewBinding(key.WithHelp(":drafts", "list Slack drafts")),
+		TodoAdd:        key.NewBinding(key.WithHelp(":todo", "add selected message to Slack to-dos")),
+		TodosList:      key.NewBinding(key.WithHelp(":todos", "open Slack to-dos")),
 		NextUnread:     key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "next unread channel")),
 		PrevUnread:     key.NewBinding(key.WithKeys("A"), key.WithHelp("A", "prev unread channel")),
 		NextMention:    key.NewBinding(key.WithKeys("z"), key.WithHelp("z", "next channel with mentions")),
