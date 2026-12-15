@@ -145,6 +145,12 @@ func TestProbeSixel_ReadsReply(t *testing.T) {
 // The poll-based production path (real *os.File) must reach the same
 // answer as the goroutine fallback, and must not leave a reader behind
 // that steals bytes from bubbletea afterwards (the issue #50 hazard).
+//
+// The reply is written after a short delay rather than up front: the
+// probe now drains pending input before its query, and a reply queued
+// BEFORE the probe counts as stale debris to discard — exactly what
+// protects the real terminal, where only the probe's own query can
+// produce a reply.
 func TestProbeSixel_PollPathOnRealPipe(t *testing.T) {
 	skipPipeProbeOnWindows(t)
 	pr, pw, err := os.Pipe()
@@ -154,9 +160,10 @@ func TestProbeSixel_PollPathOnRealPipe(t *testing.T) {
 	defer pr.Close()
 	defer pw.Close()
 
-	if _, err := pw.Write([]byte("\x1b[?62;4;22c")); err != nil {
-		t.Fatalf("pipe write: %v", err)
-	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		pw.Write([]byte("\x1b[?62;4;22c"))
+	}()
 	var w bytes.Buffer
 	if ok := ProbeSixel(&w, pr, time.Second); !ok {
 		t.Fatal("expected sixel-capable DA1 reply to be recognized")
@@ -173,6 +180,55 @@ func TestProbeSixel_PollPathOnRealPipe(t *testing.T) {
 	if err != nil || n != 1 || buf[0] != 'X' {
 		t.Fatalf("expected to read 'X' from pipe after probe; got n=%d err=%v buf=%q",
 			n, err, buf[:n])
+	}
+}
+
+// Regression: stale debris sitting in the input queue when the probe
+// starts — here a complete DA1 reply that lacks the sixel attribute,
+// the 9-byte shape the failing capture read — must not end the scan.
+// The drain discards it, and the terminal's real answer (which only
+// arrives in response to the probe's own query) decides.
+func TestProbeSixel_DrainsStaleReplyBeforeQuery(t *testing.T) {
+	skipPipeProbeOnWindows(t)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+
+	if _, err := pw.Write([]byte("\x1b[?62;22c")); err != nil {
+		t.Fatalf("pipe write: %v", err)
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		pw.Write([]byte("\x1b[?62;4;22;28;52c"))
+	}()
+
+	var w bytes.Buffer
+	if !ProbeSixel(&w, pr, time.Second) {
+		t.Fatal("stale debris must not defeat the probe; the real answer advertises sixel")
+	}
+}
+
+// A stale reply alone (no real answer follows) still fails the probe,
+// with the drain having removed it before the query: the poll waits out
+// the timeout on a quiet queue.
+func TestProbeSixel_StaleReplyAloneFails(t *testing.T) {
+	skipPipeProbeOnWindows(t)
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+
+	if _, err := pw.Write([]byte("\x1b[?62;22c")); err != nil {
+		t.Fatalf("pipe write: %v", err)
+	}
+	var w bytes.Buffer
+	if ProbeSixel(&w, pr, 100*time.Millisecond) {
+		t.Fatal("a terminal whose only reply lacks sixel must not be upgraded")
 	}
 }
 

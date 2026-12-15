@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/ui/wintree"
 )
@@ -117,6 +118,17 @@ func (a *App) absolutePreviewSixelPlacement(p imgpkg.SixelPaint) (imgpkg.SixelPl
 // at most once, however many placements share it: a frame can carry
 // hundreds of emoji, and splitting the whole screen per placement made
 // this O(placements x screen).
+//
+// It also sets Volatile on a placement whose rows the renderer rewrites
+// on every flush. Ultraviolet's transformLine repaints any line holding
+// a cell wider than one column — an emoji, CJK — with an EraseLineRight
+// from column 0 even when the line is unchanged between frames, and the
+// erase removes the sixel pixels sitting on that line. The guard
+// fingerprints only the frame text, which is unchanged, so without this
+// the painter would never repaint the image. The renderer measures
+// cells with grapheme widths (declareGraphemeWidths), so the test here
+// mirrors that: any grapheme cluster wider than one column makes the
+// row drift.
 func stampFrameGuards(screen string, placements []imgpkg.SixelPlacement) {
 	if screen == "" || len(placements) == 0 {
 		return
@@ -133,6 +145,15 @@ func stampFrameGuards(screen string, placements []imgpkg.SixelPlacement) {
 		rowHash[r] = h
 		return h
 	}
+	rowDrift := make(map[int]bool, len(placements))
+	driftRow := func(r int) bool {
+		if d, ok := rowDrift[r]; ok {
+			return d
+		}
+		d := r >= 0 && r < len(lines) && lineHasWideCell(lines[r])
+		rowDrift[r] = d
+		return d
+	}
 	for i := range placements {
 		top, rows := placements[i].Row-1, placements[i].Rows
 		f := fnv.New64a()
@@ -141,10 +162,33 @@ func stampFrameGuards(screen string, placements []imgpkg.SixelPlacement) {
 			if r < 0 {
 				continue
 			}
+			if driftRow(r) {
+				placements[i].Volatile = true
+			}
 			binary.LittleEndian.PutUint64(b[:], hashRow(r))
 			f.Write(b[:])
 			f.Write([]byte{0})
 		}
 		placements[i].Guard = strconv.FormatUint(f.Sum64(), 36)
 	}
+}
+
+// lineHasWideCell reports whether the screen line holds a cell the
+// renderer records as wider than one column. It walks the line with the
+// same decoder the renderer decomposes cells with, so escape sequences
+// carry no cells and every printable cluster's width is the one the
+// renderer's drift test sees.
+func lineHasWideCell(line string) bool {
+	var state byte
+	for len(line) > 0 {
+		_, w, n, newState := ansi.GraphemeWidth.DecodeSequenceInString(line, state, nil)
+		if n <= 0 {
+			return false
+		}
+		if w > 1 {
+			return true
+		}
+		line, state = line[n:], newState
+	}
+	return false
 }

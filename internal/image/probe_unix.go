@@ -4,10 +4,46 @@ package image
 
 import (
 	"errors"
+	"io"
+	"os"
 	"time"
 
+	"github.com/gammons/slk/internal/debuglog"
 	"golang.org/x/sys/unix"
 )
+
+// drainInput discards whatever bytes are pending in the terminal's
+// input queue before a probe writes its query. Leftovers — a reply the
+// previous process never read before exiting, debris from a crashed
+// program — would otherwise be collected by this probe's poll loop
+// before the terminal's real answer, and a stale byte run that parses
+// as a complete CSI-? reply ends the scan early with the wrong verdict:
+// the sixel probe once read a 9-byte "\x1b[?62;22c" fragment (a
+// no-sixel DA1 shape no current foot sends) instead of foot's real
+// 15-byte answer, and silently fell back to half-block rendering.
+//
+// Typed-ahead keystrokes in the tiny window between process start and
+// the first probe are sacrificed; a mis-detected protocol costs far
+// more than re-typing a key. Best effort: errors leave the queue as
+// is.
+func drainInput(r io.Reader) {
+	f, ok := r.(*os.File)
+	if !ok {
+		return
+	}
+	for {
+		fds := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLIN}}
+		n, err := unix.Poll(fds, 0)
+		if err != nil || n == 0 {
+			return
+		}
+		var buf [256]byte
+		rn, err := unix.Read(int(f.Fd()), buf[:])
+		if err != nil || rn == 0 {
+			return
+		}
+	}
+}
 
 // pollProbe reads from fd up to timeout, handing everything collected
 // so far to scan until it reports a complete reply. Synchronous (no
@@ -59,6 +95,9 @@ func pollProbe(fd int, timeout time.Duration, scan func([]byte) (bool, bool)) (b
 			return false, bytesRead, "poll_err:" + err.Error()
 		}
 		if n == 0 {
+			if len(collected) > 0 {
+				debuglog.ImgRender("probe timed out with %d bytes collected: %q", bytesRead, collected)
+			}
 			return false, bytesRead, "timeout"
 		}
 		// Check for hangup / error on the fd.
@@ -81,6 +120,7 @@ func pollProbe(fd int, timeout time.Duration, scan func([]byte) (bool, bool)) (b
 			if ok {
 				return true, bytesRead, "got_ok"
 			}
+			debuglog.ImgRender("probe reply rejected, %d bytes: %q", bytesRead, collected)
 			return false, bytesRead, "got_reply_no_ok"
 		}
 	}
