@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/gammons/slk/internal/core"
 )
 
@@ -84,5 +86,15 @@ func TestNewMessagePicker_DropsAnAnswerFromAnotherWorkspaceOrSession(t *testing.
 	a.Update(RemoteUsersFoundMsg{TeamID: "T1", Query: "z", Gen: a.pendingUserSearchGen, Users: stranger})
 	if view := a.newMessagePicker.View(120); !strings.Contains(view, "Zed Stranger") {
 		t.Errorf("the current answer did not reach the picker:\n%s", view)
+	}
+}
+
+func TestNewMessagePicker_ADismissedPickerDoesNotSearch(t *testing.T) {
+	a, _ := userSearchApp(t)
+	_, cmd := a.Update(keyPress('z'))
+	tick := deliveredMsgs[userSearchDebounceMsg](t, cmd)[0]
+	a.Update(keyCode(tea.KeyEscape))
+	if _, cmd := a.Update(tick); cmd != nil {
+		t.Error("the pause ended after Esc and a search was still issued")
 	}
 }

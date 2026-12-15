@@ -562,12 +562,14 @@ func (r *userResolver) applyEdgeUser(u edge.User) {
 
 // recordEdgeUser is applyEdgeUser with the avatar preload optional,
 // for a caller that records users nobody is about to draw (the
-// new-message picker's search results).
+// new-message picker's search results). A user the avatar cache
+// already holds is not skipped: this call stores the new URL, so no
+// later lookup would see that the picture changed.
 func (r *userResolver) recordEdgeUser(u edge.User, preloadAvatar bool) {
 	defer r.inflight.Delete(u.ID)
 	name := edgeUserName(u)
 	isExternal := u.TeamID != "" && u.TeamID != r.teamID
-	if preloadAvatar {
+	if preloadAvatar || r.avatars.URL(u.ID) != "" {
 		var oldURL string
 		if prev, err := r.db.GetUser(u.ID); err == nil {
 			oldURL = prev.AvatarURL

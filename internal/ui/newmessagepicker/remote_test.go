@@ -75,3 +75,11 @@ func TestAddRemote_KeepsTheHighlightedUserAndTheCallersSlice(t *testing.T) {
 		t.Errorf("caller's array was written: seed[4] = %+v", seed[4])
 	}
 }
+
+func TestAddRemote_KeepsTheServersOrder(t *testing.T) {
+	m := openWithQuery("z") // local: Carla Diaz, by substring
+	m.AddRemote("z", []User{{ID: "U9", DisplayName: "Zoe"}, {ID: "U8", DisplayName: "Zach"}})
+	if got := shownIDs(&m); !reflect.DeepEqual(got, []string{"U9", "U8", "U3"}) {
+		t.Errorf("shown = %v; want [U9 U8 U3]: the server's order, not by name", got)
+	}
+}

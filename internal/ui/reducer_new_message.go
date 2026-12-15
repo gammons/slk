@@ -58,7 +58,7 @@ var reduceNewMessagePicker reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, boo
 		return nil, true
 
 	case userSearchDebounceMsg:
-		if m.gen != a.pendingUserSearchGen || m.query == "" {
+		if m.gen != a.pendingUserSearchGen || m.query == "" || !a.newMessagePicker.IsVisible() {
 			return nil, true
 		}
 		channels := a.channels

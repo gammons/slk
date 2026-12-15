@@ -75,3 +75,29 @@ func TestSearchUsersRemote_EmptyQueryOrFailureGivesNil(t *testing.T) {
 		t.Errorf("failed request: got %+v; want nil", got)
 	}
 }
+
+// A search result starts no avatar download for a person nobody drew,
+// but a picture already loaded follows its new URL.
+func TestRecordEdgeUser_ReloadsOnlyAnAvatarAlreadyLoaded(t *testing.T) {
+	img := avatarPNGServer(t)
+	avc, ready := newReadyAvatarCache(t)
+	r := newUserResolver("T1", nil, newTestDB(t), avc, nil, nil, nil)
+	user := func(id, pic string) edge.User {
+		u := edgeUser(id, "n", "", "", "T1")
+		u.Profile.ImageOriginal = img.URL + pic
+		return u
+	}
+
+	r.recordEdgeUser(user("U1", "/a"), false)
+	if got := avc.URL("U1"); got != "" {
+		t.Errorf("a person nobody drew got an avatar load: %q", got)
+	}
+
+	r.applyEdgeUser(user("U2", "/a"))
+	<-ready
+	r.recordEdgeUser(user("U2", "/b"), false)
+	if got, want := avc.URL("U2"), img.URL+"/b"; got != want {
+		t.Fatalf("loaded avatar URL = %q; want the new one, %q", got, want)
+	}
+	<-ready // the reload, so nothing outlives the test
+}

@@ -65,11 +65,12 @@ type Model struct {
 	// typedIDs offers a row for a complete user ID typed into the query
 	// even when the picker does not know that user (SetTypedUserIDs).
 	typedIDs bool
-	// remote holds the IDs the server returned for remoteQuery. While
-	// the query is still remoteQuery they are listed even when the
-	// local match rules reject them (the server also matches email
-	// and fuzzy spellings).
-	remote      map[string]struct{}
+	// remote maps the IDs the server returned for remoteQuery to their
+	// position in its answer. While the query is still remoteQuery
+	// they are listed even when the local match rules reject them
+	// (the server also matches email and fuzzy spellings), and keep
+	// the server's order (rank).
+	remote      map[string]int
 	remoteQuery string
 }
 
@@ -108,12 +109,12 @@ func (m *Model) AddRemote(query string, users []User) {
 		held = m.users[m.filtered[m.highlight]].ID
 	}
 	m.dropTyped()
-	m.remote = make(map[string]struct{}, len(users))
+	m.remote = make(map[string]int, len(users))
 	m.remoteQuery = query
 	// Clip so the append never writes into the caller's array.
 	m.users = slices.Clip(m.users)
-	for _, u := range users {
-		m.remote[u.ID] = struct{}{}
+	for i, u := range users {
+		m.remote[u.ID] = i
 		if !slices.ContainsFunc(m.users, func(k User) bool { return k.ID == u.ID }) {
 			m.users = append(m.users, u)
 		}
