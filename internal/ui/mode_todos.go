@@ -22,8 +22,16 @@ type todoDialog struct {
 	items           []core.TodoItem
 	rows            []itemlist.Row
 	seq             uint64
+	loadSeq         uint64
+	loading         bool
 	removePromptSeq uint64
 	pending         map[todoTarget]bool
+	// A confirmed write from an earlier opening blocks new writes to its
+	// row until a server read reconciles it, even if the read fails.
+	stale map[core.TodoRef]bool
+	// A completion in this opening is applied immediately. A load already
+	// in flight when it completed must not undo it.
+	completedWhileLoading map[core.TodoRef]bool
 }
 
 func newTodoDialog() todoDialog {
@@ -34,6 +42,8 @@ func (d *todoDialog) close() {
 	d.list.Close()
 	d.list.SetRows(nil)
 	d.items, d.rows = nil, nil
+	d.loading = false
+	d.stale, d.completedWhileLoading = nil, nil
 }
 
 func (a *App) ownsTodoRemovePrompt() bool {
@@ -83,11 +93,7 @@ func cmdTodos(a *App, _ commandArgs) tea.Cmd {
 	a.todos.list.SetEmpty("Loading to-dos…")
 	a.todos.list.Open()
 	a.SetMode(ModeTodos)
-	scope := a.todoScope()
-	return func() tea.Msg {
-		items, err := svc.List(scope.teamID)
-		return todosLoadedMsg{scope: scope, items: items, err: err}
-	}
+	return a.loadTodos(a.todoScope())
 }
 
 func handleTodosMode(a *App, msg tea.KeyMsg) tea.Cmd {
@@ -105,7 +111,7 @@ func handleTodosMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		return a.openTodoSource(d.items[i])
 	case itemlist.Delete:
 		scope, ref := a.todoScope(), d.items[i].Ref
-		if !d.pending[todoTarget{teamID: scope.teamID, ref: ref}] {
+		if d.canMutate(todoTarget{teamID: scope.teamID, ref: ref}) {
 			row := d.rows[i]
 			a.openConfirmPrompt("Remove to-do?", row.Destination+": "+row.Preview, func() tea.Msg {
 				return todoRemoveConfirmedMsg{scope: scope, ref: ref}

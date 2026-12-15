@@ -63,6 +63,13 @@ func (m *Model) SetRows(rows []Row) {
 // Selected returns the highlighted row's index, if there is a row.
 func (m Model) Selected() (int, bool) { return m.selected, len(m.rows) > 0 }
 
+// Select highlights the given row if it exists.
+func (m *Model) Select(i int) {
+	if i >= 0 && i < len(m.rows) {
+		m.selected = i
+	}
+}
+
 // Open shows the dialog with the first row selected.
 func (m *Model) Open() {
 	m.visible = true
@@ -106,8 +113,11 @@ const (
 
 func boxWidth(termWidth int) int { return max(min(termWidth*2/3, 100), 30) }
 
+// Row actions should not be advertised while the list is empty.
+func (m Model) hasFooter() bool { return m.footer != "" && len(m.rows) > 0 }
+
 func (m Model) chromeRows() int {
-	if m.footer != "" {
+	if m.hasFooter() {
 		return boxChromeRows + 2 // separator and footer
 	}
 	return boxChromeRows
@@ -181,7 +191,7 @@ func (m Model) renderBox(termWidth, termHeight int) string {
 		lines = append(lines, line)
 	}
 	var footer string
-	if m.footer != "" {
+	if m.hasFooter() {
 		footer = s.Footer.Render(truncate.StringWithTail(m.footer, uint(width-4), "…"))
 	}
 	return chrome.Frame{

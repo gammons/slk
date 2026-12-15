@@ -371,43 +371,351 @@ func TestTodosOnlyOpensValidatedPermalinkForMissingChannel(t *testing.T) {
 	}
 }
 
-func TestTodosDropsOldLoadsAndCompletionAfterReopen(t *testing.T) {
+func TestTodosDropsOldLoadsAndDoesNotRefreshAfterClosedOtherTeamOrFailedWrite(t *testing.T) {
+	for _, outcome := range []string{"closed", "other workspace", "failed write"} {
+		t.Run(outcome, func(t *testing.T) {
+			a := todoTestApp(t)
+			ref := core.TodoRef{ChannelID: "C1", MessageTS: todoParentTS}
+			text := "Old task"
+			var lists []string
+			var completes int
+			a.SetTodoService(core.NewTodoService(core.TodoServiceFuncs{
+				List: func(team string) ([]core.TodoItem, error) {
+					lists = append(lists, team)
+					return []core.TodoItem{{Ref: ref, Text: text + " in " + team, Found: true}}, nil
+				},
+				Complete: func(team string, got core.TodoRef) error {
+					completes++
+					if team != "T1" || got != ref {
+						t.Errorf("Complete = %q/%+v, want T1/%+v", team, got, ref)
+					}
+					if outcome == "failed write" {
+						return errors.New("write refused")
+					}
+					return nil
+				},
+			}))
+			old := todoResult(t, todoPrompt(a, "todos"))
+			a.Update(keyCode(tea.KeyEscape))
+			text = "Current task"
+			feed(t, a, todoPrompt(a, "todos"), 0)
+			a.Update(old)
+			todoFrame(t, a, "[Open]  Current task in T1")
+			_, complete := a.Update(keyPress('c'))
+			a.Update(keyCode(tea.KeyEscape))
+			want := []string{"T1", "T1"}
+			switch outcome {
+			case "other workspace":
+				a.Update(WorkspaceSwitchedMsg{TeamID: "T2"})
+				want = append(want, "T2")
+				feed(t, a, todoPrompt(a, "todos"), 0)
+			case "failed write":
+				want = append(want, "T1")
+				feed(t, a, todoPrompt(a, "todos"), 0)
+			}
+			feed(t, a, complete, 0)
+			switch outcome {
+			case "other workspace":
+				todoFrame(t, a, "[Open]  Current task in T2")
+			case "failed write":
+				todoFrame(t, a, "[Open]  Current task in T1")
+			case "closed":
+				if strings.Contains(ansi.Strip(a.View().Content), "Current task") {
+					t.Error("completion reopened the list")
+				}
+			}
+			if completes != 1 || !slices.Equal(lists, want) {
+				t.Errorf("calls = %v reads, %d completes; want %v reads, 1 complete", lists, completes, want)
+			}
+		})
+	}
+}
+
+func TestTodosReopensWhileCompletionIsPending(t *testing.T) {
+	for _, lateLoad := range []bool{false, true} {
+		name := "reopen load answers first"
+		if lateLoad {
+			name = "refresh answers first"
+		}
+		t.Run(name, func(t *testing.T) {
+			a := todoTestApp(t)
+			ref := core.TodoRef{ChannelID: "C1", MessageTS: todoParentTS}
+			var lists, completes int
+			a.SetTodoService(core.NewTodoService(core.TodoServiceFuncs{
+				List: func(team string) ([]core.TodoItem, error) {
+					lists++
+					if team != "T1" {
+						t.Errorf("List workspace = %q, want T1", team)
+					}
+					item := core.TodoItem{Ref: ref, Found: true, Text: "Original preview"}
+					if completes != 0 {
+						item.Completed = true
+						item.Text = "Refreshed preview"
+					}
+					return []core.TodoItem{item}, nil
+				},
+				Complete: func(team string, got core.TodoRef) error {
+					completes++
+					if team != "T1" || got != ref {
+						t.Errorf("Complete = %q/%+v, want T1/%+v", team, got, ref)
+					}
+					return nil
+				},
+			}))
+
+			feed(t, a, todoPrompt(a, "todos"), 0)
+			_, complete := a.Update(keyPress('c'))
+			a.Update(keyCode(tea.KeyEscape))
+			reopened := todoResult(t, todoPrompt(a, "todos"))
+			if !lateLoad {
+				a.Update(reopened)
+				todoFrame(t, a, "[Open]  Original preview")
+				_, duplicate := a.Update(keyPress('c'))
+				feed(t, a, duplicate, 0)
+			}
+			_, refresh := a.Update(todoResult(t, complete))
+			if !lateLoad {
+				todoFrame(t, a, "[Open]  Original preview")
+				_, duplicate := a.Update(keyPress('c'))
+				feed(t, a, duplicate, 0)
+			}
+			feed(t, a, refresh, 0)
+			if lateLoad {
+				a.Update(reopened)
+			}
+			todoFrame(t, a, "[Completed]  Refreshed preview")
+			_, duplicate := a.Update(keyPress('c'))
+			feed(t, a, duplicate, 0)
+			if lists != 3 || completes != 1 {
+				t.Errorf("calls = %d reads, %d completes; want 3 reads, 1 complete", lists, completes)
+			}
+		})
+	}
+}
+
+func TestTodosReopensWhileLastRemovalIsPending(t *testing.T) {
 	a := todoTestApp(t)
-	text := "Old task"
+	ref := core.TodoRef{ChannelID: "C1", MessageTS: todoParentTS}
+	var lists, removes, completes int
 	a.SetTodoService(core.NewTodoService(core.TodoServiceFuncs{
 		List: func(team string) ([]core.TodoItem, error) {
-			return []core.TodoItem{{Ref: core.TodoRef{ChannelID: "C1", MessageTS: todoParentTS}, Text: text + " in " + team, Found: true}}, nil
+			lists++
+			if team != "T1" {
+				t.Errorf("List workspace = %q, want T1", team)
+			}
+			if removes == 0 {
+				return []core.TodoItem{{Ref: ref, Found: true, Text: "Last task"}}, nil
+			}
+			return nil, nil
 		},
-		Complete: func(team string, ref core.TodoRef) error {
-			if team != "T1" || ref != (core.TodoRef{ChannelID: "C1", MessageTS: todoParentTS}) {
-				t.Errorf("delayed completion changed workspace or target: %q/%+v", team, ref)
+		Cancel: func(team string, got core.TodoRef) error {
+			removes++
+			if team != "T1" || got != ref {
+				t.Errorf("Cancel = %q/%+v, want T1/%+v", team, got, ref)
+			}
+			return nil
+		},
+		Complete: func(string, core.TodoRef) error { completes++; return nil },
+	}))
+	feed(t, a, todoPrompt(a, "todos"), 0)
+	a.Update(keyPress('d'))
+	todoFrame(t, a, "Remove to-do?")
+	_, confirm := a.Update(keyCode(tea.KeyEnter))
+	_, remove := a.Update(todoResult(t, confirm))
+	feed(t, a, todoPrompt(a, "todos"), 0)
+	todoFrame(t, a, "Last task")
+	a.Update(keyPress('d'))
+	todoFrame(t, a, "Last task")
+	_, refresh := a.Update(todoResult(t, remove))
+	a.Update(keyPress('d'))
+	todoFrame(t, a, "Last task")
+	feed(t, a, refresh, 0)
+	frame := todoFrame(t, a, "No message to-dos")
+	for _, unwanted := range []string{"Last task", "Enter Open", "c Complete", "d Cancel", "Remove to-do?"} {
+		if strings.Contains(frame, unwanted) {
+			t.Errorf("empty list still shows %q", unwanted)
+		}
+	}
+	for _, key := range []tea.KeyMsg{keyPress('c'), keyPress('d'), keyCode(tea.KeyEnter)} {
+		_, cmd := a.Update(key)
+		feed(t, a, cmd, 0)
+		todoFrame(t, a, "No message to-dos")
+	}
+	if lists != 3 || removes != 1 || completes != 0 {
+		t.Errorf("calls = %d reads, %d removes, %d completes; want 3 reads, 1 remove, no completes", lists, removes, completes)
+	}
+}
+
+func TestTodosReopensWhileAddIsPending(t *testing.T) {
+	a := todoTestApp(t, withMessages(messages.MessageItem{TS: todoParentTS, Text: "Source message", UserID: "U1"}))
+	a.messagepane.SelectByIndex(0)
+	var lists, adds int
+	ref := core.TodoRef{ChannelID: "C1", MessageTS: todoParentTS}
+	a.SetTodoService(core.NewTodoService(core.TodoServiceFuncs{
+		List: func(team string) ([]core.TodoItem, error) {
+			lists++
+			if team != "T1" {
+				t.Errorf("List workspace = %q, want T1", team)
+			}
+			if adds == 0 {
+				return nil, nil
+			}
+			return []core.TodoItem{{Ref: ref, Found: true, Text: "Added task preview"}}, nil
+		},
+		Add: func(team string, got core.TodoRef) error {
+			adds++
+			if team != "T1" || got != ref {
+				t.Errorf("Add = %q/%+v, want T1/%+v", team, got, ref)
 			}
 			return nil
 		},
 	}))
-	old := drainBatch(todoPrompt(a, "todos"))
-	a.Update(keyCode(tea.KeyEscape))
-	text = "First fresh task"
+	add := todoPrompt(a, "todo")
 	feed(t, a, todoPrompt(a, "todos"), 0)
-	for _, msg := range old {
-		a.Update(msg)
+	todoFrame(t, a, "No message to-dos")
+	feed(t, a, add, 0)
+	todoFrame(t, a, "[Open]  Added task preview")
+	if lists != 2 || adds != 1 {
+		t.Errorf("calls = %d reads, %d adds; want 2 reads, 1 add", lists, adds)
 	}
-	todoFrame(t, a, "First fresh task in T1")
+}
+
+func TestTodosOlderRefreshCannotUndoOtherCompletions(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		current    bool
+		olderFirst bool
+	}{
+		{name: "both writes from old list, newest refresh first"},
+		{name: "both writes from old list, older refresh first", olderFirst: true},
+		{name: "second write from current list", current: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := todoTestApp(t)
+			first := core.TodoRef{ChannelID: "C1", MessageTS: todoParentTS}
+			second := core.TodoRef{ChannelID: "C1", MessageTS: todoReplyTS}
+			keep := core.TodoRef{ChannelID: "C2", MessageTS: todoReplyTS}
+			var lists int
+			var writes []core.TodoRef
+			a.SetTodoService(core.NewTodoService(core.TodoServiceFuncs{
+				List: func(team string) ([]core.TodoItem, error) {
+					lists++
+					if team != "T1" {
+						t.Errorf("List workspace = %q, want T1", team)
+					}
+					items := []core.TodoItem{
+						{Ref: first, Found: true, Text: "First task", Completed: slices.Contains(writes, first)},
+						{Ref: second, Found: true, Text: "Second task", Completed: slices.Contains(writes, second)},
+						{Ref: keep, Found: true, Text: "Keep selected"},
+					}
+					if slices.Contains(writes, first) {
+						items[0], items[1], items[2] = items[1], items[2], items[0]
+					}
+					return items, nil
+				},
+				Complete: func(team string, ref core.TodoRef) error {
+					if team != "T1" {
+						t.Errorf("Complete workspace = %q, want T1", team)
+					}
+					writes = append(writes, ref)
+					return nil
+				},
+			}))
+			feed(t, a, todoPrompt(a, "todos"), 0)
+			_, completeFirst := a.Update(keyPress('c'))
+			var completeSecond tea.Cmd
+			if !tc.current {
+				a.Update(keyCode(tea.KeyDown))
+				_, completeSecond = a.Update(keyPress('c'))
+			}
+			a.Update(keyCode(tea.KeyEscape))
+			feed(t, a, todoPrompt(a, "todos"), 0)
+			a.Update(keyCode(tea.KeyDown))
+			if tc.current {
+				_, completeSecond = a.Update(keyPress('c'))
+			}
+			a.Update(keyCode(tea.KeyDown)) // Select a row with the same timestamp as another channel.
+			_, refresh := a.Update(todoResult(t, completeFirst))
+			older := todoResult(t, refresh)
+			_, refresh = a.Update(todoResult(t, completeSecond))
+			wantLists := 4
+			if tc.current {
+				todoFrame(t, a, "[Completed]  Second task")
+				wantLists = 3
+			}
+			if tc.olderFirst {
+				a.Update(older)
+				todoFrame(t, a, "[Open]  First task")
+			}
+			feed(t, a, refresh, 0)
+			if !tc.olderFirst {
+				a.Update(older)
+			}
+			todoFrame(t, a, "[Completed]  First task")
+			todoFrame(t, a, "[Completed]  Second task")
+			_, completeSelected := a.Update(keyPress('c'))
+			feed(t, a, completeSelected, 0)
+			todoFrame(t, a, "[Completed]  Keep selected")
+			if lists != wantLists || !slices.Equal(writes, []core.TodoRef{first, second, keep}) {
+				t.Errorf("calls = %d reads, completes %+v; want %d reads, completes %+v", lists, writes, wantLists, []core.TodoRef{first, second, keep})
+			}
+		})
+	}
+}
+
+func TestTodosRefreshFailureKeepsRowsAndPreventsStaleWrites(t *testing.T) {
+	a := todoTestApp(t)
+	stale := core.TodoRef{ChannelID: "C1", MessageTS: todoParentTS}
+	fresh := core.TodoRef{ChannelID: "C1", MessageTS: todoReplyTS}
+	var lists int
+	var writes []core.TodoRef
+	a.SetTodoService(core.NewTodoService(core.TodoServiceFuncs{
+		List: func(string) ([]core.TodoItem, error) {
+			lists++
+			if lists == 3 {
+				return nil, errors.New("private reload failure")
+			}
+			return []core.TodoItem{
+				{Ref: stale, Found: true, Text: "Stale task"},
+				{Ref: fresh, Found: true, Text: "Separate task"},
+			}, nil
+		},
+		Complete: func(_ string, ref core.TodoRef) error {
+			writes = append(writes, ref)
+			return nil
+		},
+	}))
+	feed(t, a, todoPrompt(a, "todos"), 0)
 	_, complete := a.Update(keyPress('c'))
-	a.Update(WorkspaceSwitchedMsg{TeamID: "T2"})
-	if strings.Contains(ansi.Strip(a.View().Content), "First fresh task") {
-		t.Fatal("workspace switch left list visible")
-	}
-	text = "Second fresh task"
-	feed(t, a, todoPrompt(a, "todos"), 0)
-	todoFrame(t, a, "Second fresh task in T2")
-	a.Update(WorkspaceSwitchedMsg{TeamID: "T1"})
-	text = "Third fresh task"
+	a.Update(keyCode(tea.KeyEscape))
 	feed(t, a, todoPrompt(a, "todos"), 0)
 	feed(t, a, complete, 0)
-	if frame := todoFrame(t, a, "Third fresh task in T1"); strings.Contains(frame, "[Completed]") {
-		t.Error("old completion changed the row in a new list")
+	if frame := todoFrame(t, a, "Could not load Slack to-dos"); strings.Contains(frame, "private reload failure") {
+		t.Error("raw error exposed in frame")
 	}
+	todoFrame(t, a, "[Open]  Stale task")
+	_, duplicate := a.Update(keyPress('c'))
+	feed(t, a, duplicate, 0)
+	a.Update(keyPress('d'))
+	if strings.Contains(todoFrame(t, a, "Separate task"), "Remove to-do?") {
+		t.Fatal("stale row still allows removal")
+	}
+	a.Update(keyCode(tea.KeyDown))
+	_, complete = a.Update(keyPress('c'))
+	feed(t, a, complete, 0)
+	todoFrame(t, a, "[Completed]  Separate task")
+	if lists != 3 || !slices.Equal(writes, []core.TodoRef{stale, fresh}) {
+		t.Errorf("calls = %d reads, completes %+v; want 3 reads, completes %+v", lists, writes, []core.TodoRef{stale, fresh})
+	}
+}
+
+func todoResult(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	results := drainBatch(cmd)
+	if len(results) != 1 {
+		t.Fatalf("got %d command results, want 1", len(results))
+	}
+	return results[0]
 }
 
 func TestTodosStaleRemovalConfirmationNeverDispatches(t *testing.T) {

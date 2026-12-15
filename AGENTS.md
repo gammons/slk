@@ -428,7 +428,7 @@ scrollbars, date formatting, case folding, or ID formatting: it already exists.
 | Name a navigable position (workspace, channel, message, thread reply) | `ui.Location`; `(*App).currentLocation` / `currentPosition` snapshot where the user is |
 | Navigate to a `Location` (history walk, mark jump, permalink) | `(*App).applyLocation(loc, fromHistory)` (`internal/ui/reducer_links.go`); goes through `pendingLinkNav`, so it waits for the channel and thread to load, and refuses while an upload is in flight |
 | Persistent marks in the cache | `(*cache.DB).UpsertMark` / `ListMarks` / `DeleteMark`, keyed by workspace and letter |
-| Centered item list with one preview line per row, optional status and footer, and scroll/click geometry | `internal/ui/itemlist` (`Row`, `SetRows`, `SetEmpty`, `Selected`, `HandleKey` → `Jump`/`Delete` + index). Used by the `:drafts` and `:todos` dialogs |
+| Centered item list with one preview line per row, optional status and footer, and scroll/click geometry | `internal/ui/itemlist` (`Row`, `SetRows`, `SetEmpty`, `Selected`, `Select`, `HandleKey` → `Jump`/`Delete` + index). Used by the `:drafts` and `:todos` dialogs |
 | The `:drafts` dialog and the sidebar Drafts view | `internal/ui/draftsview` is the pane the sidebar's ✎ Drafts row opens (directly under Threads; `j`/`k`/`gg`/`G`/paging, Enter jumps, `d` deletes). The pane and dialog read the same rows from `internal/ui/drafts_list.go` (`refreshDraftList`, `draftListItems` is the order shown, `draftLabel`, `draftAge`, `draftMarker`); `(*App).draftRowPreview(d)` builds the preview and delete-confirm text. The sidebar badge is `sidebar.Model.SetDraftsCount` |
 
 ### App state and actions
