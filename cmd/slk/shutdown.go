@@ -22,6 +22,15 @@ type pendingSaver interface {
 	UnsyncedDrafts() []core.DraftChange
 }
 
+// shutdownScheduleWait bounds the wait for a schedule already in flight.
+// That call uses draftTimeout, so a shorter wait would give up while Slack
+// might still accept it. A var so tests can shorten it.
+var shutdownScheduleWait = draftTimeout
+
+// shutdownFlushBudget is the quit flush's own deadline. It starts after
+// the schedule wait, so a slow schedule cannot expire it.
+var shutdownFlushBudget = 2 * time.Second
+
 // shutdown runs the steps that follow the Bubble Tea program's exit,
 // whichever way it exits (the quit prompt, ctrl+c, SIGTERM).
 func shutdown(app pendingSaver, router *workspaceRouter) {
@@ -29,13 +38,19 @@ func shutdown(app pendingSaver, router *workspaceRouter) {
 	// pending: quitting right after the last alt+y would lose it.
 	app.SavePendingTheme()
 
+	// A schedule still in flight has its own draftTimeout. Wait it out
+	// before the flush, then give the flush a fresh budget. Sharing one
+	// deadline would drop every other unsynced draft when Slack is slow.
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), shutdownScheduleWait)
+	app.FinishPendingSchedules(waitCtx)
+	waitCancel()
+
 	// Draft sync saves while typing, but up to two seconds behind. This
 	// deadline is independent of draftTimeout (drafts.go): the engine's
 	// per-conversation lock is ctx-aware, so a slower save already in
 	// flight for the same conversation (bounded by draftTimeout) cannot
 	// make this flush outlive its own 2s budget.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	app.FinishPendingSchedules(ctx)
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushBudget)
 	flushDrafts(ctx, router, app.UnsyncedDrafts())
 	cancel()
 

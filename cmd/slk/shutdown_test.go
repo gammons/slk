@@ -14,11 +14,49 @@ import (
 type recordingSaver struct {
 	saves  int
 	drafts []core.DraftChange
+	finish func(context.Context)
 }
 
-func (r *recordingSaver) SavePendingTheme()                      { r.saves++ }
-func (r *recordingSaver) FinishPendingSchedules(context.Context) {}
-func (r *recordingSaver) UnsyncedDrafts() []core.DraftChange     { return r.drafts }
+func (r *recordingSaver) SavePendingTheme() { r.saves++ }
+func (r *recordingSaver) FinishPendingSchedules(ctx context.Context) {
+	if r.finish != nil {
+		r.finish(ctx)
+	}
+}
+func (r *recordingSaver) UnsyncedDrafts() []core.DraftChange { return r.drafts }
+
+// A slow schedule must not consume the flush deadline. Other unsynced
+// drafts are saved after the wait, on a fresh budget.
+func TestShutdown_SlowScheduleLeavesTheFlushItsOwnDeadline(t *testing.T) {
+	prevWait, prevFlush := shutdownScheduleWait, shutdownFlushBudget
+	shutdownScheduleWait = 30 * time.Millisecond
+	shutdownFlushBudget = 2 * time.Second
+	t.Cleanup(func() {
+		shutdownScheduleWait = prevWait
+		shutdownFlushBudget = prevFlush
+	})
+
+	api := &fakeDraftAPI{}
+	eng := newDraftEngine(api, "T1")
+	router := newWorkspaceRouter()
+	router.Add(&WorkspaceContext{TeamID: "T1", Drafts: eng})
+	app := &recordingSaver{drafts: []core.DraftChange{{
+		Key:    core.DraftKey{TeamID: "T1", ChannelID: "C2"},
+		Text:   "typed elsewhere",
+		Edited: time.UnixMilli(7),
+	}}}
+	app.finish = func(ctx context.Context) { <-ctx.Done() }
+
+	start := time.Now()
+	shutdown(app, router)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("shutdown took %v, want the short schedule wait plus a fast flush", elapsed)
+	}
+	want := "[create C2 typed elsewhere]"
+	if got := fmt.Sprint(api.Calls()); got != want {
+		t.Errorf("calls = %s, want %s", got, want)
+	}
+}
 
 // TestShutdown_SavesPendingTheme pins the exit flush: a theme cycle
 // saves only after a pause, so shutdown must save one still pending.
