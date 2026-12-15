@@ -56,6 +56,8 @@ var commands = map[string]commandFunc{
 	"suppressed": cmdSuppressed,
 	"drafts":     cmdDrafts,
 	"schedule":   cmdSchedule,
+	"todo":       cmdTodo,
+	"todos":      cmdTodos,
 }
 
 // cmdVersion toasts the running build's version and short commit (see

@@ -97,6 +97,8 @@ func (a *App) activeModalClickTarget() (modalClickTarget, bool) {
 			target.click = &a.schedulePicker
 		}
 		return target, true
+	case ModeTodos:
+		return modalClickTarget{box: &a.todos.list, click: &a.todos.list, activation: enter}, true
 	case ModeSuppressed:
 		// A click only moves the highlight: removing is a key.
 		return modalClickTarget{box: &a.suppressList, click: &a.suppressList, activation: nil}, true

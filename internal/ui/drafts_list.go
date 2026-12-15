@@ -14,7 +14,7 @@ import (
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/cardlist"
-	"github.com/gammons/slk/internal/ui/draftlist"
+	"github.com/gammons/slk/internal/ui/itemlist"
 	"github.com/gammons/slk/internal/ui/messages"
 )
 
@@ -73,9 +73,9 @@ func (a *App) refreshDraftList() {
 	items := a.drafts.rows[a.activeTeamID]
 	a.draftListItems = items
 	now := a.now()
-	rows := make([]draftlist.Row, 0, len(items))
+	rows := make([]itemlist.Row, 0, len(items))
 	for _, d := range items {
-		rows = append(rows, draftlist.Row{
+		rows = append(rows, itemlist.Row{
 			ID:          d.ID,
 			Destination: a.draftLabel(d.Key),
 			Age:         draftAge(now, d.Updated),
@@ -102,17 +102,21 @@ func (a *App) draftLabel(k core.DraftKey) string {
 	if k.ChannelID == "" {
 		return "(no recipient)"
 	}
-	label := k.ChannelID
-	if name, typ, ok := a.channels.Lookup(ids.ChannelID(k.ChannelID)); ok {
-		label = name
-		if typ == "channel" || typ == "private" {
-			label = "#" + name
-		}
-	}
+	label := a.listDestinationLabel(ids.ChannelID(k.ChannelID))
 	if k.ThreadTS != "" {
 		label += " › thread"
 	}
 	return label
+}
+
+func (a *App) listDestinationLabel(channelID ids.ChannelID) string {
+	if name, typ, ok := a.channels.Lookup(channelID); ok {
+		if typ == "channel" || typ == "private" {
+			return "#" + name
+		}
+		return name
+	}
+	return string(channelID)
 }
 
 func draftAge(now, t time.Time) string {

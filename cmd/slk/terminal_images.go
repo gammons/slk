@@ -111,6 +111,44 @@ func detectTerminalImages(cfg config.Config) (proto imgpkg.Protocol, pxW, pxH in
 			}
 		}
 	}
+	// Auto mode on a terminal that answered the kitty probe: prefer kitty
+	// graphics over sixel or half-block. Placement follows the initial
+	// kitty rule, with an explicit kitty_placement first; a terminal not
+	// known to draw unicode placeholders natively is placed by slk
+	// (emulated), since the upload probe says nothing about placeholder
+	// support.
+	if proto != imgpkg.ProtoKitty &&
+		imgpkg.IsAutoProtocol(cfg.Appearance.ImageProtocol) &&
+		os.Getenv("TMUX") == "" && os.Getenv("ZELLIJ") == "" &&
+		term.IsTerminal(int(os.Stdin.Fd())) {
+		state, err := term.MakeRaw(int(os.Stdin.Fd()))
+		if err != nil {
+			debuglog.ImgRender("kitty probe skipped: cannot enter raw mode: %v", err)
+		} else {
+			ok := imgpkg.ProbeKittyGraphics(os.Stdout, os.Stdin, 200*time.Millisecond)
+			if rerr := term.Restore(int(os.Stdin.Fd()), state); rerr != nil {
+				debuglog.ImgRender("term restore after kitty probe: %v", rerr)
+			}
+			if ok {
+				want := autoProbedKittyPlacement(termEnv, cfg.Appearance.KittyPlacement)
+				measured, allowed := false, false
+				if want == imgpkg.KittyEmulated {
+					// Ask as kitty: the fallback protocol may be
+					// half-block, for which startupCellPixels skips the
+					// terminal query, and without a measured size an
+					// emulatable terminal would stay on blocks.
+					var w, h int
+					w, h, measured = startupCellPixels(imgpkg.ProtoKitty)
+					allowed = emulationAllowed(runtime.GOOS, cfg.Appearance.KittyPlacement)
+					if measured && allowed {
+						pxW, pxH = w, h
+					}
+				}
+				proto, placement = autoProbedKittyChoice(proto, want, measured, allowed)
+				debuglog.ImgRender("kitty probe succeeded; protocol=%s placement=%s", proto, placement)
+			}
+		}
+	}
 	debuglog.ImgRender("image protocol: %s", proto)
 
 	// Ask the terminal itself whether it measures text by grapheme

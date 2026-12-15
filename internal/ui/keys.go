@@ -59,6 +59,8 @@ type KeyMap struct {
 	MarksDelete         key.Binding
 	DraftsList          key.Binding
 	ScheduleDraft       key.Binding
+	TodoAdd             key.Binding
+	TodosList           key.Binding
 	NextUnread          key.Binding
 	PrevUnread          key.Binding
 	NextMention         key.Binding
@@ -159,6 +161,8 @@ func DefaultKeyMap() KeyMap {
 		MarksDelete:    key.NewBinding(key.WithHelp(":delmarks", "delete marks by letter")),
 		DraftsList:     key.NewBinding(key.WithHelp(":drafts", "list Slack drafts")),
 		ScheduleDraft:  key.NewBinding(key.WithHelp(":schedule [RFC3339]", "send time picker")),
+		TodoAdd:        key.NewBinding(key.WithHelp(":todo", "add selected message to Slack to-dos")),
+		TodosList:      key.NewBinding(key.WithHelp(":todos", "open Slack to-dos")),
 		NextUnread:     key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "next unread channel")),
 		PrevUnread:     key.NewBinding(key.WithKeys("A"), key.WithHelp("A", "prev unread channel")),
 		NextMention:    key.NewBinding(key.WithKeys("z"), key.WithHelp("z", "next channel with mentions")),

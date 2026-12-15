@@ -24,6 +24,7 @@ const (
 	ModeMarks
 	ModeDrafts
 	ModeSchedule
+	ModeTodos
 	ModeSuppressed
 	ModeOpenSlackLink
 	ModeAppView
@@ -67,6 +68,7 @@ func (m Mode) IsModalOverlay() bool {
 		ModeMarks,
 		ModeDrafts,
 		ModeSchedule,
+		ModeTodos,
 		ModeSuppressed,
 		ModeOpenSlackLink,
 		ModeAppView,
@@ -119,6 +121,8 @@ func (m Mode) String() string {
 		return "DRAFTS"
 	case ModeSchedule:
 		return "SCHEDULE"
+	case ModeTodos:
+		return "TO-DOS"
 	case ModeSuppressed:
 		return "HIDDEN"
 	case ModeOpenSlackLink:
