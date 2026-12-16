@@ -138,6 +138,11 @@ Contributions are welcome. A few ground rules:
   time into a big change, file an issue to discuss the idea and approach
   so we can agree on direction. Bug fixes and small improvements can go
   straight to a PR.
+- **Feature additions and behavior changes are generally welcome.** If a
+  change alters existing behavior, consider making it configurable, and
+  we're happy to discuss what the default should be. Features that stay
+  out of the way until someone invokes them, like a new `:` command, are
+  fine without a setting.
 - Whether human- or AI-written, **you are responsible for your PR.**
   Understand the diff, make sure it builds and passes `go vet ./...` and
   `go test ./...`, and be ready to explain your choices in review.

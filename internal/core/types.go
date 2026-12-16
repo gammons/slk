@@ -280,8 +280,10 @@ type ActivityItem struct {
 // (channel + ts). The Activity feed itself returns only references; the
 // body text and author are fetched separately via messages.list.
 type ActivityMessage struct {
-	Text   string
-	UserID string
+	Text     string
+	UserID   string
+	ThreadTS ids.ThreadTS
+	Deleted  bool // messages.list returned a deletion marker, not a live source
 }
 
 // ActivityMsgKey is the map key for a hydrated activity message,

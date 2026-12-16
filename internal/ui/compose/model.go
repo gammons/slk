@@ -317,6 +317,13 @@ func (m *Model) Value() string {
 	return m.input.Value()
 }
 
+// Fits reports whether SetValue(s) would keep all of s: the textarea
+// silently cuts anything past its CharLimit. Tabs count as the four
+// spaces its sanitizer turns them into.
+func (m *Model) Fits(s string) bool {
+	return utf8.RuneCountInString(s)+3*strings.Count(s, "\t") <= m.input.CharLimit
+}
+
 func (m *Model) SetValue(s string) {
 	m.input.SetValue(s)
 	m.vim.Reset(s)

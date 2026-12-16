@@ -106,6 +106,19 @@ func (m *Model) OpenWithScope(scope core.ThemeScope, headerText string) {
 	m.filter()
 }
 
+// Highlight moves the selection to the theme named name (matched
+// case-insensitively, as Neighbor does) when the filtered list holds it,
+// so a picker opened over the applied theme starts on that row. An
+// unknown name leaves the selection where it is.
+func (m *Model) Highlight(name string) {
+	for i, idx := range m.filtered {
+		if strings.EqualFold(m.items[idx], name) {
+			m.selected = i
+			return
+		}
+	}
+}
+
 // Scope returns the scope the picker was last opened with.
 func (m Model) Scope() core.ThemeScope { return m.scope }
 

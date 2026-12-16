@@ -94,6 +94,39 @@ func emulationAllowed(goos, cfg string) bool {
 	return goos != "windows" || strings.EqualFold(strings.TrimSpace(cfg), "emulated")
 }
 
+// autoProbedKittyPlacement picks placement for a terminal that answered
+// the kitty probe but that Detect did not identify. An explicit
+// kitty_placement wins. Otherwise a terminal known to draw unicode
+// placeholders natively is placed native; answering the upload probe
+// does not prove placeholder support, so anything else is placed by slk.
+func autoProbedKittyPlacement(env imgpkg.Env, cfg string) imgpkg.KittyPlacement {
+	switch strings.ToLower(strings.TrimSpace(cfg)) {
+	case "native":
+		return imgpkg.KittyNative
+	case "emulated":
+		return imgpkg.KittyEmulated
+	}
+	if env.KittyWindowID != "" || env.Term == "xterm-kitty" ||
+		env.TermProgram == "ghostty" || env.TermProgram == "Nash" || env.TermProgram == "rex" {
+		return imgpkg.KittyNative
+	}
+	return imgpkg.KittyEmulated
+}
+
+// autoProbedKittyChoice is the protocol and placement after a terminal
+// answered the kitty upload probe: kitty when the chosen placement can
+// actually run. Emulated placement needs a measured cell size and a
+// platform that allows it; without them the probe proved only that the
+// terminal accepts uploads, not that it draws unicode placeholders, so
+// the safe fallback is the protocol the session had before the probe
+// (sixel or half-block), not KittyNative.
+func autoProbedKittyChoice(prev imgpkg.Protocol, want imgpkg.KittyPlacement, measured, allowed bool) (imgpkg.Protocol, imgpkg.KittyPlacement) {
+	if want == imgpkg.KittyEmulated && !(measured && allowed) {
+		return prev, imgpkg.KittyNative
+	}
+	return imgpkg.ProtoKitty, want
+}
+
 // emulatedPlacementIfMeasured is the protocol and placement for a
 // session that picked kitty emulated placement: kept when the cell size
 // was measured. Otherwise emulation is off and the protocol is what such

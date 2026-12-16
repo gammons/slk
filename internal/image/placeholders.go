@@ -64,6 +64,12 @@ func ResolvePlaceholders(screen string, width, height int, method ansi.Method) (
 	return r.Resolve(screen, width, height, method)
 }
 
+// PlaceholderRects is the rectangles alone, without the blanked screen.
+func PlaceholderRects(screen string, width, height int, method ansi.Method) []PlaceholderRect {
+	var r PlaceholderResolver
+	return r.Rects(screen, width, height, method)
+}
+
 // PlaceholderResolver is ResolvePlaceholders keeping its cell buffer
 // from one frame to the next, so resolving every frame of a scroll
 // does not allocate a screenful of cells each time. Not safe for
@@ -72,11 +78,26 @@ type PlaceholderResolver struct {
 	buf uv.ScreenBuffer
 }
 
+// Rects is Resolve without blanking the screen: the rectangles alone,
+// for a caller that only needs to know where the images are (the plain
+// mirror records their text forms for copied selections).
+func (r *PlaceholderResolver) Rects(screen string, width, height int, method ansi.Method) []PlaceholderRect {
+	if width <= 0 || height <= 0 || !strings.Contains(screen, placeholderUTF8) {
+		return nil
+	}
+	return r.scan(screen, width, height, method)
+}
+
 // Resolve is ResolvePlaceholders on r's buffer.
 func (r *PlaceholderResolver) Resolve(screen string, width, height int, method ansi.Method) (string, []PlaceholderRect) {
 	if width <= 0 || height <= 0 || !strings.Contains(screen, placeholderUTF8) {
 		return screen, nil
 	}
+	return blankPlaceholders(screen), r.scan(screen, width, height, method)
+}
+
+// scan parses screen and returns the placeholder rectangles.
+func (r *PlaceholderResolver) scan(screen string, width, height int, method ansi.Method) []PlaceholderRect {
 	switch {
 	case r.buf.RenderBuffer == nil:
 		r.buf = uv.NewScreenBuffer(width, height)
@@ -128,7 +149,7 @@ func (r *PlaceholderResolver) Resolve(screen string, width, height int, method a
 		flush()
 		open, next = next, open
 	}
-	return blankPlaceholders(screen), rects
+	return rects
 }
 
 // placeholderCell is one decoded placeholder cell.
@@ -214,9 +235,18 @@ func addRun(rects []PlaceholderRect, open, next []int, run placeholderCell, x, y
 	return rects, append(next, len(rects)-1)
 }
 
-// blankPlaceholders replaces each placeholder grapheme in s (the rune
-// and up to three row, column and ID diacritics after it) with one
-// space.
+// BlankPlaceholders replaces every kitty placeholder grapheme in s with
+// one space, leaving everything else alone. The frame pipeline uses it to
+// blank resolved cells; text that leaves the frame (the plain mirror
+// behind mouse selection and copy) uses it too, since a placeholder rune
+// and its combining diacritics mean nothing outside the image painter.
+func BlankPlaceholders(s string) string {
+	if !strings.Contains(s, placeholderUTF8) {
+		return s
+	}
+	return blankPlaceholders(s)
+}
+
 func blankPlaceholders(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -229,7 +259,10 @@ func blankPlaceholders(s string) string {
 		b.WriteString(s[:i])
 		b.WriteByte(' ')
 		s = s[i+len(placeholderUTF8):]
-		for n := 0; n < 3; n++ {
+		// A cell can carry every diacritic the encoder wanted (id high,
+		// id low, row, column), so consume the whole run; stopping after
+		// three left the last one behind in copied text.
+		for {
 			r, size := utf8.DecodeRuneInString(s)
 			if _, known := diacriticIndex[r]; !known {
 				break

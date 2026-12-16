@@ -87,6 +87,9 @@ func (a *App) applyOverlays(screen string) string {
 	if a.draftList.IsVisible() {
 		screen = a.draftList.ViewOverlay(a.width, a.height, screen)
 	}
+	if a.todos.list.IsVisible() {
+		screen = a.todos.list.ViewOverlay(a.width, a.height, screen)
+	}
 	if a.suppressList.IsVisible() {
 		screen = a.suppressList.ViewOverlay(a.width, a.height, screen)
 	}
@@ -124,6 +127,7 @@ func (a *App) overlayActive() bool {
 		a.userProfile.IsVisible() ||
 		a.marksOverlay.IsVisible() ||
 		a.draftList.IsVisible() ||
+		a.todos.list.IsVisible() ||
 		a.suppressList.IsVisible() ||
 		a.mode == ModePresenceCustomSnooze ||
 		a.mode == ModeOpenSlackLink ||

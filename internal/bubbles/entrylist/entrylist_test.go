@@ -636,3 +636,107 @@ func TestHoldBottomSurvivesAScrollDown(t *testing.T) {
 		t.Fatalf("y %d, want 33", m.YOffset())
 	}
 }
+
+// A copied selection starts at the entry's content column: the avatar
+// gutter at the left of a message row holds no text, so a drag from the
+// row's left edge copies the message, not the blank gutter.
+func TestSelectionTextSkipsContentGutter(t *testing.T) {
+	m := New()
+	m.SetHeight(10, 0)
+	const gutter = "     "
+	lines := []string{gutter + "Al  6:29 AM", gutter + "Hi @mtsirk"}
+	e := Entry{ID: "a", Ref: 0, Selectable: true, Lines: lines,
+		Plain: PlainLines(strings.Join(lines, "\n")), ContentCol: len(gutter)}
+	m.SetEntries([]Entry{e}, 20, false)
+	m.Layout(0, nil)
+
+	m.BeginSelection(0, 0)
+	m.ExtendSelection(1, 15)
+	text, ok := m.EndSelection()
+	if !ok {
+		t.Fatal("selection did not resolve")
+	}
+	if want := "Al  6:29 AM\nHi @mtsirk"; text != want {
+		t.Fatalf("SelectionText = %q, want %q", text, want)
+	}
+}
+
+// An image cell run with a known text form copies as that text: the
+// selection intersects the run, so the result says ":cat:" where the
+// rendered row held two blank image cells.
+func TestSelectionTextReplacesImageText(t *testing.T) {
+	m := New()
+	m.SetHeight(10, 0)
+	e := Entry{
+		ID: "a", Ref: 0, Selectable: true,
+		Lines:     []string{"  hello"},
+		Plain:     PlainLines("  hello"),
+		ImageText: []ImageTextSpan{{Row: 0, Col: 0, Cells: 2, Text: ":cat:"}},
+	}
+	m.SetEntries([]Entry{e}, 20, false)
+	m.Layout(0, nil)
+
+	m.BeginSelection(0, 0)
+	m.ExtendSelection(0, 7)
+	text, ok := m.EndSelection()
+	if !ok {
+		t.Fatal("selection did not resolve")
+	}
+	if want := ":cat:hello"; text != want {
+		t.Fatalf("SelectionText = %q, want %q", text, want)
+	}
+}
+
+// A span on an earlier row must not stop the scan before a later row's
+// span: the selection is per row, and rows are scanned from the top.
+func TestSelectionTextReplacesImageTextOnLaterRows(t *testing.T) {
+	m := New()
+	m.SetHeight(10, 0)
+	e := Entry{
+		ID: "a", Ref: 0, Selectable: true,
+		Lines: []string{"images here", "  yo"},
+		Plain: PlainLines("images here\n  yo"),
+		ImageText: []ImageTextSpan{
+			{Row: 0, Col: 8, Cells: 2, Text: "X"},
+			{Row: 1, Col: 0, Cells: 2, Text: ":dog:"},
+		},
+	}
+	m.SetEntries([]Entry{e}, 20, false)
+	m.Layout(0, nil)
+
+	m.BeginSelection(1, 0)
+	m.ExtendSelection(1, 4)
+	text, ok := m.EndSelection()
+	if !ok {
+		t.Fatal("selection did not resolve")
+	}
+	if want := ":dog:yo"; text != want {
+		t.Fatalf("SelectionText = %q, want %q", text, want)
+	}
+}
+
+// A narrow pane can wrap a message row a second time; the continuation
+// row starts at the text, not at the avatar gutter. A copy must keep it
+// whole instead of skipping the gutter's width.
+func TestSelectionTextNarrowPaneContinuationRow(t *testing.T) {
+	m := New()
+	m.SetHeight(10, 0)
+	e := Entry{
+		ID: "a", Ref: 0, Selectable: true,
+		Lines:      []string{"     wrapped", "continuation text"},
+		Plain:      PlainLines("     wrapped\ncontinuation text"),
+		ContentCol: 5,
+	}
+	m.SetEntries([]Entry{e}, 30, false)
+	m.Layout(0, nil)
+
+	m.BeginSelection(0, 0)
+	m.ExtendSelection(1, 17)
+	text, ok := m.EndSelection()
+	if !ok {
+		t.Fatal("selection did not resolve")
+	}
+	if want := "wrapped\ncontinuation text"; text != want {
+		t.Fatalf("SelectionText = %q, want %q", text, want)
+	}
+}

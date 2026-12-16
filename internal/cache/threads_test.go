@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -351,5 +352,42 @@ func TestListSubscribedThreads_PerWorkspaceIsolation(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("T1 should have 0 subscribed threads, got %d", len(got))
+	}
+}
+
+// Each subscribed thread costs ListSubscribedThreads one lookup of its newest
+// reply in messages by (channel_id, thread_ts). Without idx_messages_thread_ts
+// SQLite answers MAX(ts) and ORDER BY ts DESC LIMIT 1 by walking the channel's
+// messages newest-first through idx_messages_channel and fetching every row to
+// test thread_ts, so one call costs subscriptions x channel history.
+func TestListSubscribedThreads_SubqueriesUseThreadIndex(t *testing.T) {
+	db := setupDBWithWorkspace(t)
+	defer db.Close()
+
+	rows, err := db.conn.Query("EXPLAIN QUERY PLAN "+listSubscribedThreadsSQL, "T1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	got := strings.Join(plan, "\n")
+	if strings.Contains(got, "idx_messages_channel") {
+		t.Errorf("a subquery walks the channel through idx_messages_channel:\n%s", got)
+	}
+	if n := strings.Count(got, "idx_messages_thread_ts"); n < 3 {
+		t.Errorf("want idx_messages_thread_ts in the three per-thread subqueries, found %d:\n%s", n, got)
 	}
 }
