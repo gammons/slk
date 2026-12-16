@@ -74,6 +74,12 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			// Queued in a workspace the user has since left.
 			return nil, true
 		}
+		// A channel selection is a new position: an around-fetch still
+		// running for the channel left behind must not later open its
+		// old thread over this one and take focus. (The permalink jump
+		// itself dispatches its own fetch after this, with a fresh
+		// sequence.)
+		a.cancelAroundFetch()
 		refused := a.compose.Uploading() || a.threadCompose.Uploading()
 		cmd, fetchFired := reduceChannelSelected(a, m)
 		cmd = tea.Batch(cmd, a.closeOffscreenActionPrompt())
@@ -242,10 +248,47 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	case MessagesAroundLoadedMsg:
 		debuglog.Cache("MessagesAroundLoadedMsg: channel=%s active=%s count=%d err=%v",
 			m.ChannelID, a.activeChannelID, len(m.Messages), m.Err)
+		if m.Seq != 0 && m.Seq != a.aroundSeq {
+			// A newer jump cancelled the fetch this answers; it must not
+			// swap the pane or open the old reply's thread.
+			debuglog.Cache("MessagesAroundLoadedMsg: seq=%d is not current (%d), dropping", m.Seq, a.aroundSeq)
+			return nil, true
+		}
+		linkJump := a.permalinkAroundChannel != "" &&
+			a.permalinkAroundChannel == m.ChannelID &&
+			a.permalinkAroundTS == m.TargetTS
+		if a.permalinkAroundChannel != "" && !linkJump {
+			// The jump this result answers was replaced by a newer one
+			// in the same channel. Applying it would swap the pane to
+			// the older target's window and open the older thread.
+			debuglog.Cache("MessagesAroundLoadedMsg: channel=%s target=%s is not the pending jump (%s/%s), dropping",
+				m.ChannelID, m.TargetTS, a.permalinkAroundChannel, a.permalinkAroundTS)
+			return nil, true
+		}
+		if a.permalinkAroundChannel == "" && a.pendingLinkNav != nil {
+			// The newer jump is still resolving and has not dispatched
+			// its own around-fetch yet, so it has no marker for the
+			// check above. A result for a different target belongs to
+			// the jump it replaced, which started before this one.
+			if p := a.pendingLinkNav; p.MessageTS != "" && string(p.MessageTS) != m.TargetTS {
+				debuglog.Cache("MessagesAroundLoadedMsg: channel=%s target=%s belongs to a replaced jump (pending %s), dropping",
+					m.ChannelID, m.TargetTS, p.MessageTS)
+				return nil, true
+			}
+		}
+		if linkJump {
+			a.permalinkAroundChannel = ""
+			a.permalinkAroundTS = ""
+		}
 		if m.ChannelID != a.activeChannelID {
 			return nil, true // stale: user navigated away
 		}
 		if m.Err != nil || len(m.Messages) == 0 {
+			if linkJump && m.ThreadTS != "" {
+				// Channel history never contains a thread reply; a
+				// cached row is the one place its parent is known.
+				return a.reopenLinkAsThread(m), true
+			}
 			return func() tea.Msg { return ToastMsg{Text: "Failed to load history around message"} }, true
 		}
 		// Confirm the target is actually in the fetched window BEFORE
@@ -260,6 +303,9 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			}
 		}
 		if !found {
+			if linkJump && m.ThreadTS != "" {
+				return a.reopenLinkAsThread(m), true
+			}
 			return func() tea.Msg { return ToastMsg{Text: "Message not found in loaded history"} }, true
 		}
 		a.messagepane.SetMessages(m.Messages)
