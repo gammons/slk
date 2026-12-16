@@ -21,21 +21,20 @@ const (
 
 func TestChatStatusOSCSelection(t *testing.T) {
 	for _, tc := range []struct {
-		name, terminal, override, want string
-		tty                            bool
+		name, override, want string
+		tty                  bool
 	}{
-		{name: "Rex auto", terminal: "ReX", tty: true, want: "7501"},
-		{name: "other terminal", terminal: "ghostty", tty: true},
-		{name: "documented override", terminal: "ghostty", override: "7501", tty: true, want: "7501"},
-		{name: "custom override", terminal: "rex", override: "7701", tty: true, want: "7701"},
-		{name: "off overrides Rex", terminal: "rex", override: "off", tty: true},
-		{name: "unknown overrides Rex", terminal: "rex", override: "7502", tty: true},
-		{name: "redirected Rex", terminal: "rex"},
-		{name: "redirected documented override", terminal: "rex", override: "7501"},
-		{name: "redirected custom override", terminal: "rex", override: "7701"},
+		{name: "TTY defaults to program status", tty: true, want: "7501"},
+		{name: "explicit program status", override: "7501", tty: true, want: "7501"},
+		{name: "custom override", override: "7701", tty: true, want: "7701"},
+		{name: "off", override: "off", tty: true},
+		{name: "unknown override", override: "7502", tty: true},
+		{name: "redirected"},
+		{name: "redirected program status override", override: "7501"},
+		{name: "redirected custom override", override: "7701"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := chatStatusOSC(tc.tty, tc.terminal, tc.override); got != tc.want {
+			if got := chatStatusOSC(tc.tty, tc.override); got != tc.want {
 				t.Fatalf("OSC = %q, want %q", got, tc.want)
 			}
 		})

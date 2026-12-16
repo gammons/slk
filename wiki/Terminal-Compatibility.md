@@ -141,13 +141,13 @@ Expected output: `on` and `#T`.
 Passing the title escape through tmux's DCS passthrough instead — which
 would work with no tmux config at all — is a possible follow-up.
 
-## Chat status in Rex
+## Chat status (OSC 7501)
 
-On a TTY, `slk` and `slk --demo` use Rex's documented status OSC 7501
-when `TERM_PROGRAM=rex` (case-insensitive). Set `SLK_CHAT_STATUS_OSC=7501`
-to select that protocol explicitly, or `SLK_CHAT_STATUS_OSC=7701` to use
-the same status fields on custom OSC 7701. Set `SLK_CHAT_STATUS_OSC=off`
-to disable it. Unknown settings and non-TTY output also disable it.
+On a TTY, `slk` and `slk --demo` emit the [OSC 7501 Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+regardless of `TERM_PROGRAM`. A compatible terminal decides how to show
+the status. Set `SLK_CHAT_STATUS_OSC=7701` only for a custom receiver, or
+set `SLK_CHAT_STATUS_OSC=off` to disable reporting. Unknown settings and
+non-TTY output also disable it.
 
 The status describes one chat: the focused thread, or the focused DM,
 group DM or app DM. It can report typing, app activity and unreads for

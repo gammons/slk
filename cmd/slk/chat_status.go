@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"io"
 	"os"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"golang.org/x/term"
@@ -14,10 +13,10 @@ import (
 )
 
 func terminalChatStatusOSC() string {
-	return chatStatusOSC(term.IsTerminal(int(os.Stdout.Fd())), os.Getenv("TERM_PROGRAM"), os.Getenv("SLK_CHAT_STATUS_OSC"))
+	return chatStatusOSC(term.IsTerminal(int(os.Stdout.Fd())), os.Getenv("SLK_CHAT_STATUS_OSC"))
 }
 
-func chatStatusOSC(tty bool, terminal, override string) string {
+func chatStatusOSC(tty bool, override string) string {
 	if !tty {
 		return ""
 	}
@@ -25,11 +24,10 @@ func chatStatusOSC(tty bool, terminal, override string) string {
 	case "7501", "7701":
 		return override
 	case "":
-		if strings.EqualFold(terminal, "rex") {
-			return "7501"
-		}
+		return "7501"
+	default:
+		return ""
 	}
-	return ""
 }
 
 type chatStatusModel struct {
