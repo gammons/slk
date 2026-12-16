@@ -102,3 +102,39 @@ func TestFinderSeedUsesDND(t *testing.T) {
 	}
 	t.Fatal("U1 not in the finder seed")
 }
+
+// pickerPresence is the presence the picker would draw for userID.
+func pickerPresence(a *App, userID string) string {
+	for _, u := range a.newMessagePicker.Users() {
+		if u.ID == userID {
+			return u.Presence
+		}
+	}
+	return "<not found>"
+}
+
+// Presence and DND changes reach an open Find a DM picker instead of
+// staying frozen at the values captured when it opened.
+func TestFinderPresenceUpdatesWhileOpen(t *testing.T) {
+	a := newTestApp(t)
+	a.currentUserID = "SELF"
+	a.SetUserNames(map[string]string{"U1": "Alice Chen"})
+	a.SetChannels([]sidebar.ChannelItem{
+		{ID: "D1", Name: "alice", Type: "dm", DMUserID: "U1", Presence: "away"},
+	})
+
+	a.openDMFinder()
+	if got := pickerPresence(a, "U1"); got != "away" {
+		t.Fatalf("initial presence = %q, want away", got)
+	}
+
+	a.Update(PresenceChangeMsg{UserID: "U1", Presence: "active"})
+	if got := pickerPresence(a, "U1"); got != "active" {
+		t.Errorf("after a presence change: presence = %q, want active", got)
+	}
+
+	a.Update(UserDNDChangeMsg{UserID: "U1", Enabled: true, EndTS: time.Now().Add(time.Hour)})
+	if got := pickerPresence(a, "U1"); got != "dnd" {
+		t.Errorf("after a DND change: presence = %q, want dnd", got)
+	}
+}

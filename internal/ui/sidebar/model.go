@@ -1767,6 +1767,50 @@ func (m *Model) PresenceByUser(userID string) (string, bool) {
 	return "", false
 }
 
+// DisplayPresenceFor returns the presence each of userIDs shows at now:
+// the authoritative live value when one is recorded, else the value on
+// the user's DM row, with DND overriding both while its deadline holds.
+// It walks the item list once, so seeding a picker for a whole workspace
+// does not rescan the list once per user. Users with no row and no live
+// value get "".
+func (m *Model) DisplayPresenceFor(userIDs []string, now time.Time) map[string]string {
+	out := make(map[string]string, len(userIDs))
+	if len(userIDs) == 0 {
+		return out
+	}
+	itemPresence := make(map[string]string, len(m.items))
+	itemStatus := make(map[string]peerstatus.Status, len(m.items))
+	for i := range m.items {
+		uid := m.items[i].DMUserID
+		if uid == "" {
+			continue
+		}
+		if p := m.items[i].Presence; p != "" {
+			if _, ok := itemPresence[uid]; !ok {
+				itemPresence[uid] = p
+			}
+		}
+		if _, ok := itemStatus[uid]; !ok {
+			itemStatus[uid] = m.items[i].Status
+		}
+	}
+	for _, uid := range userIDs {
+		p, ok := m.presenceByUser[uid]
+		if !ok {
+			p = itemPresence[uid]
+		}
+		st, ok := m.statusByUser[uid]
+		if !ok {
+			st = itemStatus[uid]
+		}
+		if st.InDND(now) {
+			p = "dnd"
+		}
+		out[uid] = p
+	}
+	return out
+}
+
 // DNDByUser reports whether the user is in Do Not Disturb at now,
 // including a status whose deadline has not passed yet.
 func (m *Model) DNDByUser(userID string, now time.Time) bool {

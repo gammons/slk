@@ -4090,28 +4090,44 @@ func (a *App) SetUserGroups(groups map[string]string) {
 //   - Self (a.currentUserID) is excluded both at slice-build time
 //     and via SetCurrentUserID (belt-and-suspenders).
 func (a *App) seedNewMessagePicker() {
+	a.newMessagePicker.SetCurrentUserID(a.currentUserID)
+	a.newMessagePicker.SetUsers(a.newMessagePickerUsers())
+}
+
+// newMessagePickerUsers builds the picker's rows with each person's
+// current presence. The sidebar answers all of them in one pass, so a
+// large workspace does not rescan its conversation list per person.
+func (a *App) newMessagePickerUsers() []newmessagepicker.User {
 	users := make([]newmessagepicker.User, 0, len(a.userNames))
 	hidden := a.hiddenUsers()
-	now := time.Now()
-	for id, name := range a.userNames {
+	ids := make([]string, 0, len(a.userNames))
+	for id := range a.userNames {
 		if id == a.currentUserID || hidden[id] {
 			continue
 		}
-		presence, _ := a.sidebar.PresenceByUser(id)
-		if a.sidebar.DNDByUser(id, now) {
-			presence = "dnd"
-		}
+		ids = append(ids, id)
+	}
+	presence := a.sidebar.DisplayPresenceFor(ids, time.Now())
+	for _, id := range ids {
 		users = append(users, newmessagepicker.User{
 			ID:          id,
-			DisplayName: name,
-			Username:    name, // see scoping note; replaceable when a handle map lands
+			DisplayName: a.userNames[id],
+			Username:    a.userNames[id], // see scoping note; replaceable when a handle map lands
 			IsExternal:  a.externalUsers[id],
-			Presence:    presence,
+			Presence:    presence[id],
 		})
 	}
+	return users
+}
 
-	a.newMessagePicker.SetCurrentUserID(a.currentUserID)
-	a.newMessagePicker.SetUsers(users)
+// refreshNewMessagePickerPresence re-seeds an open new-message picker
+// when presence, DND or a custom status changes, so its rows do not
+// freeze at the values captured when it opened.
+func (a *App) refreshNewMessagePickerPresence() {
+	if !a.newMessagePicker.IsVisible() {
+		return
+	}
+	a.newMessagePicker.RefreshUsers(a.newMessagePickerUsers())
 }
 
 // openDMFinder opens the new-message picker in its Find a DM variant.

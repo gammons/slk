@@ -89,6 +89,35 @@ func (m *Model) SetUsers(users []User) {
 	m.typed = -1
 }
 
+// RefreshUsers replaces the user list while the picker is open, keeping
+// the query and the person under the highlight. Presences and DND change
+// while a finder is up; re-filtering can reorder the list (equal names,
+// a newly resolved name), so the highlighted row is found again by user
+// ID rather than assumed to keep its number.
+func (m *Model) RefreshUsers(users []User) {
+	highlighted := ""
+	if m.visible && m.highlight >= 0 && m.highlight < len(m.filtered) {
+		highlighted = m.users[m.filtered[m.highlight]].ID
+	}
+	m.users = users
+	m.typed = -1
+	if !m.visible {
+		return
+	}
+	m.filter()
+	if highlighted != "" {
+		for i, idx := range m.filtered {
+			if m.users[idx].ID == highlighted {
+				m.highlight = i
+				return
+			}
+		}
+	}
+	if m.highlight >= len(m.filtered) {
+		m.highlight = max(0, len(m.filtered)-1)
+	}
+}
+
 // SetTypedUserIDs makes a complete Matrix user ID typed into the
 // query ("@localpart:server") selectable even when it is not in the
 // user list, so a DM can be started with someone not met yet. Off by
