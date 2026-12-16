@@ -385,6 +385,7 @@ type ChannelServiceFuncs struct {
 	MembershipFetch     func(channelID ids.ChannelID)
 	OpenConversation    func(userIDs []string, requestID uint64) Cmd
 	SearchRemote        func(query string) []ChannelFinderItem
+	SearchUsers         func(query, currentChannel string, topUsers []string) []UserMatch
 	MessagingCapability func(channelID ids.ChannelID) Cmd
 	SetStarred          func(teamID ids.TeamID, channelID ids.ChannelID, starred bool) Cmd
 	Info                func(ctx context.Context, teamID ids.TeamID, channelID ids.ChannelID) (ChannelInfo, error)
@@ -482,6 +483,13 @@ func (c channelAdapter) SearchRemote(query string) []ChannelFinderItem {
 		return nil
 	}
 	return c.fns.SearchRemote(query)
+}
+
+func (c channelAdapter) SearchUsers(query, currentChannel string, topUsers []string) []UserMatch {
+	if c.fns.SearchUsers == nil {
+		return nil
+	}
+	return c.fns.SearchUsers(query, currentChannel, topUsers)
 }
 
 func (c channelAdapter) OpenConversation(userIDs []string, requestID uint64) Cmd {

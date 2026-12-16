@@ -541,24 +541,41 @@ func (r *userResolver) ResolveNowContext(ctx context.Context, ids []string) []ed
 	return users
 }
 
+// edgeUserName is the name slk shows for an edge user: display name,
+// else real name, else handle.
+func edgeUserName(u edge.User) string {
+	if u.Profile.DisplayName != "" {
+		return u.Profile.DisplayName
+	}
+	if u.Profile.RealName != "" {
+		return u.Profile.RealName
+	}
+	return u.Name
+}
+
 // applyEdgeUser records one user the edge batch returned: cache row
 // (created — these are misses), avatar preload, and the same resolved,
 // status and external messages the per-user path emits.
 func (r *userResolver) applyEdgeUser(u edge.User) {
+	r.recordEdgeUser(u, true)
+}
+
+// recordEdgeUser is applyEdgeUser with the avatar preload optional,
+// for a caller that records users nobody is about to draw (the
+// new-message picker's search results). A user the avatar cache
+// already holds is not skipped: this call stores the new URL, so no
+// later lookup would see that the picture changed.
+func (r *userResolver) recordEdgeUser(u edge.User, preloadAvatar bool) {
 	defer r.inflight.Delete(u.ID)
-	name := u.Profile.DisplayName
-	if name == "" {
-		name = u.Profile.RealName
-	}
-	if name == "" {
-		name = u.Name
-	}
+	name := edgeUserName(u)
 	isExternal := u.TeamID != "" && u.TeamID != r.teamID
-	var oldURL string
-	if prev, err := r.db.GetUser(u.ID); err == nil {
-		oldURL = prev.AvatarURL
+	if preloadAvatar || r.avatars.URL(u.ID) != "" {
+		var oldURL string
+		if prev, err := r.db.GetUser(u.ID); err == nil {
+			oldURL = prev.AvatarURL
+		}
+		r.preloadAvatar(u.ID, oldURL, u.Profile.ImageOriginal)
 	}
-	r.preloadAvatar(u.ID, oldURL, u.Profile.ImageOriginal)
 	wasDeleted := knownDeleted(r.db, u.ID)
 	_ = r.db.UpsertUserFromEdge(r.teamID, cache.EdgeUserUpdate{
 		ID:               u.ID,

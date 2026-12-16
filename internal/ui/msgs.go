@@ -712,6 +712,14 @@ type (
 		Gen    uint64
 		Items  []core.ChannelFinderItem
 	}
+	// RemoteUsersFoundMsg is RemoteChannelsFoundMsg for the
+	// new-message picker's people search.
+	RemoteUsersFoundMsg struct {
+		TeamID string
+		Query  string
+		Gen    uint64
+		Users  []core.UserMatch
+	}
 	SpinnerTickMsg    struct{}
 	LoadingTimeoutMsg struct{}
 	UserTypingMsg     struct {
@@ -1142,6 +1150,13 @@ type ChannelMessagingCapabilityMsg struct {
 // four-second typing session, and a per-keystroke finder would emit a
 // request pattern no human hand produces.
 type channelSearchDebounceMsg struct {
+	query string
+	gen   uint64
+}
+
+// userSearchDebounceMsg is channelSearchDebounceMsg for the
+// new-message picker (App.scheduleUserSearch).
+type userSearchDebounceMsg struct {
 	query string
 	gen   uint64
 }
