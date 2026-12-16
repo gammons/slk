@@ -318,6 +318,9 @@ type ChannelInfo struct {
 	Topic, Purpose string
 	Members        int
 	Created        time.Time
+	// Type is the conversation kind ("channel", "private", "dm",
+	// "group_dm"), from Slack's flags; empty when unknown.
+	Type string
 }
 
 // RateLimitedError is how adapters report Slack rate limiting, so the
