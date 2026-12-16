@@ -15,6 +15,26 @@ func testUsers() []User {
 	}
 }
 
+// RefreshUsers keeps the highlighted person, not the row number: a new
+// or renamed user can shift every later row.
+func TestRefreshUsers_KeepsHighlightedPerson(t *testing.T) {
+	m := New()
+	m.SetUsers(testUsers())
+	m.Open()
+	m.highlight = 2 // Carla Diaz
+	if got := m.users[m.filtered[m.highlight]].ID; got != "U3" {
+		t.Fatalf("precondition: highlighted %q, want U3", got)
+	}
+
+	// A newly resolved name sorts ahead of everyone.
+	refreshed := append(testUsers(), User{ID: "U9", DisplayName: "Aaron", Username: "aaron", Recency: 900})
+	m.RefreshUsers(refreshed)
+
+	if got := m.users[m.filtered[m.highlight]].ID; got != "U3" {
+		t.Fatalf("after refresh the highlighted user is %q, want U3", got)
+	}
+}
+
 func TestNew_NotVisibleByDefault(t *testing.T) {
 	m := New()
 	if m.IsVisible() {

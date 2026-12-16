@@ -2490,6 +2490,10 @@ func (a *App) handleEnter() tea.Cmd {
 		if a.sidebar.IsActivitySelected() {
 			return func() tea.Msg { return ActivityViewActivatedMsg{KeepFocus: keep} }
 		}
+		if a.sidebar.IsFindDMSelected() {
+			a.openDMFinder()
+			return nil
+		}
 		// A section header? Toggle its collapse state and stay in
 		// place. Section headers are also navigable via j/k so the
 		// user can expand/collapse the firehose Channels section
@@ -4086,22 +4090,65 @@ func (a *App) SetUserGroups(groups map[string]string) {
 //   - Self (a.currentUserID) is excluded both at slice-build time
 //     and via SetCurrentUserID (belt-and-suspenders).
 func (a *App) seedNewMessagePicker() {
+	a.newMessagePicker.SetCurrentUserID(a.currentUserID)
+	a.newMessagePicker.SetUsers(a.newMessagePickerUsers())
+}
+
+// newMessagePickerUsers builds the picker's rows with each person's
+// current presence. The sidebar answers all of them in one pass, so a
+// large workspace does not rescan its conversation list per person.
+func (a *App) newMessagePickerUsers() []newmessagepicker.User {
 	users := make([]newmessagepicker.User, 0, len(a.userNames))
 	hidden := a.hiddenUsers()
-	for id, name := range a.userNames {
+	ids := make([]string, 0, len(a.userNames))
+	for id := range a.userNames {
 		if id == a.currentUserID || hidden[id] {
 			continue
 		}
+		ids = append(ids, id)
+	}
+	presence := a.sidebar.DisplayPresenceFor(ids, time.Now())
+	for _, id := range ids {
 		users = append(users, newmessagepicker.User{
 			ID:          id,
-			DisplayName: name,
-			Username:    name, // see scoping note; replaceable when a handle map lands
+			DisplayName: a.userNames[id],
+			Username:    a.userNames[id], // see scoping note; replaceable when a handle map lands
 			IsExternal:  a.externalUsers[id],
+			Presence:    presence[id],
 		})
 	}
+	return users
+}
 
-	a.newMessagePicker.SetCurrentUserID(a.currentUserID)
-	a.newMessagePicker.SetUsers(users)
+// refreshNewMessagePickerPresence re-seeds an open new-message picker
+// when presence, DND or a custom status changes, so its rows do not
+// freeze at the values captured when it opened.
+func (a *App) refreshNewMessagePickerPresence() {
+	if !a.newMessagePicker.IsVisible() {
+		return
+	}
+	a.newMessagePicker.RefreshUsers(a.newMessagePickerUsers())
+}
+
+// openDMFinder opens the new-message picker in its Find a DM variant.
+// The sidebar's search row calls it; Ctrl+N keeps the normal variant.
+func (a *App) openDMFinder() {
+	// A conversation open still in flight (a /msg's, a link's) would
+	// close the finder when its reply lands. Cancel it first, as Enter
+	// on the normal picker does.
+	if a.openingConversation() {
+		a.newMessageCancelled = true
+		a.abandonMsgPrefill()
+	}
+	// The preview swallows the picker's search keys and h/l, so close it
+	// before the finder takes over the screen.
+	if a.preview.Active() {
+		a.preview.Close()
+	}
+	a.seedNewMessagePicker()
+	a.newMessagePicker.SetFinder(true)
+	a.newMessagePicker.Open()
+	a.SetMode(ModeNewMessage)
 }
 
 // SetExternalUsers replaces the set of user IDs known to be Slack

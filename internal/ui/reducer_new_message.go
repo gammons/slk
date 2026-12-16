@@ -44,6 +44,7 @@ var reduceNewMessagePicker reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, boo
 			a.abandonMsgPrefill()
 		}
 		a.seedNewMessagePicker()
+		a.newMessagePicker.SetFinder(false)
 		a.newMessagePicker.Open()
 		a.SetMode(ModeNewMessage)
 		return nil, true

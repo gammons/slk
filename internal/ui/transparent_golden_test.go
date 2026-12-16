@@ -195,34 +195,59 @@ func TestTransparentSelectedThreadParentHasNoHoles(t *testing.T) {
 	tint := lineCells(messages.SelectionTintBgANSI(a.threadPanel.Focused())+" ", map[string]string{})
 	want := cellBg(tint[0].attrs)
 	rows := screenCells(a.View().Content)
+	// The first tinted column can differ by one between rows: a row
+	// that starts with the pane's left border and one that starts with
+	// the selection bar. Check each row over its own tinted span, so one
+	// row losing its tint cannot shrink the area the others are checked
+	// in, and assert the spans still line up as one block.
 	var tinted []int
+	edges := make(map[int][2]int)
 	left, right := -1, -1
 	for i, row := range rows {
-		found := false
+		rowLeft, rowRight := -1, -1
 		for j, c := range row {
 			if cellBg(c.attrs) != want {
 				continue
 			}
-			found = true
-			if left < 0 || j < left {
-				left = j
+			if rowLeft < 0 {
+				rowLeft = j
 			}
-			right = max(right, j)
+			rowRight = j
 		}
-		if found {
-			tinted = append(tinted, i)
+		if rowLeft < 0 {
+			continue
+		}
+		tinted = append(tinted, i)
+		edges[i] = [2]int{rowLeft, rowRight}
+		if left < 0 || rowLeft < left {
+			left = rowLeft
+		}
+		if rowRight > right {
+			right = rowRight
 		}
 	}
 	if len(tinted) == 0 {
 		t.Fatal("no tinted row: the parent is not selected")
 	}
+	checked := 0
 	for _, i := range tinted {
-		for j := left; j <= right && j < len(rows[i]); j++ {
+		e := edges[i]
+		// The block's first column may be the pane border on one row
+		// and the selection bar on another; nothing beyond that one
+		// column.
+		if e[0] > left+1 || e[1] < right-1 {
+			t.Errorf("row %d tint spans columns %d..%d, want the block %d..%d within one column", i, e[0], e[1], left, right)
+		}
+		for j := e[0] + 1; j < e[1]; j++ {
+			checked++
 			if got := cellBg(rows[i][j].attrs); got != want {
 				t.Errorf("row %d col %d: %q drawn on %q inside the tint %q", i, j, rows[i][j].glyph, got, want)
 				break
 			}
 		}
+	}
+	if checked == 0 {
+		t.Fatal("checked no cells inside the tint")
 	}
 }
 
