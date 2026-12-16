@@ -82,7 +82,7 @@ var reduceLinks reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		a.clearFinderPermalink()
-		return a.browserOpener(dropped.URL), true
+		return tea.Batch(a.browserOpener(dropped.URL), a.cancelJoinForBrowser()), true
 	}
 	m, ok := msg.(OpenLinkMsg)
 	if !ok {
@@ -206,7 +206,7 @@ func opensWithoutConfirm(rawURL string) bool {
 func (a *App) routeLink(rawURL string) tea.Cmd {
 	pl, ok := slackurl.Parse(rawURL)
 	if !ok || !a.permalinkBelongsToActiveWorkspace(pl) {
-		return a.browserOpener(rawURL)
+		return tea.Batch(a.browserOpener(rawURL), a.cancelJoinForBrowser())
 	}
 	cmd, ok := a.applyLocation(Location{
 		TeamID:    ids.TeamID(a.activeTeamID),
@@ -237,7 +237,7 @@ func (a *App) routeLink(rawURL string) tea.Cmd {
 		return func() tea.Msg {
 			var msg tea.Msg
 			if channels != nil {
-				msg = channels.Join(ids.ChannelID(id), name)
+				msg = channels.Join(ids.TeamID(team), ids.ChannelID(id), name)
 			} else {
 				msg = ChannelSelectedMsg{ID: id, Name: name, Type: "channel", TeamID: team, LinkSeq: seq}
 			}
@@ -257,7 +257,7 @@ func (a *App) routeLink(rawURL string) tea.Cmd {
 			return msg
 		}
 	}
-	return a.browserOpener(rawURL)
+	return tea.Batch(a.browserOpener(rawURL), a.cancelJoinForBrowser())
 }
 
 // applyLocation is the single applier every in-app jump flows through
@@ -330,8 +330,13 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 		return a.completePendingLinkNav(a.activeChannelID, authoritative), true
 	}
 	id, n, t, team := string(loc.ChannelID), name, chType, a.activeTeamID
+	seq := a.linkSeq
 	return func() tea.Msg {
-		return ChannelSelectedMsg{ID: id, Name: n, Type: t, FromHistory: fromHistory, TeamID: team}
+		// Tag the selection with the jump that queued it: if a newer
+		// jump starts before this lands, the receiver drops it instead
+		// of mistaking it for a fresh user pick and cancelling that
+		// newer jump.
+		return ChannelSelectedMsg{ID: id, Name: n, Type: t, FromHistory: fromHistory, TeamID: team, LinkSeq: seq}
 	}, true
 }
 

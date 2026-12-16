@@ -81,6 +81,13 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			// Queued in a workspace the user has since left.
 			return nil, true
 		}
+		if m.LinkSeq == 0 {
+			// An ordinary channel pick supersedes an archive-link join
+			// still in flight: its result must not open the joined
+			// channel afterward.
+			a.linkSeq++
+			a.joiningChannel = ""
+		}
 		refused := a.compose.Uploading() || a.threadCompose.Uploading()
 		cmd, fetchFired := reduceChannelSelected(a, m)
 		cmd = tea.Batch(cmd, a.closeOffscreenActionPrompt())
@@ -550,8 +557,12 @@ func (a *App) restoreChannelAfterFailedJoin() tea.Cmd {
 		return nil
 	}
 	id, name, chType, team := chosen.ID, chosen.Name, chosen.Type, a.activeTeamID
+	seq := a.linkSeq
 	return func() tea.Msg {
-		return ChannelSelectedMsg{ID: id, Name: name, Type: chType, TeamID: team}
+		// Tag the fallback with the jump that asked for the failed
+		// join: if a newer jump starts before this lands, the receiver
+		// drops it instead of mistaking it for a fresh user pick.
+		return ChannelSelectedMsg{ID: id, Name: name, Type: chType, TeamID: team, LinkSeq: seq}
 	}
 }
 

@@ -438,3 +438,32 @@ func TestFinderPermalink_UnknownWorkspaceOpensBrowser(t *testing.T) {
 		t.Fatalf("active team = %q, want T1", app.activeTeamID)
 	}
 }
+
+// A link that only opens externally cancels an in-flight join; since a
+// cross-workspace jump has already emptied the pane, a conversation is
+// restored so the TUI does not sit there with no channel open.
+func TestOpenFinderPermalink_BrowserLinkRestoresAfterCancelledJoin(t *testing.T) {
+	app, opened := finderPermalinkApp(t)
+	app.SetChannels([]sidebar.ChannelItem{{ID: "C0FAKEAAAA", Name: "random", Type: "channel"}})
+	app.activeChannelID = ""
+	app.joiningChannel = "C0NEWLINK"
+	app.pendingLinkNav = &pendingLinkNav{Location: Location{ChannelID: "C0NEWLINK"}}
+
+	const url = "https://nope.slack.com/archives/C054JFCBN69/p1779284733270139"
+	var selected *ChannelSelectedMsg
+	for _, m := range drainCmd(app.openFinderPermalink(url)) {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			selected = &cs
+		}
+	}
+
+	if *opened != url {
+		t.Fatalf("browser opened %q, want %q", *opened, url)
+	}
+	if selected == nil || selected.ID != "C0FAKEAAAA" {
+		t.Fatalf("restored %+v, want the workspace's channel C0FAKEAAAA", selected)
+	}
+	if app.joiningChannel != "" || app.pendingLinkNav != nil {
+		t.Fatalf("joiningChannel=%q pendingLinkNav=%+v, want both cleared", app.joiningChannel, app.pendingLinkNav)
+	}
+}

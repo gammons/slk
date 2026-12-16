@@ -1042,24 +1042,7 @@ func run() error {
 				}
 				return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), Messages: msgItems}
 			},
-			Join: func(channelID ids.ChannelID, channelName string) core.Msg {
-				chIDStr := string(channelID)
-				wctx := router.Active()
-				if wctx == nil {
-					return nil
-				}
-				ctx := context.Background()
-				joined, err := wctx.Client.JoinChannel(ctx, chIDStr)
-				if err != nil {
-					return ui.ChannelJoinFailedMsg{ID: chIDStr, Name: channelName, TeamID: wctx.TeamID, Err: err}
-				}
-				// A permalink join has no name to start with; Slack's
-				// response carries the real one.
-				if joined == "" {
-					joined = channelName
-				}
-				return ui.ChannelJoinedMsg{ID: chIDStr, Name: joined, TeamID: wctx.TeamID}
-			},
+			Join: joinChannelFor(router),
 		}))
 
 		app.SetSearchService(core.NewSearchService(core.SearchServiceFuncs{
