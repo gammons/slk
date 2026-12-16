@@ -24,6 +24,7 @@ the status bar beside the prompt, with the current one highlighted.
 | `:ws` | `1`–`9` jumps straight to a workspace | Open the workspace picker |
 | `:activity` | `Ctrl+a`, or the sidebar's ◉ Activity row | Open the Activity view (mentions, thread replies, reactions to your messages, DMs) |
 | `:drafts` | the sidebar's ✎ Drafts row, directly under Threads | List this workspace's Slack drafts. The sidebar opens them in the message pane (`Enter` jumps, `d` deletes); `:drafts` opens the same list as a dialog. Needs `[compose] sync_drafts` |
+| `:schedule [RFC3339 time]` | | Pick when Slack should send the focused text draft. Supplying an exact RFC3339 time skips the picker. Needs `[compose] sync_drafts` |
 | `:huddle` | `H` | Copy the huddle link of the conversation on screen. With the thread pane focused it's the thread's channel; in the Threads, Drafts or Activity view, the highlighted row's |
 | `:marks` | `'` (unless `[marks] show_jump_overlay` is off) | List every mark in the workspace with its channel and a preview of the message. `:marks` always shows the list, whatever `show_jump_overlay` says |
 | `:delmarks abc` | `Backspace` on a row in `:marks` | Delete marks by letter. `:delmarks a b c` works too; letters with no mark are ignored |
@@ -45,6 +46,21 @@ Windows also have `Ctrl+w h` / `j` / `k` / `l` to move focus to the window
 in that direction and `Ctrl+w w` to cycle through them. A split says "Not
 enough room" when the window is too small to divide. While a file is
 uploading, the window commands don't run ("Upload in progress").
+
+### Schedule a message
+
+Type a text draft in a channel or reply composer. Press `Esc` to leave it
+unsent (`Esc` twice in compose Vim mode), then run `:schedule`.
+Use `j` / `k` or the arrow keys to select a time. Check the exact local date,
+UTC offset, and destination before pressing `Enter`. A thread reply shows
+whether it stays in the thread or also posts to the channel.
+
+For a custom time, select **Custom date and time…** and press `Enter`. Type
+`YYYY-MM-DD HH:MM` in local time, then press `Enter` to preview and `Enter`
+again to schedule. `Esc` goes back without changing the draft. If a clock
+change makes the local time ambiguous, use an explicit offset instead.
+For example, `:schedule 2030-11-03T01:30:00-05:00` queues the second
+1:30 AM in New York that day without opening the picker.
 
 ### Looking for something else?
 

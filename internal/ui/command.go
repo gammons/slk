@@ -55,6 +55,7 @@ var commands = map[string]commandFunc{
 	"suppress":   cmdSuppress,
 	"suppressed": cmdSuppressed,
 	"drafts":     cmdDrafts,
+	"schedule":   cmdSchedule,
 	"todo":       cmdTodo,
 	"todos":      cmdTodos,
 }

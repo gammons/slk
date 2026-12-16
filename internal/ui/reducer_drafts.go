@@ -1,8 +1,8 @@
 // internal/ui/reducer_drafts.go
 //
 // Draft sync's messages (drafts.go): the reload a connect asks for, a
-// list's arrival, the comparison tick, save answers, and the Drafts
-// list's delete.
+// list's arrival, the comparison tick, save and schedule answers, and
+// the Drafts list's delete.
 package ui
 
 import tea "charm.land/bubbletea/v2"
@@ -19,6 +19,8 @@ var reduceDrafts reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return a.reduceDraftTick(), true
 	case draftSavedMsg:
 		return a.reduceDraftSaved(m), true
+	case draftScheduledMsg:
+		return a.reduceDraftScheduled(m), true
 	case draftDeleteConfirmedMsg:
 		return a.reduceDraftDeleteConfirmed(m), true
 	case draftDeletedMsg:

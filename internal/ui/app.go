@@ -758,6 +758,7 @@ type App struct {
 	// in display order, so keys act on the highlighted draft.
 	draftList      itemlist.Model
 	draftListItems []core.Draft
+	schedulePicker schedulePicker
 	todos          todoDialog
 
 	// showJumpOverlay is the [marks] show_jump_overlay option: whether
@@ -2818,6 +2819,8 @@ func (a *App) closeModal(mode Mode) {
 		a.marksOverlay.Close()
 	case ModeDrafts:
 		a.draftList.Close()
+	case ModeSchedule:
+		a.schedulePicker = schedulePicker{}
 	case ModeTodos:
 		a.todos.close()
 	case ModeConfirm:
