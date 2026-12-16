@@ -2,6 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gammons/slk/internal/ui/workspace"
 )
@@ -40,4 +44,58 @@ func formatTitle(initials string, active, other int) string {
 		out += fmt.Sprintf(" +%d", other)
 	}
 	return out
+}
+
+// SetDynamicTitle controls whether the terminal title shows conversation names.
+func (a *App) SetDynamicTitle(enabled bool) {
+	a.dynamicTitle = enabled
+}
+
+// conversationWindowTitle uses the rendered frame: a hidden split or a
+// workspace-wide list must not leak the previous conversation's label.
+// The unread reporter continues to use the workspace-only title.
+func (a *App) conversationWindowTitle(frame panelLayoutFrame) string {
+	if !a.dynamicTitle || a.preview.Active() {
+		return a.windowTitle
+	}
+
+	var name, kind, prefix string
+	if a.focusedPanel == PanelThread && a.threadVisible && frame.ThreadWidth > 0 {
+		name, kind = a.threadPanel.Breadcrumb()
+		prefix = "↳ "
+	} else {
+		if frame.MsgWidth <= 0 || (a.view != ViewChannels && a.view != ViewAppHome) {
+			return a.windowTitle
+		}
+		if r := a.layout.focusedWinRect; a.wins.Len() > 1 && (r.W <= 0 || r.H <= 0) {
+			return a.windowTitle
+		}
+		ch, ok := a.wins.Channel(a.focusedWin)
+		if !ok {
+			return a.windowTitle
+		}
+		name, kind = ch.Name, ch.Type
+	}
+
+	// Names come from Slack. Never let them terminate OSC 2, forge a
+	// sixel frame marker, or reorder the rest of the title.
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, ansi.Strip(strings.ToValidUTF8(name, ""))))
+	if name == "" {
+		return a.windowTitle
+	}
+	switch kind {
+	case "channel", "private":
+		name = "#" + strings.TrimPrefix(name, "#")
+	case "dm":
+		name = "@" + strings.TrimPrefix(name, "@")
+	}
+	return ansi.Truncate(prefix+name, 48, "…") + " · " + strings.TrimPrefix(a.windowTitle, "slk ")
 }

@@ -16,6 +16,7 @@ import (
 // config.
 type uiSettings struct {
 	TimestampFormat  string
+	DynamicTitle     bool
 	MentionPills     bool
 	TypingIndicators bool
 	StaleAfter       time.Duration
@@ -68,6 +69,7 @@ func sidebarStyleFromConfig(s config.Sidebar) ui.SidebarStyle {
 func uiSettingsFromConfig(cfg config.Config) uiSettings {
 	return uiSettings{
 		TimestampFormat:        cfg.Appearance.TimestampFormat,
+		DynamicTitle:           cfg.Appearance.DynamicTitle,
 		MentionPills:           cfg.Sidebar.MentionPills,
 		TypingIndicators:       cfg.Animations.TypingIndicators,
 		StaleAfter:             time.Duration(cfg.Sidebar.HideInactiveAfterDays) * 24 * time.Hour,
@@ -102,6 +104,7 @@ func applyUISettings(app *ui.App, s uiSettings) {
 	app.SetNowTimestampFormatter(func() string {
 		return time.Now().Format(s.TimestampFormat)
 	})
+	app.SetDynamicTitle(s.DynamicTitle)
 	app.SetTypingEnabled(s.TypingIndicators)
 	app.SetRightAlignBadges(s.RightAlignBadges)
 	app.SetChannelIndent(s.ChannelIndent)

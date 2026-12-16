@@ -286,7 +286,8 @@ type App struct {
 	// View() into tea.View.WindowTitle. Bubbletea's renderer emits OSC 2
 	// only when the value changes between renders -- no per-frame work.
 	// See docs/superpowers/specs/2026-05-21-tab-title-unread-indicator-design.md.
-	windowTitle string
+	windowTitle  string
+	dynamicTitle bool
 	// Shared with the window title's active-workspace count.
 	unreadChannelIDs map[string]bool
 	// Indices into threadsView.Summaries; the read flags can change in place.
@@ -4667,6 +4668,7 @@ func (a *App) View() tea.View {
 	}
 
 	v := tea.NewView(screen)
+	v.WindowTitle = a.conversationWindowTitle(frame)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	// Ask the terminal to report focus gain/loss so reduceFocus can keep
@@ -4809,9 +4811,11 @@ func (a *App) threadSixelRect(frame panelLayoutFrame) wintree.Rect {
 // DimmedOverlay already blanks the placeholders under a backdrop, and
 // the ones inside a modal (the reaction picker's emoji) must stay.
 func (a *App) finalizeSixelView(v tea.View, placements []imgpkg.SixelPlacement) tea.View {
+	if v.WindowTitle == "" {
+		v.WindowTitle = a.windowTitle
+	}
 	emulated := a.kittyEmulated()
 	if (a.imgProtocol != imgpkg.ProtoSixel && !emulated) || a.sixelFrames == nil {
-		v.WindowTitle = a.windowTitle
 		return v
 	}
 	if emulated {
@@ -4833,7 +4837,7 @@ func (a *App) finalizeSixelView(v tea.View, placements []imgpkg.SixelPlacement) 
 		}
 	}
 	a.forceSixelRepaint = false
-	v.WindowTitle = imgpkg.FrameTitle(a.windowTitle, id)
+	v.WindowTitle = imgpkg.FrameTitle(v.WindowTitle, id)
 	return v
 }
 

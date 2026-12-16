@@ -340,6 +340,11 @@ func (m *Model) SetBreadcrumb(channelName, channelType string) {
 	m.dirty()
 }
 
+// Breadcrumb returns the conversation name and type shown in the header.
+func (m *Model) Breadcrumb() (name, kind string) {
+	return m.crumbChannel, m.crumbType
+}
+
 // breadcrumbAuthor is the parent's display name: the parent's own
 // UserName, else the userNames entry for its UserID.
 func (m *Model) breadcrumbAuthor() string {
