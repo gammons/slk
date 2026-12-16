@@ -14,7 +14,8 @@ import (
 // placeholderRow is row r of image id at cols cells wide, exactly as the
 // kitty renderer emits it.
 func placeholderRow(id uint32, cols, rows, r int) string {
-	return buildPlaceholderLines(id, image.Pt(cols, rows))[r]
+	lines, _ := buildPlaceholderLines(id, image.Pt(cols, rows))
+	return lines[r]
 }
 
 // placeholderCells is image row row of image id, keeping only image
@@ -260,8 +261,7 @@ func TestEmulatedPlacements_CropsPartialImages(t *testing.T) {
 
 func TestKittyRenderer_RecordsGeometry(t *testing.T) {
 	kr := NewKittyRenderer(NewRegistry())
-	kr.SetSource("k", image.NewRGBA(image.Rect(0, 0, 4, 4)))
-	r := kr.RenderKey("k", image.Pt(3, 2))
+	r := kr.RenderKey("k", image.NewRGBA(image.Rect(0, 0, 4, 4)), image.Pt(3, 2))
 	cw, ch := measuredCellPixels()
 	g, ok := kr.Geometry(r.ID)
 	if !ok || g != (ImageGeometry{Cols: 3, Rows: 2, PxW: 3 * cw, PxH: 2 * ch}) {

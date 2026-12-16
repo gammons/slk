@@ -14,11 +14,9 @@ import (
 // fakeMemberAPI implements ConversationMemberAPI for tests.
 //
 // delay is slept *after* the call is recorded and the lock released, so
-// a test can hold the Manager's post-call bookkeeping (lastFailed /
-// lastFetched, which backgroundFetch writes only once the API returns)
-// open for a deterministic window. Tests that assert on that
-// bookkeeping must therefore never treat callCount as a barrier for it
-// — see captureSink.pushed and awaitFailedFetchDone.
+// a test can hold open the window before the Manager records the result.
+// Tests that assert on that bookkeeping must not treat callCount as its
+// barrier — see captureSink.pushed and awaitFailedFetchDone.
 //
 // The delay is a stimulus, not a deadline: nothing in this file is
 // asserted against it, so a loaded machine can only widen the window it
@@ -54,10 +52,9 @@ func (f *fakeMemberAPI) callCount() int {
 // PushFunc is the *last* thing backgroundFetch invokes on the success
 // path (manager.go: pushSnapshot is its final statement), so a receive
 // from pushed is a barrier for everything that fetch wrote —
-// ReplaceChannelMembers, m.members, m.lastFetched, and the delete of
-// m.lastFailed all happen before it. The fake API is not such a
-// barrier: it records its call on *entry*, before the API has even
-// returned, which is the defect commit 8eaeba9 had to repair.
+// SQLite and memory updates, and the delete of lastFailed all happen
+// before it. The fake API is not such a barrier: it records its call on
+// *entry*, before the API has even returned.
 //
 // Receives carry no timeout by design: `go test` already imposes one
 // (default 10m), and a wall-clock budget inside a test is exactly what
@@ -280,6 +277,7 @@ func TestApplyLeaveDeletesAndPushes(t *testing.T) {
 			t.Errorf("U1 still in cache after leave: %v", got)
 		}
 	}
+	checkSyncMembershipPush(t, sink, "C1", "U2")
 }
 
 func TestApplyJoinDoesNotBumpLastFullFetchAt(t *testing.T) {
@@ -321,6 +319,9 @@ func TestForceStaleCausesRefetch(t *testing.T) {
 	// Seed as fresh.
 	_ = db.ReplaceChannelMembers("T1", "C1", []string{"U1"}, time.Now().Unix())
 	api.result = []string{"U1", "U2"}
+
+	mgr.EnsureFresh(context.Background(), "C1")
+	checkSyncMembershipPush(t, sink, "C1", "U1")
 
 	mgr.ForceStale("C1")
 	mgr.EnsureFresh(context.Background(), "C1")
@@ -430,7 +431,7 @@ func TestBackgroundFetchDoesNotResolveEveryMember(t *testing.T) {
 // started 42 conversations.members requests, the exact amplification
 // shape this package's TTL exists to prevent.
 func TestBackgroundFetchFailureSuppressesImmediateRefetch(t *testing.T) {
-	mgr, api, _, db := newManagerForTest(t)
+	mgr, api, sink, db := newManagerForTest(t)
 	defer db.Close()
 	api.err = fmt.Errorf("channel_not_found")
 
@@ -442,9 +443,9 @@ func TestBackgroundFetchFailureSuppressesImmediateRefetch(t *testing.T) {
 	// suppress it at the in-flight branch instead — a green test for
 	// the wrong reason.
 	awaitFailedFetchDone(mgr, "C1")
+	fillMembershipCache(t, mgr, sink, db, 2, 22)
 
-	// A reconnect force-stales the channel and asks again. The fetch
-	// must not re-fire within the failure backoff window.
+	// Reconnect must honor the failure backoff even after cache eviction.
 	mgr.ForceStale("C1")
 	mgr.EnsureFresh(context.Background(), "C1")
 
@@ -497,8 +498,8 @@ func TestBackgroundFetchRetriesAfterBackoffExpiry(t *testing.T) {
 	mgr.EnsureFresh(context.Background(), "C1")
 
 	// The retry's push, which backgroundFetch sends as its final
-	// statement — after ReplaceChannelMembers, after m.members is
-	// swapped and after delete(m.lastFailed, ...). That makes it a
+	// statement — after SQLite and memory updates and after
+	// delete(m.lastFailed, ...). That makes it a
 	// barrier for both assertions below, so neither has to poll. A call
 	// count would fire 50ms before any of it, which is what forced the
 	// polling this replaces.

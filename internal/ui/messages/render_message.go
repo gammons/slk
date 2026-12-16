@@ -555,6 +555,9 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 
 	// Block Kit blocks render between the body text and file attachments.
 	bkCtx := BlockkitContextCounting(msg, rc, &out.BlockFlushes, &out.EmojiImages)
+	if bkCtx.Fetcher != nil {
+		bkCtx.VisibleImageFetches = rc.Images.BlockImages()
+	}
 	// Block and legacy-attachment text all passes through RenderText,
 	// so checking each string there keeps the row highlight in step
 	// with the mention styling wherever the mention sits.

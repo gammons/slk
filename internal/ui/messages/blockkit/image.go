@@ -1,17 +1,5 @@
-// Package blockkit image.go: rendering of full-size ImageBlock and
-// the shared fetch+render pipeline used by section image accessories
-// (Task 11) and legacy attachment image_url (Task 13). The flow:
-//
-//  1. If we lack the means to render images at all (no Fetcher, or
-//     ProtoOff, or no cell metrics), the caller falls back to a plain
-//     OSC-8 hyperlinked "[image] <URL>" line.
-//  2. If the URL hasn't been fetched/cached yet, we return a reserved-
-//     height placeholder block and spawn one background goroutine per
-//     URL to fetch it; on completion the goroutine dispatches a
-//     BlockImageReadyMsg via Context.SendMsg so the host can
-//     invalidate the render cache for the message.
-//  3. If the URL is cached, we run it through the active protocol
-//     (kitty / sixel / halfblock) just like the legacy file pipeline.
+// Block Kit image rendering for image blocks, section accessories,
+// and legacy attachments (including nested link previews).
 package blockkit
 
 import (
@@ -27,8 +15,10 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/debuglog"
 	imgpkg "github.com/gammons/slk/internal/image"
+	"github.com/gammons/slk/internal/memcache"
 	"github.com/gammons/slk/internal/ui/styles"
 )
 
@@ -108,17 +98,118 @@ func NotLoadedLabel(host string) string {
 	return "[image from " + host + " not loaded · I to load]"
 }
 
-// inflightURL tracks per-URL fetches so each URL only has one
-// goroutine in flight at a time across all blockkit Render calls.
-// The image.Fetcher uses singleflight internally on its own key, but
-// each blockkit caller still independently spawns a goroutine and
-// dispatches its own SendMsg on completion; without this guard, a
-// freshly visible message with N image blocks would fire N redundant
-// invalidations.
-var (
-	inflightURL   = map[string]struct{}{}
-	inflightURLMu sync.Mutex
-)
+// ImageFetches tracks visible Block Kit requests for one pane and image
+// context. Its zero value is ready to use. It retains failures only up
+// to a bounded budget; the host drops the tracker when changing channels.
+type ImageFetches struct {
+	mu      sync.Mutex
+	pending map[blockImageVariant]map[imageRecipient]func(any)
+	failed  *memcache.Cache[blockImageVariant, struct{}]
+}
+
+const blockImageFailureLimit = 256
+
+// Standalone surfaces historically start cold fetches during render.
+// Only timeline panes opt into visibility gating and failure tracking.
+var eagerImageFetches ImageFetches
+
+type blockImageVariant struct {
+	key           string
+	cells, pixels image.Point
+	protocol      imgpkg.Protocol
+}
+
+type imageRecipient struct {
+	channel, ts string
+}
+
+type blockImageRequest struct {
+	variant   blockImageVariant
+	url       string
+	fetcher   core.ImageFetcher
+	recipient imageRecipient
+	send      func(any)
+}
+
+func (f *ImageFetches) enqueue(req blockImageRequest) {
+	k := req.variant
+	f.mu.Lock()
+	if waiters, pending := f.pending[k]; pending {
+		if req.send != nil {
+			waiters[req.recipient] = req.send
+		}
+		f.mu.Unlock()
+		return
+	}
+
+	// A measured placeholder may become visible after another message
+	// already warmed its variant. Refresh it without another Fetch.
+	_, warm := req.fetcher.Prerendered(k.key, k.cells, k.protocol)
+	if !warm {
+		_, warm = req.fetcher.Cached(k.key, k.pixels)
+	}
+	if warm {
+		f.mu.Unlock()
+		if req.send != nil {
+			go req.send(BlockImageReadyMsg{
+				Channel: req.recipient.channel, TS: req.recipient.ts,
+				URL: req.url, ReqID: debuglog.NextReqID(),
+			})
+		}
+		return
+	}
+	if f.failed != nil {
+		if _, failed := f.failed.Get(k); failed {
+			f.mu.Unlock()
+			return
+		}
+	}
+
+	waiters := make(map[imageRecipient]func(any))
+	if req.send != nil {
+		waiters[req.recipient] = req.send
+	}
+	if f.pending == nil {
+		f.pending = make(map[blockImageVariant]map[imageRecipient]func(any))
+	}
+	f.pending[k] = waiters
+	f.mu.Unlock()
+	go f.fetch(req)
+}
+
+func (f *ImageFetches) fetch(req blockImageRequest) {
+	k := req.variant
+	reqID := debuglog.NextReqID()
+	fetchStart := time.Now()
+	debuglog.ImgFetch("enqueue: key=%s url=%s panel=blockkit channel=%s ts=%s req_id=%d",
+		k.key, req.url, req.recipient.channel, req.recipient.ts, reqID)
+	_, err := req.fetcher.Fetch(context.Background(), imgpkg.FetchRequest{
+		Key: k.key, URL: req.url, Target: k.pixels, CellTarget: k.cells,
+		ReqID: reqID, Gated: true,
+	})
+
+	f.mu.Lock()
+	waiters := f.pending[k]
+	delete(f.pending, k)
+	if err != nil && f != &eagerImageFetches {
+		if f.failed == nil {
+			f.failed = memcache.New[blockImageVariant, struct{}](blockImageFailureLimit)
+		}
+		f.failed.Set(k, struct{}{}, 1)
+	}
+	f.mu.Unlock()
+
+	if err != nil {
+		debuglog.ImgFetch("dispatch: key=%s req_id=%d total_ms=%d kind=failed (blockkit) err=%v",
+			k.key, reqID, time.Since(fetchStart).Milliseconds(), err)
+		return
+	}
+	debuglog.ImgFetch("dispatch: key=%s req_id=%d total_ms=%d kind=ready (blockkit)",
+		k.key, reqID, time.Since(fetchStart).Milliseconds())
+	for recipient, send := range waiters {
+		send(BlockImageReadyMsg{Channel: recipient.channel, TS: recipient.ts, URL: req.url, ReqID: reqID})
+	}
+}
 
 // computeBlockImageTarget chooses (cols, rows) for an image block
 // render. Width is bounded by the caller's content width (and
@@ -188,6 +279,12 @@ func fetchOrPlaceholder(url string, target image.Point, ctx Context, rowStart in
 		ColEnd:   target.X,
 		URL:      url,
 	}
+	// Encoded output may still be cached even when the decoded memo
+	// has evicted this variant.
+	if pr, ok := ctx.Fetcher.Prerendered(key, target, ctx.Protocol); ok {
+		fl, sxl := sideChannelOutput(key, ctx.Protocol, pr.OnFlush, pr.Fallback, rowStart, target)
+		return pr.Lines, fl, sxl, hit, true
+	}
 
 	var cachedT0 time.Time
 	if perf != nil {
@@ -199,53 +296,23 @@ func fetchOrPlaceholder(url string, target image.Point, ctx Context, rowStart in
 		perf.imgCachedCheckCount++
 	}
 	if !cached {
-		// Spawn at most one fetcher goroutine per URL across all
-		// concurrent Render calls. The fetcher itself dedupes on
-		// req.Key, but each caller would otherwise still wait on
-		// Fetch and fire its own SendMsg.
-		inflightURLMu.Lock()
-		_, busy := inflightURL[key]
-		if !busy {
-			inflightURL[key] = struct{}{}
+		req := blockImageRequest{
+			variant: blockImageVariant{key: key, cells: target, pixels: pixelTarget, protocol: ctx.Protocol},
+			url:     url, fetcher: ctx.Fetcher,
+			recipient: imageRecipient{channel: ctx.Channel, ts: ctx.MessageTS},
+			send:      ctx.SendMsg,
 		}
-		inflightURLMu.Unlock()
-		if !busy {
-			channel := ctx.Channel
-			ts := ctx.MessageTS
-			send := ctx.SendMsg
-			fetcher := ctx.Fetcher
-			reqID := debuglog.NextReqID()
-			debuglog.ImgFetch("enqueue: key=%s url=%s panel=blockkit channel=%s ts=%s req_id=%d",
-				key, url, channel, ts, reqID)
-			go func() {
-				fetchStart := time.Now()
-				_, err := fetcher.Fetch(context.Background(), imgpkg.FetchRequest{
-					Key: key, URL: url, Target: pixelTarget, ReqID: reqID,
-					Gated: true,
-					// The cell target lets the fetch worker
-					// prerender for this exact footprint, so the
-					// render below hits Prerendered instead of
-					// encoding on the UI goroutine.
-					CellTarget: target,
-				})
-				inflightURLMu.Lock()
-				delete(inflightURL, key)
-				inflightURLMu.Unlock()
-				if err != nil {
-					debuglog.ImgFetch("dispatch: key=%s req_id=%d total_ms=%d kind=failed (blockkit) err=%v",
-						key, reqID, time.Since(fetchStart).Milliseconds(), err)
-					debuglog.ImgFetch("blockkit image fetch failed: key=%s url=%s err=%v", key, url, err)
-					return
-				}
-				if send != nil {
-					debuglog.ImgFetch("dispatch: key=%s req_id=%d total_ms=%d kind=ready (blockkit)",
-						key, reqID, time.Since(fetchStart).Milliseconds())
-					send(BlockImageReadyMsg{Channel: channel, TS: ts, URL: url, ReqID: reqID})
-				} else {
-					debuglog.ImgFetch("dispatch: key=%s req_id=%d total_ms=%d kind=skipped (blockkit, SendMsg=nil)",
-						key, reqID, time.Since(fetchStart).Milliseconds())
-				}
-			}()
+		var flushes []func(io.Writer) error
+		if state := ctx.VisibleImageFetches; state != nil {
+			// Capture only the request and its tracker, not the render
+			// context (which holds text closures and message data).
+			enqueue := sync.OnceFunc(func() { state.enqueue(req) })
+			flushes = []func(io.Writer) error{func(io.Writer) error {
+				enqueue()
+				return nil
+			}}
+		} else {
+			eagerImageFetches.enqueue(req)
 		}
 		var phT0 time.Time
 		if perf != nil {
@@ -256,29 +323,17 @@ func fetchOrPlaceholder(url string, target image.Point, ctx Context, rowStart in
 			perf.imgPlaceholderTotal += time.Since(phT0)
 			perf.imgPlaceholderCount++
 		}
-		return ph, nil, nil, hit, true
+		return ph, flushes, nil, hit, true
 	}
 
-	// Fast path: prerendered output baked off the UI thread by the
-	// fetch worker (Fetcher.Prerendered). Same contract as the
-	// RenderImage call below, minus the protocol encode.
-	if pr, ok := ctx.Fetcher.Prerendered(key, target, ctx.Protocol); ok {
-		fl, sxl := sideChannelOutput(key, ctx.Protocol, pr.OnFlush, pr.Fallback, rowStart, target)
-		return pr.Lines, fl, sxl, hit, true
-	}
-	// Kitty slow path: the worker did not prerender (its keyed source
-	// lives under "F-"+key, see maybePrerender), so register and encode
-	// here under the UI's "BK-"+key. Reached only on the first render
-	// of an image whose fetch raced the view, or when prerendering is
-	// not configured.
+	// Compatibility path for decoded images populated without a cell
+	// target, or fetchers that do not prerender.
 	if ctx.Protocol == imgpkg.ProtoKitty && ctx.KittyRender != nil {
 		var kT0 time.Time
 		if perf != nil {
 			kT0 = time.Now()
 		}
-		ckey := "BK-" + key
-		ctx.KittyRender.SetSource(ckey, img)
-		out := ctx.KittyRender.RenderKey(ckey, target)
+		out := ctx.KittyRender.RenderKey("F-"+key, img, target)
 		if perf != nil {
 			perf.imgKittyTotal += time.Since(kT0)
 			perf.imgKittyCount++
@@ -374,11 +429,8 @@ func blockPlaceholder(target image.Point) []string {
 	return out
 }
 
-// BlockImageReadyMsg is dispatched by the prefetcher when a block
-// image has finished downloading. The host's Update handler wires
-// this to a render-cache invalidation for the matching (Channel, TS)
-// message so the next render picks up the cached image. ReqID is
-// the debuglog correlator threaded from the enqueue site.
+// BlockImageReadyMsg tells the host to refresh one message after its
+// Block Kit image is available. ReqID correlates the fetch logs.
 type BlockImageReadyMsg struct {
 	Channel string
 	TS      string

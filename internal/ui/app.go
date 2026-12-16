@@ -138,6 +138,7 @@ type App struct {
 	sidebar          sidebar.Model
 	messagepane      *messages.Model
 	compose          compose.Model
+	memberships      *compose.MembershipStore
 	statusbar        statusbar.Model
 	channelFinder    channelfinder.Model
 	pendingForward   *forwardSource
@@ -1118,10 +1119,12 @@ func NewApp() *App {
 	// The window tree starts as a single window with no channel; the
 	// first ChannelSelectedMsg apply records the channel on it.
 	wins, rootWin := wintree.New(wintree.Channel{})
+	memberships := &compose.MembershipStore{}
 	app := &App{
 		workspaceRail:         workspace.New(nil, 0),
 		sidebar:               sidebar.New(nil),
-		compose:               compose.New(""),
+		compose:               compose.NewWithMembership("", memberships),
+		memberships:           memberships,
 		statusbar:             statusbar.New(),
 		channelFinder:         channelfinder.New(),
 		searchResults:         searchresults.New(),
@@ -1131,7 +1134,7 @@ func NewApp() *App {
 		presenceMenu:          presencemenu.New(),
 		help:                  help.New(),
 		threadPanel:           thread.New(),
-		threadCompose:         compose.New("thread"),
+		threadCompose:         compose.NewWithMembership("thread", memberships),
 		threadsView:           threadsview.New(nil, ""),
 		draftsView:            draftsview.New(),
 		activityView:          activityview.New(nil, ""),
@@ -3077,10 +3080,12 @@ func (a *App) CloseThread() {
 	a.threadCloseAfterUpload = false
 	a.cancelEdit()
 	a.threadCompose.SetDraftContext("", "", "")
+	a.threadCompose.SetActiveChannel("")
 	a.clearSelections()
 	a.threadVisible = false
 	a.statusbar.SetInThread(false)
 	a.threadPanel.Clear()
+	a.renderCache.thread = panelCache{}
 	a.threadCompose.Blur()
 	// Drop dedup state so a future activation re-opens this thread.
 	a.lastOpenedChannelID = ""
@@ -4145,11 +4150,11 @@ func (a *App) SetExternalUsers(externalIDs map[string]bool) {
 	}
 }
 
-// SetChannelMembership forwards channel-member IDs to both compose
-// pickers. Called by main.go from the membership.Manager.
+// SetChannelMembership publishes one snapshot shared by both compose pickers.
 func (a *App) SetChannelMembership(channelID string, memberIDs []string) {
-	a.compose.SetChannelMembership(channelID, memberIDs)
-	a.threadCompose.SetChannelMembership(channelID, memberIDs)
+	a.memberships.Set(channelID, memberIDs)
+	a.compose.RefreshChannelMembership(channelID)
+	a.threadCompose.RefreshChannelMembership(channelID)
 }
 
 // SetCustomEmoji rebuilds the emoji entry list (built-ins + the active
@@ -4186,13 +4191,13 @@ func (a *App) SetCustomEmoji(customs map[string]string) {
 // SetInitialChannel sets the active channel and its messages before the TUI starts.
 func (a *App) SetInitialChannel(channelID, channelName string, msgs []messages.MessageItem) {
 	a.activeChannelID = channelID
+	a.messagepane.SetChannelID(channelID)
 	a.messagepane.SetChannel(channelName, "")
 	a.syncHeaderStar()
 	a.messagepane.SetMessages(msgs)
 	a.compose.SetChannel(channelName)
 	a.compose.SetActiveChannel(channelID)
 	a.compose.SetDraftContext(a.activeTeamID, channelID, "")
-	a.threadCompose.SetActiveChannel(channelID)
 	a.statusbar.SetChannel(channelName)
 }
 

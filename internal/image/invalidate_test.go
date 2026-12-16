@@ -24,10 +24,7 @@ func TestFetcher_InvalidatePrerender(t *testing.T) {
 	f := NewFetcher(cache, nil)
 	f.ConfigurePrerender(ProtoSixel)
 
-	// Stash an entry the way maybePrerender would: a Render whose
-	// OnFlush carries sixel bytes encoded for the old pixel size.
-	stale := RenderImage(ProtoSixel, stubPreviewImage(), stdimage.Pt(4, 2))
-	f.prerendered.Store(prerenderKey("k", stdimage.Pt(4, 2), ProtoSixel), stale)
+	f.maybePrerender("k", stubPreviewImage(), stdimage.Pt(4, 2))
 
 	if got, ok := f.Prerendered("k", stdimage.Pt(4, 2), ProtoSixel); !ok || got.OnFlush == nil {
 		t.Fatal("Prerendered missed an entry the cache holds")
@@ -47,10 +44,26 @@ func TestFetcher_InvalidatePrerender(t *testing.T) {
 		t.Error("same-protocol reconfigure resurrected an invalidated entry")
 	}
 	f.ConfigurePrerender(ProtoHalfBlock)
-	f.prerendered.Store(prerenderKey("k2", stdimage.Pt(4, 2), ProtoHalfBlock), RenderImage(ProtoHalfBlock, stubPreviewImage(), stdimage.Pt(4, 2)))
+	f.maybePrerender("k2", stubPreviewImage(), stdimage.Pt(4, 2))
 	f.ConfigurePrerender(ProtoSixel)
 	if _, ok := f.Prerendered("k2", stdimage.Pt(4, 2), ProtoHalfBlock); ok {
 		t.Error("protocol change kept the other protocol's entry")
+	}
+}
+
+func TestFetcher_InvalidateDuringPrerender(t *testing.T) {
+	f := testMemoryFetcher(t)
+	f.ConfigurePrerender(ProtoHalfBlock)
+	src := &pixelReadImage{Image: stubPreviewImage(), onRead: f.InvalidatePrerender}
+	target := stdimage.Pt(4, 2)
+
+	f.maybePrerender("inflight", src, target)
+	if _, ok := f.Prerendered("inflight", target, ProtoHalfBlock); ok {
+		t.Fatal("in-flight encoder repopulated the invalidated cache")
+	}
+	f.maybePrerender("inflight", src.Image, target)
+	if _, ok := f.Prerendered("inflight", target, ProtoHalfBlock); !ok {
+		t.Fatal("fresh encoder did not populate the replacement cache")
 	}
 }
 

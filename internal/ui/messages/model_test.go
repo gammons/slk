@@ -1158,6 +1158,18 @@ func TestModel_HandleImageReady_PerEntryInvalidation(t *testing.T) {
 	}
 }
 
+func TestModel_HandleImageReady_IgnoresUnloadedMessage(t *testing.T) {
+	m := New([]MessageItem{{TS: "1700000000.000100", Text: "current"}}, "general")
+	m.View(20, 80)
+	before := m.Version()
+
+	m.HandleImageReady("general", "1700000001.000100", "image-from-old-history")
+
+	if m.Version() != before || len(m.staleEntries) != 0 {
+		t.Fatal("late image completion dirtied the pane for a message that is no longer loaded")
+	}
+}
+
 // TestModel_HandleAvatarReady_PerUserStaleInvalidation asserts that
 // when an AvatarReadyMsg lands for a userID, the model marks ONLY the
 // cache slots authored by that user as stale -- siblings (entries from

@@ -13,32 +13,42 @@ import (
 	"image"
 	"image/color"
 	imgpng "image/png"
+	"io"
+	"strings"
 	"testing"
 )
 
-// decodedPayloadSize renders key at target and returns the pixel
-// dimensions of the PNG the renderer would transmit.
-func decodedPayloadSize(t *testing.T, k *KittyRenderer, key string, target image.Point) (int, int) {
+// kittyUploadPNG reads the PNG payload sent to the terminal, without
+// depending on where the renderer keeps pending uploads.
+func kittyUploadPNG(t *testing.T, r Render) io.Reader {
 	t.Helper()
-	k.RenderKey(key, target)
+	t.Setenv("TMUX", "")
+	if r.OnFlush == nil {
+		t.Fatal("missing Kitty upload")
+	}
+	var wire bytes.Buffer
+	if err := r.OnFlush(&wire); err != nil {
+		t.Fatal(err)
+	}
+	var payload strings.Builder
+	for _, seq := range strings.Split(wire.String(), "\x1b\\") {
+		if !strings.HasPrefix(seq, "\x1b_G") {
+			continue
+		}
+		if _, chunk, ok := strings.Cut(seq, ";"); ok {
+			payload.WriteString(chunk)
+		}
+	}
+	return base64.NewDecoder(base64.StdEncoding, strings.NewReader(payload.String()))
+}
 
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if len(k.payloads) != 1 {
-		t.Fatalf("expected exactly one cached payload, got %d", len(k.payloads))
+func decodedPayloadSize(t *testing.T, r Render) (int, int) {
+	t.Helper()
+	cfg, err := imgpng.DecodeConfig(kittyUploadPNG(t, r))
+	if err != nil {
+		t.Fatalf("payload is not a decodable PNG: %v", err)
 	}
-	for _, b64 := range k.payloads {
-		raw, err := base64.StdEncoding.DecodeString(b64)
-		if err != nil {
-			t.Fatalf("payload is not valid base64: %v", err)
-		}
-		cfg, err := imgpng.DecodeConfig(bytes.NewReader(raw))
-		if err != nil {
-			t.Fatalf("payload is not a decodable PNG: %v", err)
-		}
-		return cfg.Width, cfg.Height
-	}
-	return 0, 0
+	return cfg.Width, cfg.Height
 }
 
 func solidTestImage(w, h int) image.Image {
@@ -58,10 +68,9 @@ func TestKittyPayload_EncodesAtMeasuredCellSize(t *testing.T) {
 
 	k := NewKittyRenderer(NewRegistry())
 	src := solidTestImage(1024, 328)
-	k.SetSource("k", src)
 
 	target := image.Pt(40, 10)
-	w, h := decodedPayloadSize(t, k, "k", target)
+	w, h := decodedPayloadSize(t, k.RenderKey("k", src, target))
 
 	if wantW, wantH := 40*14, 10*34; w != wantW || h != wantH {
 		t.Errorf("payload = %dx%d, want %dx%d (target cells x measured cell size)", w, h, wantW, wantH)
@@ -75,13 +84,30 @@ func TestKittyPayload_FallsBackTo8x16(t *testing.T) {
 
 	k := NewKittyRenderer(NewRegistry())
 	src := solidTestImage(1024, 328)
-	k.SetSource("k", src)
 
 	target := image.Pt(40, 10)
-	w, h := decodedPayloadSize(t, k, "k", target)
+	w, h := decodedPayloadSize(t, k.RenderKey("k", src, target))
 
 	if wantW, wantH := 40*8, 10*16; w != wantW || h != wantH {
 		t.Errorf("payload = %dx%d, want the %dx%d fallback", w, h, wantW, wantH)
+	}
+}
+
+func TestKittyPayload_ExactSizePreservesUnassociatedAlpha(t *testing.T) {
+	resetCellPixels(t)
+	t.Cleanup(func() { resetCellPixels(t) })
+	src := image.NewNRGBA(image.Rect(3, 5, 11, 21))
+	want := color.NRGBA{R: 217, G: 93, B: 35, A: 1}
+	src.SetNRGBA(4, 6, want)
+
+	k := NewKittyRenderer(NewRegistry())
+	r := k.RenderKey("alpha", src, image.Pt(1, 1))
+	got, err := imgpng.Decode(kittyUploadPNG(t, r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pixel := color.NRGBAModel.Convert(got.At(1, 1)); pixel != want {
+		t.Fatalf("PNG pixel = %v, want %v", pixel, want)
 	}
 }
 
@@ -93,14 +119,12 @@ func TestKittyPayload_HiDPIBeatsTheOldHardcode(t *testing.T) {
 
 	resetCellPixels(t)
 	k1 := NewKittyRenderer(NewRegistry())
-	k1.SetSource("k", src)
-	oldW, oldH := decodedPayloadSize(t, k1, "k", target)
+	oldW, oldH := decodedPayloadSize(t, k1.RenderKey("k", src, target))
 
 	SetCellPixels(14, 34)
 	t.Cleanup(func() { resetCellPixels(t) })
 	k2 := NewKittyRenderer(NewRegistry())
-	k2.SetSource("k", src)
-	newW, newH := decodedPayloadSize(t, k2, "k", target)
+	newW, newH := decodedPayloadSize(t, k2.RenderKey("k", src, target))
 
 	if newW <= oldW || newH <= oldH {
 		t.Errorf("hidpi payload %dx%d is not sharper than the old %dx%d", newW, newH, oldW, oldH)

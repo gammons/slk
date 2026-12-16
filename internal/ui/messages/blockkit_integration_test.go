@@ -265,8 +265,7 @@ func TestBlockkitHeaderImageTruncationPreservesTextAndImageID(t *testing.T) {
 		t.Fatal(err)
 	}
 	kitty := imgpkg.NewKittyRenderer(imgpkg.NewRegistry())
-	kitty.SetSource(key, src)
-	placed := kitty.RenderKey(key, goimage.Pt(2, 1))
+	placed := kitty.RenderKey(key, src, goimage.Pt(2, 1))
 	fetcher := newFakePlaceFetcher()
 	fetcher.setPrerendered(key, goimage.Pt(2, 1), placed)
 	msg := MessageItem{TS: "1.0", UserName: "fixture", Blocks: []blockkit.Block{
@@ -344,8 +343,7 @@ func TestRenderMessageBlockEmojiUploadsReferencedImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			kitty := imgpkg.NewKittyRenderer(imgpkg.NewRegistry())
-			kitty.SetSource(key, src)
-			placed := kitty.RenderKey(key, goimage.Pt(2, 1))
+			placed := kitty.RenderKey(key, src, goimage.Pt(2, 1))
 			fetcher := newFakePlaceFetcher()
 			fetcher.setPrerendered(key, goimage.Pt(2, 1), placed)
 			tc.msg.TS, tc.msg.UserName = "1.0", "alert-bot"

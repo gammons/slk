@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -82,14 +81,6 @@ type Model struct {
 	// by every invalidation, by SetFocused, SetLastReadTS and ClickAt
 	// (the events that cleared the old view cache).
 	layoutValid bool
-
-	// flushKey is the layout the reply flushes were last written for;
-	// kitty uploads are re-emitted only when it changes, as when the old
-	// view cache was rebuilt.
-	flushKey struct {
-		selected, width, height int
-		hasSelection            bool
-	}
 
 	// chromeCache holds the rendered "header + separator" prefix that
 	// View() prepends to the reply area. Rebuilt only when its inputs
@@ -270,6 +261,10 @@ func (m *Model) SetThread(parent messages.MessageItem, replies []messages.Messag
 	sameThread := channelID == m.channelID && threadTS == m.threadTS
 	if !sameThread {
 		m.unreadBoundaryTS = ""
+		m.replyIDToIdx = nil
+		if m.imgRenderer != nil {
+			m.imgRenderer.ResetFailed()
+		}
 	}
 	m.ClearSelection()
 	m.parent = parent
@@ -451,15 +446,26 @@ func (m *Model) UpsertSelfSentReply(msg messages.MessageItem) {
 	m.selected = len(m.replies) - 1
 }
 
-// Clear resets all thread state.
+// Clear releases the closed thread's content while keeping pane settings.
 func (m *Model) Clear() {
-	m.ClearSelection()
 	m.parent = messages.MessageItem{}
 	m.replies = nil
 	m.channelID = ""
 	m.threadTS = ""
 	m.selected = parentSelected
+	m.nav = messages.ReactionNav{}
+	m.unreadBoundaryTS = ""
+	m.replyIDToIdx = nil
+	m.sixelPaints = nil
+	m.lastYOffset, m.scrollDirty = 0, false
+	m.crumbChannel, m.crumbType = "", ""
+	m.crumbChannelCols, m.chromeHeight = 0, 0
+	m.chromeCache, m.chromeCrumbChannel, m.chromeCrumbType, m.chromeAuthor = "", "", "", ""
+	if m.imgRenderer != nil {
+		m.imgRenderer.ResetFailed()
+	}
 	m.InvalidateCache()
+	m.list.ClearEntries()
 }
 
 // ThreadTS returns the thread timestamp.
@@ -493,21 +499,6 @@ func (m *Model) HasReply(ts string) bool {
 	}
 	_, ok := m.replyIDToIdx[ts]
 	return ok
-}
-
-// HandleImageFailed clears the in-flight bit for key on the thread's
-// renderer and marks it as permanently failed for this session.
-// App.Update calls this when an ImageFailedMsg lands so the thread's
-// renderer state stays in sync with the messages-pane renderer's.
-func (m *Model) HandleImageFailed(key string) {
-	if m.imgRenderer == nil {
-		debuglog.ImgFetch("thread.HandleImageFailed: thread_ts=%q key=%s SKIP (no renderer)",
-			m.threadTS, key)
-		return
-	}
-	tracked := m.imgRenderer.MarkFailed(key)
-	debuglog.ImgFetch("thread.HandleImageFailed: thread_ts=%q key=%s was_in_flight=%v",
-		m.threadTS, key, tracked)
 }
 
 // ReplyCount returns the number of replies.
@@ -1235,19 +1226,6 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 	// remain omitted.
 	parentIsSelected := !m.hideCursor && m.selected == parentSelected
 	parentRendered := m.renderMessage(m.parent, width, parentIsSelected)
-	// The parent bypasses the reply cache and its upload loop. Flush its
-	// groups in draw order even when the thread has no replies. Kitty
-	// callbacks guard retransmission and emit each transfer atomically.
-	for _, flushes := range [4][]func(io.Writer) error{
-		parentRendered.BodyFlushes, parentRendered.BlockFlushes,
-		parentRendered.ReactionFlushes, parentRendered.AttachmentFlushes,
-	} {
-		for _, flush := range flushes {
-			if flush != nil {
-				_ = flush(imgpkg.KittyOutput)
-			}
-		}
-	}
 	parentContent, parentHeader, parentHeaderBudget := parentRendered.Content, parentRendered.Header, parentRendered.HeaderBudget
 	// Replies only get a day divider when their day differs from the
 	// parent's, so the parent header carries its own date; otherwise a
@@ -1334,6 +1312,7 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 	}
 
 	if len(m.replies) == 0 {
+		m.replyIDToIdx = nil
 		// "No replies yet" under the parent. It goes through the list so
 		// a parent taller than the pane still scrolls; the scrollbar
 		// reflects the parent's own height. No snap; the selection
@@ -1349,6 +1328,9 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 			Render("No replies yet")
 		m.list.SetEntries([]entrylist.Entry{parent, {Ref: -1, Lines: strings.Split(empty, "\n")}}, width, false)
 		frame := m.list.Static()
+		if height > chromeHeight {
+			m.flushVisible(frame, &parentRendered)
+		}
 		m.sixelPaints = messages.PlaceSixel(frame, m.list.Offsets(), m.list.YOffset(), replyAreaHeight,
 			func(i int) []messages.SixelImage {
 				if i == 0 {
@@ -1408,8 +1390,7 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 			// renderMessage's last arg ("isSelected") drives reaction-
 			// nav pill highlighting, so it MUST be i == m.selected.
 			r := m.renderMessage(reply, width, i == m.selected)
-			// The thread pane's kitty upload order: body, blocks,
-			// reactions, then attachments.
+			// Keep body, blocks, reactions, then attachments in draw order.
 			flushes := slices.Concat(r.BodyFlushes, r.BlockFlushes, r.ReactionFlushes, r.AttachmentFlushes)
 			w := messages.WrapRows(reply, r, width, wrap)
 			m.replyEntries = append(m.replyEntries, entrylist.Entry{
@@ -1428,7 +1409,6 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 		}
 		m.cacheWidth = width
 		m.cacheReplyLen = len(m.replies)
-		m.flushKey.selected = math.MinInt // re-emit the kitty uploads
 		if debuglog.Enabled() {
 			debuglog.Perf("thread.buildCache N=%d width=%d took=%s reason=%s",
 				len(m.replies), width, time.Since(perfStart), perfReason)
@@ -1493,31 +1473,13 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 	}
 	m.list.SetEntries(entries, width, keepPosition)
 
-	// Kitty uploads for every reply (the thread cache is small, so no
-	// visibility scoping), written straight to the terminal output: APC
-	// sequences embedded in line content get mangled by the renderer.
-	// Re-emitted only when the layout changes, as before.
-	key := m.flushKey
-	key.selected, key.width, key.height, key.hasSelection = m.selected, width, replyAreaHeight, m.list.HasSelection()
-	if key != m.flushKey || !m.layoutValid {
-		var kittyFlushBuf bytes.Buffer
-		for _, p := range m.cache {
-			for _, fl := range p.Flushes {
-				if fl != nil {
-					_ = fl(&kittyFlushBuf)
-				}
-			}
-		}
-		if kittyFlushBuf.Len() > 0 {
-			_, _ = imgpkg.KittyOutput.Write(kittyFlushBuf.Bytes())
-		}
-		m.flushKey = key
-	}
-
 	// Snap to the cursor if it moved, slice the window, translate the
 	// reply hits (content-relative), overlay the selection, draw the
 	// scrollbar.
 	frame := m.list.Layout(m.selected, m.cursorLines)
+	if height > chromeHeight {
+		m.flushVisible(frame, &parentRendered)
+	}
 	if off := m.list.YOffset(); off != m.lastYOffset {
 		m.lastYOffset = off
 		m.scrollDirty = true
@@ -1528,6 +1490,46 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 	rows := m.list.Compose(frame, "", "", applySelection)
 	m.layoutValid = true
 	return fitHeight(chrome+"\n"+strings.Join(rows, "\n"), height)
+}
+
+// flushVisible starts cold fetches and writes Kitty uploads for the entries
+// in this frame. Callbacks deduplicate their own work, so scrolling never
+// depends on a cursor change or a reply cache rebuild.
+func (m *Model) flushVisible(frame *entrylist.Frame, parent *messages.RenderedMessage) {
+	var buf *bytes.Buffer
+	flushAll := func(group []func(io.Writer) error) {
+		for _, flush := range group {
+			if flush != nil {
+				if buf == nil {
+					buf = &bytes.Buffer{}
+				}
+				_ = flush(buf)
+			}
+		}
+	}
+	entries := m.list.Entries()
+	for _, v := range frame.Visible {
+		e := &entries[v.Index]
+		if !e.Selectable {
+			continue
+		}
+		if e.Ref == parentSelected {
+			// The rule below the parent is part of its entry for layout,
+			// but showing only that rule does not expose the parent.
+			if v.From < len(e.Lines)-1 {
+				flushAll(parent.BodyFlushes)
+				flushAll(parent.BlockFlushes)
+				flushAll(parent.ReactionFlushes)
+				flushAll(parent.AttachmentFlushes)
+			}
+		} else {
+			flushAll(m.cache[e.Ref].Flushes)
+		}
+	}
+	if buf != nil && buf.Len() > 0 {
+		// Escape sequences embedded in rows are mangled by the renderer.
+		_, _ = imgpkg.KittyOutput.Write(buf.Bytes())
+	}
 }
 
 // HitTestBreadcrumbChannel reports whether pane-local (row, col) lands on

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gammons/slk/internal/debuglog"
+	"github.com/gammons/slk/internal/memcache"
 	"github.com/gammons/slk/internal/slackhttp"
 
 	"golang.org/x/image/draw"
@@ -75,6 +76,15 @@ const (
 	maxImagePixels = 25_000_000
 )
 
+const (
+	decodedCacheBytes   = 40 << 20
+	prerenderCacheBytes = 12 << 20
+	decodeSlots         = 2
+	maxRenderCells      = maxImagePixels / (defaultCellPxW * defaultCellPxH)
+)
+
+var errInlineMemoRejected = errors.New("image: neither decoded nor prerendered inline output fits the memory cache")
+
 // FetchResult is the decoded, downscaled image plus on-disk metadata.
 type FetchResult struct {
 	Img    image.Image
@@ -100,34 +110,22 @@ type Fetcher struct {
 	cache *Cache
 	http  *http.Client
 	sf    singleflight.Group
-	sem   chan struct{} // bounded concurrency for cross-key fetches
+	sem   chan struct{} // bounded concurrency for downloads
 
-	// decoded caches the result of Cached() per (key, target) so
-	// repeated calls don't re-decode the on-disk PNG and re-bilinear
-	// downscale on every cache rebuild. Without this, a burst of
-	// ImageReadyMsg events (e.g., older-history load completing for
-	// 25 attachments) triggers N cache rebuilds × N decodes each
-	// = N² synchronous decode work on the UI thread, making the app
-	// appear hung for many seconds.
-	decoded sync.Map // string("<key>|<wxh>") -> image.Image
+	decodeOnce sync.Once
+	decodeSem  chan struct{} // bounds decode, resize and encode scratch, including disk hits
+
+	// decoded holds scaled images for (key, pixel target). The UI can
+	// reuse them without doing any disk I/O, decode, or downscale.
+	decoded *memcache.Cache[string, image.Image]
 
 	// prerendered caches the result of RenderImage(proto, decoded, cellTarget)
 	// per (key, cellTarget, proto). The fetch goroutine populates this so
 	// the bubbletea Update goroutine never runs sixel encoding, halfblock
 	// per-pixel ANSI building, or kitty PNG-encode-and-base64 work.
-	//
-	// Entries are retained for the lifetime of the Fetcher. For sixel this
-	// holds the full encoded byte stream (~50-300 KB per image) inside the
-	// Render's OnFlush closure; combined with the Task 1 decoded sync.Map
-	// every fetched attachment has two permanent memory residents per
-	// session. TODO(perf): bound with an LRU keyed on access recency once
-	// the messages pane evicts off-screen entries.
-	//
-	// The pointer is swappable under prerenderMu so ConfigurePrerender can
-	// drop the cache atomically without racing in-flight maybePrerender
-	// stores: a stale worker writes to the old (now-orphaned) map and the
-	// store is harmlessly GC'd.
-	prerendered    *sync.Map // string("<key>|<cw>x<ch>|<proto>") -> Render
+	// Swap the cache under prerenderMu on invalidation. In-flight workers
+	// can only store old renders in the old cache.
+	prerendered    *memcache.Cache[string, Render]
 	prerenderMu    sync.RWMutex
 	prerenderProto Protocol
 	prerenderKitty *KittyRenderer // non-nil when prerenderProto == ProtoKitty
@@ -205,7 +203,8 @@ func NewFetcher(cache *Cache, client *http.Client) *Fetcher {
 		http:        &c,
 		sem:         make(chan struct{}, fetchConcurrencyLimit),
 		resolver:    slackhttp.NewAuthResolver(nil),
-		prerendered: &sync.Map{},
+		decoded:     memcache.New[string, image.Image](decodedCacheBytes),
+		prerendered: memcache.New[string, Render](prerenderCacheBytes),
 	}
 }
 
@@ -249,13 +248,11 @@ func (f *Fetcher) ConfigurePrerender(proto Protocol) {
 		return
 	}
 	f.prerenderProto = proto
-	f.prerendered = &sync.Map{}
+	f.prerendered = memcache.New[string, Render](prerenderCacheBytes)
 }
 
 // ConfigurePrerenderKitty hooks a KittyRenderer into the prerender
-// pipeline. Must be called when proto == ProtoKitty so the worker can
-// SetSource + RenderKey on the same renderer the UI thread will look up
-// from. Pass nil to clear.
+// pipeline when proto == ProtoKitty. Pass nil to clear.
 func (f *Fetcher) ConfigurePrerenderKitty(kr *KittyRenderer) {
 	f.prerenderMu.Lock()
 	defer f.prerenderMu.Unlock()
@@ -266,29 +263,22 @@ func (f *Fetcher) ConfigurePrerenderKitty(kr *KittyRenderer) {
 // when the terminal's cell size in pixels changed: the cache is keyed
 // by (key, cellTarget, proto), and a payload encoded for the old pixel
 // size still matches that key after the change, so a rebuilt pane would
-// reuse bytes that paint at the wrong size. The swap is the same move
-// ConfigurePrerender uses: workers that started before it captured the
-// old map and their stores are harmlessly GC'd.
+// reuse bytes that paint at the wrong size. Swap the cache so workers
+// that captured the old pointer cannot populate the new cache.
 func (f *Fetcher) InvalidatePrerender() {
 	f.prerenderMu.Lock()
-	f.prerendered = &sync.Map{}
+	f.prerendered = memcache.New[string, Render](prerenderCacheBytes)
 	f.prerenderMu.Unlock()
 }
 
 // Prerendered returns a previously-prepared Render for (key, cellTarget,
-// proto), or (zero, false) if none. Safe to call from the UI thread; pure
-// map lookup, no decode, no encode.
+// proto), or (zero, false) if none. Safe to call from the UI thread;
+// no I/O, decode or encode.
 func (f *Fetcher) Prerendered(key string, cellTarget image.Point, proto Protocol) (Render, bool) {
 	f.prerenderMu.RLock()
 	m := f.prerendered
 	f.prerenderMu.RUnlock()
-	mk := prerenderKey(key, cellTarget, proto)
-	if v, ok := m.Load(mk); ok {
-		if r, ok := v.(Render); ok {
-			return r, true
-		}
-	}
-	return Render{}, false
+	return m.Get(prerenderKey(key, cellTarget, proto))
 }
 
 func prerenderKey(key string, cellTarget image.Point, proto Protocol) string {
@@ -303,9 +293,18 @@ func prerenderKeyAt(key string, cellTarget image.Point, proto Protocol, bg uint6
 	return fmt.Sprintf("%s|%dx%d|%d|bg%d", key, cellTarget.X, cellTarget.Y, proto, bg)
 }
 
+type fetchVariant struct {
+	pixels image.Point
+	cells  image.Point
+}
+
+type fetchFlightResult struct {
+	result  FetchResult
+	variant fetchVariant
+}
+
 // Fetch returns the decoded image, downloading and caching if needed.
-// Cross-key concurrency is bounded; if the limit is full, additional
-// callers wait until a slot frees up or ctx is canceled.
+// Downloads and decoding have separate concurrency limits.
 func (f *Fetcher) Fetch(ctx context.Context, req FetchRequest) (FetchResult, error) {
 	if req.Gated {
 		if p := f.policy.Load(); p != nil {
@@ -323,67 +322,102 @@ func (f *Fetcher) Fetch(ctx context.Context, req FetchRequest) (FetchResult, err
 			}
 		}
 	}
-	leader := false
-	v, err, shared := f.sf.Do(req.Key, func() (any, error) {
-		leader = true
-		debuglog.ImgFetch("sf-leader: key=%s req_id=%d", req.Key, req.ReqID)
-		// Cache-only path doesn't need an HTTP slot; check first.
-		if _, hit := f.cache.Get(req.Key); !hit {
-			semStart := time.Now()
-			select {
-			case f.sem <- struct{}{}:
-				debuglog.ImgFetch("sem-acquire: key=%s req_id=%d wait_ms=%d",
-					req.Key, req.ReqID, time.Since(semStart).Milliseconds())
-				defer func() { <-f.sem }()
-			case <-ctx.Done():
-				debuglog.ImgFetch("sem-cancel: key=%s req_id=%d wait_ms=%d err=%v",
-					req.Key, req.ReqID, time.Since(semStart).Milliseconds(), ctx.Err())
-				return FetchResult{}, ctx.Err()
-			}
-		} else {
-			debuglog.ImgFetch("sem-skip: key=%s req_id=%d (disk cache hit, no HTTP needed)",
-				req.Key, req.ReqID)
+	if t := req.Target; t.X > 0 && t.Y > 0 && !areaFits(t, maxImagePixels) {
+		return FetchResult{}, fmt.Errorf("image: target %v exceeds the pixel limit", t)
+	}
+	if t := req.CellTarget; t.X > 0 && t.Y > 0 && !cellTargetFits(t) {
+		return FetchResult{}, fmt.Errorf("image: cell target %v exceeds the render size limit", t)
+	}
+
+	variant := fetchVariant{pixels: req.Target, cells: req.CellTarget}
+	for {
+		if err := ctx.Err(); err != nil {
+			return FetchResult{}, err
 		}
-		return f.fetchInner(ctx, req)
-	})
-	if !leader {
-		debuglog.ImgFetch("sf-join: key=%s req_id=%d shared=%v leader=false",
-			req.Key, req.ReqID, shared)
+		leader := false
+		v, err, shared := f.sf.Do(req.Key, func() (any, error) {
+			leader = true
+			debuglog.ImgFetch("sf-leader: key=%s req_id=%d", req.Key, req.ReqID)
+			result, err := f.fetchInner(ctx, req)
+			return fetchFlightResult{result: result, variant: variant}, err
+		})
+		if !leader {
+			debuglog.ImgFetch("sf-join: key=%s req_id=%d shared=%v leader=false",
+				req.Key, req.ReqID, shared)
+		}
+		flight := v.(fetchFlightResult)
+		// Flights share the disk key, not the output size. Retry a
+		// different variant against the file the leader already cached.
+		if flight.variant != variant && (err == nil || errors.Is(err, errInlineMemoRejected)) {
+			continue
+		}
+		return flight.result, err
 	}
+}
+
+func (f *Fetcher) fetchPath(ctx context.Context, req FetchRequest) (string, error) {
+	if path, hit := f.cache.Get(req.Key); hit {
+		debuglog.ImgFetch("sem-skip: key=%s req_id=%d (disk cache hit, no HTTP needed)",
+			req.Key, req.ReqID)
+		debuglog.ImgFetch("disk-cache: key=%s req_id=%d result=hit", req.Key, req.ReqID)
+		return path, nil
+	}
+
+	semStart := time.Now()
+	select {
+	case f.sem <- struct{}{}:
+		debuglog.ImgFetch("sem-acquire: key=%s req_id=%d wait_ms=%d",
+			req.Key, req.ReqID, time.Since(semStart).Milliseconds())
+		defer func() { <-f.sem }()
+	case <-ctx.Done():
+		debuglog.ImgFetch("sem-cancel: key=%s req_id=%d wait_ms=%d err=%v",
+			req.Key, req.ReqID, time.Since(semStart).Milliseconds(), ctx.Err())
+		return "", ctx.Err()
+	}
+	debuglog.ImgFetch("disk-cache: key=%s req_id=%d result=miss", req.Key, req.ReqID)
+	dlStart := time.Now()
+	download := f.download
+	if f.downloader != nil {
+		download = f.downloader
+	}
+	body, ct, err := download(ctx, req.URL)
 	if err != nil {
-		return FetchResult{}, err
+		debuglog.ImgFetch("download-err: key=%s req_id=%d dur_ms=%d err=%v",
+			req.Key, req.ReqID, time.Since(dlStart).Milliseconds(), err)
+		return "", err
 	}
-	return v.(FetchResult), nil
+	debuglog.ImgFetch("download-ok: key=%s req_id=%d dur_ms=%d bytes=%d ct=%s",
+		req.Key, req.ReqID, time.Since(dlStart).Milliseconds(), len(body), ct)
+	path, err := f.cache.Put(req.Key, extFromMime(ct, req.URL), body)
+	if err != nil {
+		debuglog.ImgFetch("cache-put-err: key=%s req_id=%d err=%v", req.Key, req.ReqID, err)
+	}
+	return path, err
+}
+
+func (f *Fetcher) acquireDecode(ctx context.Context) error {
+	f.decodeOnce.Do(func() { f.decodeSem = make(chan struct{}, decodeSlots) })
+	select {
+	case f.decodeSem <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-f.decodeSem
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (f *Fetcher) fetchInner(ctx context.Context, req FetchRequest) (FetchResult, error) {
-	path, hit := f.cache.Get(req.Key)
-	diskResult := "miss"
-	if hit {
-		diskResult = "hit"
+	path, err := f.fetchPath(ctx, req)
+	if err != nil {
+		return FetchResult{}, err
 	}
-	debuglog.ImgFetch("disk-cache: key=%s req_id=%d result=%s", req.Key, req.ReqID, diskResult)
-	if !hit {
-		dlStart := time.Now()
-		download := f.download
-		if f.downloader != nil {
-			download = f.downloader
-		}
-		body, ct, err := download(ctx, req.URL)
-		if err != nil {
-			debuglog.ImgFetch("download-err: key=%s req_id=%d dur_ms=%d err=%v",
-				req.Key, req.ReqID, time.Since(dlStart).Milliseconds(), err)
-			return FetchResult{}, err
-		}
-		debuglog.ImgFetch("download-ok: key=%s req_id=%d dur_ms=%d bytes=%d ct=%s",
-			req.Key, req.ReqID, time.Since(dlStart).Milliseconds(), len(body), ct)
-		ext := extFromMime(ct, req.URL)
-		path, err = f.cache.Put(req.Key, ext, body)
-		if err != nil {
-			debuglog.ImgFetch("cache-put-err: key=%s req_id=%d err=%v", req.Key, req.ReqID, err)
-			return FetchResult{}, err
-		}
+	if err := f.acquireDecode(ctx); err != nil {
+		return FetchResult{}, err
 	}
+	defer func() { <-f.decodeSem }()
 
 	file, err := os.Open(path)
 	if err != nil {
@@ -391,16 +425,16 @@ func (f *Fetcher) fetchInner(ctx context.Context, req FetchRequest) (FetchResult
 			req.Key, req.ReqID, path, err)
 		return FetchResult{}, err
 	}
-	defer file.Close()
 
 	decStart := time.Now()
 	img, err := safeDecode(file)
+	_ = file.Close()
+
 	if err != nil {
 		// Cache poisoning recovery: a previously persisted file isn't
 		// decodable as an image (e.g., an HTML auth-failure response from
 		// before this auth path was wired up). Evict so the next Fetch
 		// re-downloads with the now-correct credentials.
-		file.Close()
 		f.cache.Delete(req.Key)
 		debuglog.ImgFetch("decode-err: key=%s req_id=%d path=%s err=%v (cache evicted)",
 			req.Key, req.ReqID, path, err)
@@ -415,45 +449,36 @@ func (f *Fetcher) fetchInner(ctx context.Context, req FetchRequest) (FetchResult
 		img = downscale(img, req.Target)
 	}
 
-	// Populate the render-time memo so the UI thread's Cached() call
-	// becomes a pure map lookup instead of os.Open + image.Decode +
-	// downscale. Critical for keeping the bubbletea Update goroutine
-	// responsive when many images arrive in a burst (channel switch
-	// or scroll-up into unseen history).
-	f.decoded.Store(decodedMemoKey(req.Key, req.Target), img)
-
-	// Eagerly run protocol encoding off the UI thread so the next
-	// View() doesn't have to. Skipped when not configured or when
-	// CellTarget is zero (e.g., avatars and full-screen preview).
+	// Publish encoded output before the decoded fallback so a first
+	// lookup racing the fetch does not encode unnecessarily on the UI.
 	prStart := time.Now()
-	f.maybePrerender(req.Key, img, req.CellTarget)
+	encoded := f.maybePrerender(req.Key, img, req.CellTarget)
 	debuglog.ImgFetch("prerender: key=%s req_id=%d cell_target=(%d,%d) dur_ms=%d",
 		req.Key, req.ReqID, req.CellTarget.X, req.CellTarget.Y,
 		time.Since(prStart).Milliseconds())
+
+	decoded := f.decoded.Set(decodedMemoKey(req.Key, req.Target), img, imageBytes(img))
+	if !decoded && !encoded && req.CellTarget.X > 0 && req.CellTarget.Y > 0 {
+		// There is nothing for a subsequent UI lookup to display. A
+		// successful ready event would just schedule the same fetch.
+		return FetchResult{}, errInlineMemoRejected
+	}
 
 	mime := mimeFromExt(filepath.Ext(path))
 	return FetchResult{Img: img, Source: path, Mime: mime}, nil
 }
 
-// maybePrerender runs the active protocol's RenderImage on the
-// just-decoded image and stashes the result. No-op when prerender is
-// not configured or cellT is zero. Called from the fetch goroutine.
-//
-// Kitty is special: SetSource + RenderKey go through the package-level
-// KittyRenderer mutex which is also held briefly by the UI thread's
-// fallback path; both paths are mutually safe.
-func (f *Fetcher) maybePrerender(key string, img image.Image, cellT image.Point) {
+// maybePrerender encodes off the UI goroutine and reports whether the
+// active cache accepted a usable render.
+func (f *Fetcher) maybePrerender(key string, img image.Image, cellT image.Point) bool {
 	f.prerenderMu.RLock()
 	proto := f.prerenderProto
 	kr := f.prerenderKitty
 	m := f.prerendered
 	f.prerenderMu.RUnlock()
 
-	if proto == ProtoOff || cellT.X <= 0 || cellT.Y <= 0 {
-		return
-	}
-	if m == nil {
-		return // not configured yet
+	if proto == ProtoOff || !cellTargetFits(cellT) {
+		return false
 	}
 
 	bg := EncodeBackgroundVersion()
@@ -461,11 +486,10 @@ func (f *Fetcher) maybePrerender(key string, img image.Image, cellT image.Point)
 	switch proto {
 	case ProtoKitty:
 		if kr == nil {
-			return
+			return false
 		}
-		ckey := "F-" + key // mirrors renderAttachmentBlock's stable kitty source key
-		kr.SetSource(ckey, img)
-		r = kr.RenderKey(ckey, cellT)
+		ckey := "F-" + key // stable source key for fetcher-produced kitty renders
+		r = kr.RenderKey(ckey, img, cellT)
 	default:
 		r = RenderImage(proto, img, cellT)
 	}
@@ -473,10 +497,17 @@ func (f *Fetcher) maybePrerender(key string, img image.Image, cellT image.Point)
 	// changed it while this render was being encoded, the pixels match
 	// the old colour; storing them under the new theme's key would serve
 	// them to the new theme. Drop the result instead.
-	if EncodeBackgroundVersion() != bg {
-		return
+	if len(r.Lines) == 0 || EncodeBackgroundVersion() != bg {
+		return false
 	}
-	m.Store(prerenderKeyAt(key, cellT, proto, bg), r)
+	if !m.Set(prerenderKeyAt(key, cellT, proto, bg), r, renderBytes(r)) {
+		return false
+	}
+
+	f.prerenderMu.RLock()
+	current := m == f.prerendered
+	f.prerenderMu.RUnlock()
+	return current && EncodeBackgroundVersion() == bg
 }
 
 // download fetches url and returns its body bytes + Content-Type.
@@ -618,7 +649,7 @@ func safeDecode(r io.ReadSeeker) (img image.Image, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
+	if !areaFits(image.Pt(cfg.Width, cfg.Height), maxImagePixels) {
 		return nil, fmt.Errorf("image is %dx%d, over the %d pixel limit", cfg.Width, cfg.Height, maxImagePixels)
 	}
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
@@ -628,12 +659,25 @@ func safeDecode(r io.ReadSeeker) (img image.Image, err error) {
 	return img, err
 }
 
-// downscale fits img within target preserving the renderer's expectation;
-// the renderer always wants exactly target pixels — so we always scale.
-// (Avoids an extra branch and image-copy path.)
+func areaFits(size image.Point, limit int) bool {
+	return size.X > 0 && size.Y > 0 && size.X <= limit/size.Y
+}
+
+func cellTargetFits(target image.Point) bool {
+	w, h := measuredCellPixels()
+	// Bound both the pixel canvas and the per-cell line/escape data.
+	return areaFits(target, min(maxRenderCells, maxImagePixels/w/h))
+}
+
+// downscale returns exactly target pixels. Equal-size, zero-origin
+// images can be shared as-is; the renderers write to their own buffers.
 func downscale(img image.Image, target image.Point) image.Image {
+	bounds := img.Bounds()
+	if bounds.Min == (image.Point{}) && bounds.Size() == target {
+		return img
+	}
 	dst := image.NewRGBA(image.Rect(0, 0, target.X, target.Y))
-	draw.BiLinear.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Over, nil)
+	draw.BiLinear.Scale(dst, dst.Bounds(), img, bounds, draw.Over, nil)
 	return dst
 }
 
@@ -681,42 +725,12 @@ func (f *Fetcher) Bytes(key string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// Cached returns the decoded image and true if and only if a memo
-// entry for (key, target) is already in memory. Pure sync.Map lookup;
-// never touches the disk, never starts a network download, never
-// blocks on decode or downscale.
-//
-// Callers that need to render an image whose memo is cold MUST spawn
-// a Fetch goroutine (see fetcher.Fetch / blockkit.fetchOrPlaceholder /
-// imgrender.RenderBlock) and render a placeholder until the resulting
-// ready-message lands and triggers a render-cache invalidation. The
-// Fetch path handles the disk-cache hit case: when the file is
-// already on disk, Fetch skips the HTTP semaphore (fetcher.go:226)
-// and goes straight to decode + memo populate.
-//
-// This contract changed in May 2026 to fix a 3+ second freeze on the
-// first channel visit of a new session: the previous behavior would
-// open + image.Decode + downscale synchronously on the bubbletea
-// Update goroutine for every memo miss with a disk hit -- ~100-200ms
-// per image at typical Slack thumbnail sizes, summing to multi-second
-// stalls on image-heavy channels. The async Fetch path that callers
-// now drive achieves the same end state (decoded image memoized)
-// without blocking the UI thread.
-//
-// The memo is populated by fetcher.Fetch (fetcher.go:314). When the
-// underlying cache file is evicted (Cache.Delete or LRU eviction),
-// stale memo entries may remain; callers see the stale image until
-// a subsequent Fetch overwrites the entry. For our use case this is
-// acceptable -- image-cache evictions are rare and the rendered
-// content is content-addressable so a stale render is still correct.
+// Cached returns the decoded image for (key, target) only while it is
+// memoized. It never does disk I/O, starts a download, or decodes.
+// On a miss, callers can look up Prerendered independently or spawn a
+// Fetch goroutine; only Fetch decodes files already on disk.
 func (f *Fetcher) Cached(key string, target image.Point) (image.Image, bool) {
-	memoKey := decodedMemoKey(key, target)
-	if v, ok := f.decoded.Load(memoKey); ok {
-		if img, ok := v.(image.Image); ok {
-			return img, true
-		}
-	}
-	return nil, false
+	return f.decoded.Get(decodedMemoKey(key, target))
 }
 
 func decodedMemoKey(key string, target image.Point) string {
