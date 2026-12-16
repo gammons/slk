@@ -18,6 +18,12 @@ type dndChangeRecord struct {
 	endUnix int64
 }
 
+type typingEventRecord struct {
+	channelID string
+	userID    string
+	threadTS  string
+}
+
 type mockEventHandler struct {
 	messages            []string
 	ephemerals          []EphemeralMessage
@@ -27,7 +33,7 @@ type mockEventHandler struct {
 	deletedMessages     []string
 	reactions           []string
 	presenceChanges     []string
-	typingEvents        []string
+	typingEvents        []typingEventRecord
 	assistantStatuses   []AssistantStatus
 	selfPresenceChanges []string
 	dndChanges          []dndChangeRecord
@@ -154,8 +160,8 @@ func (m *mockEventHandler) OnReactionRemoved(channelID, ts, userID, emoji string
 func (m *mockEventHandler) OnPresenceChange(userID, presence string) {
 	m.presenceChanges = append(m.presenceChanges, userID+":"+presence)
 }
-func (m *mockEventHandler) OnUserTyping(channelID, userID string) {
-	m.typingEvents = append(m.typingEvents, channelID+":"+userID)
+func (m *mockEventHandler) OnUserTyping(channelID, userID, threadTS string) {
+	m.typingEvents = append(m.typingEvents, typingEventRecord{channelID: channelID, userID: userID, threadTS: threadTS})
 }
 func (m *mockEventHandler) OnAssistantStatus(s AssistantStatus) {
 	m.assistantStatuses = append(m.assistantStatuses, s)
@@ -454,15 +460,15 @@ func TestDispatchWebSocketHuddleAndCanvasEvents(t *testing.T) {
 
 func TestDispatchWebSocketUserTypingEvent(t *testing.T) {
 	handler := &mockEventHandler{}
+	dispatchWebSocketEvent([]byte(`{"type":"user_typing","channel":"C1","user":"U1","thread_ts":"1791541429.559220"}`), handler)
+	dispatchWebSocketEvent([]byte(`{"type":"user_typing","channel":"C1","user":"U1"}`), handler)
 
-	data := []byte(`{"type":"user_typing","channel":"C1","user":"U1"}`)
-	dispatchWebSocketEvent(data, handler)
-
-	if len(handler.typingEvents) != 1 {
-		t.Fatalf("expected 1 typing event, got %d", len(handler.typingEvents))
+	want := []typingEventRecord{
+		{channelID: "C1", userID: "U1", threadTS: "1791541429.559220"},
+		{channelID: "C1", userID: "U1"},
 	}
-	if handler.typingEvents[0] != "C1:U1" {
-		t.Errorf("expected 'C1:U1', got %q", handler.typingEvents[0])
+	if !slices.Equal(handler.typingEvents, want) {
+		t.Errorf("typing events = %#v, want %#v", handler.typingEvents, want)
 	}
 }
 

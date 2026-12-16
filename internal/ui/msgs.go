@@ -726,6 +726,7 @@ type (
 		ChannelID   string
 		UserID      string
 		WorkspaceID string
+		ThreadTS    string // Empty for channel-level typing.
 	}
 	// BotStatusMsg is an app's "working" indicator on a thread (Slack's
 	// ai_assistant_status). An empty Status clears it.

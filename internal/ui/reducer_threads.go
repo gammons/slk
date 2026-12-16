@@ -278,7 +278,7 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		}
 		a.threadsView.SetSummaries(m.Summaries)
 		a.threadsView.SetSubscriptionsAvailable(m.SubscriptionsAvailable)
-		a.sidebar.SetThreadsUnreadCount(a.threadsView.UnreadCount())
+		a.sidebar.SetThreadsUnreadCount(a.indexThreadSummaries())
 		// The badge and the rail's thread half count the same query
 		// (cache.ListSubscribedThreads); recompute the rail at the
 		// moment the badge changes so the two cannot disagree for the

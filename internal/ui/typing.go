@@ -29,6 +29,7 @@
 package ui
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -49,6 +50,11 @@ const typingThrottle = 3 * time.Second
 // a clear: Slack's own timeout for assistant.threads.setStatus.
 const botStatusExpiry = 2 * time.Minute
 
+type typingUserKey struct {
+	threadTS string
+	userID   string
+}
+
 // botStatusKey names one app's status on one thread.
 type botStatusKey struct {
 	threadTS  string
@@ -65,8 +71,9 @@ type botStatus struct {
 // apps working (ai_assistant_status), which share the typing row, the
 // feature switch and the expiry tick.
 type typingTracker struct {
-	// users maps channelID -> userID -> expiresAt.
-	users map[string]map[string]time.Time
+	// users maps channelID -> (thread, user) -> expiresAt. An empty
+	// thread names the conversation rather than any of its threads.
+	users map[string]map[typingUserKey]time.Time
 	// bots maps channelID -> (thread, app) -> status.
 	bots map[string]map[botStatusKey]botStatus
 	// tickerOn is true while a TypingExpiredMsg tea.Tick chain is
@@ -74,7 +81,7 @@ type typingTracker struct {
 	// duplicate chains.
 	tickerOn bool
 	// enabled is the global feature switch (cfg.Animations.TypingIndicators).
-	// When false, Add is a no-op and renderTypingLine returns "".
+	// When false, inbound events are ignored and indicators are hidden.
 	enabled bool
 	// now is the tracker's clock: time.Now, except in tests.
 	now func() time.Time
@@ -82,7 +89,7 @@ type typingTracker struct {
 
 func newTypingTracker() *typingTracker {
 	return &typingTracker{
-		users: make(map[string]map[string]time.Time),
+		users: make(map[string]map[typingUserKey]time.Time),
 		bots:  make(map[string]map[botStatusKey]botStatus),
 		now:   time.Now,
 	}
@@ -102,15 +109,33 @@ func (t *typingTracker) TickerOn() bool { return t.tickerOn }
 // scheduling another until Expire() reports the chain should die.
 func (t *typingTracker) MarkTickerOn() { t.tickerOn = true }
 
-// Add records that userID is typing in channelID. The indicator
-// persists for typingExpiry from now. Does NOT gate on Enabled() —
-// the Update arm checks Enabled() before calling Add (and tests use
-// Add to seed state without flipping the global feature switch).
+// Add records unscoped typing by userID in channelID.
 func (t *typingTracker) Add(channelID, userID string) {
-	if t.users[channelID] == nil {
-		t.users[channelID] = make(map[string]time.Time)
+	t.addUser(channelID, "", userID)
+}
+
+func (t *typingTracker) addUser(channelID, threadTS, userID string) {
+	users := t.users[channelID]
+	if users == nil {
+		users = make(map[typingUserKey]time.Time)
+		t.users[channelID] = users
 	}
-	t.users[channelID][userID] = t.now().Add(typingExpiry)
+	users[typingUserKey{threadTS: threadTS, userID: userID}] = t.now().Add(typingExpiry)
+}
+
+func (t *typingTracker) clearUser(channelID, threadTS, userID string) {
+	users := t.users[channelID]
+	delete(users, typingUserKey{threadTS: threadTS, userID: userID})
+	if len(users) == 0 {
+		delete(t.users, channelID)
+	}
+}
+
+// clearWorkspaceActivity leaves any scheduled expiry tick alive. That
+// tick can service activity arriving in the new workspace or stop itself.
+func (t *typingTracker) clearWorkspaceActivity() {
+	clear(t.users)
+	clear(t.bots)
 }
 
 // Expire removes any per-user entries whose expiresAt has passed,
@@ -121,9 +146,9 @@ func (t *typingTracker) Add(channelID, userID string) {
 func (t *typingTracker) Expire() bool {
 	now := t.now()
 	for ch, users := range t.users {
-		for uid, expires := range users {
-			if now.After(expires) {
-				delete(users, uid)
+		for key, expires := range users {
+			if !now.Before(expires) {
+				delete(users, key)
 			}
 		}
 		if len(users) == 0 {
@@ -132,7 +157,7 @@ func (t *typingTracker) Expire() bool {
 	}
 	for ch, statuses := range t.bots {
 		for k, s := range statuses {
-			if now.After(s.expiresAt) {
+			if !now.Before(s.expiresAt) {
 				delete(statuses, k)
 			}
 		}
@@ -145,39 +170,52 @@ func (t *typingTracker) Expire() bool {
 	return hasTypers
 }
 
-// Users returns the user IDs currently typing in channelID. Filters
-// out any entries whose expiresAt has already passed (defensive — a
-// late Expire-tick can leave momentarily stale entries).
+// Users returns the distinct user IDs currently typing in channelID,
+// including its threads.
 func (t *typingTracker) Users(channelID string) []string {
+	return t.UsersExcluding(channelID, "")
+}
+
+// UsersExcluding skips the local user's typing echo.
+func (t *typingTracker) UsersExcluding(channelID, exclude string) []string {
 	users := t.users[channelID]
 	if len(users) == 0 {
 		return nil
 	}
 	now := t.now()
 	var result []string
-	for uid, expires := range users {
-		if now.Before(expires) {
-			result = append(result, uid)
+	for key, expires := range users {
+		if key.userID != exclude && now.Before(expires) && !slices.Contains(result, key.userID) {
+			result = append(result, key.userID)
 		}
 	}
 	return result
 }
 
-// UsersExcluding returns the user IDs currently typing in channelID,
-// skipping the excluded userID. Used by the renderer to hide the local
-// user's own self-typing echo.
-func (t *typingTracker) UsersExcluding(channelID, exclude string) []string {
-	all := t.Users(channelID)
-	if len(all) == 0 {
-		return nil
+// chatActivity reports live activity for a thread or DM. The DM view
+// shows unscoped typing and working assistants anywhere in the DM.
+func (t *typingTracker) chatActivity(channelID, threadTS, self string) (typing, working bool) {
+	if !t.Enabled() {
+		return false, false
 	}
-	out := make([]string, 0, len(all))
-	for _, uid := range all {
-		if uid != exclude {
-			out = append(out, uid)
+	users, bots := t.users[channelID], t.bots[channelID]
+	if len(users) == 0 && len(bots) == 0 {
+		return false, false
+	}
+	now := t.now()
+	for key, expires := range users {
+		if key.threadTS == threadTS && key.userID != self && now.Before(expires) {
+			typing = true
+			break
 		}
 	}
-	return out
+	for key, status := range bots {
+		if (threadTS == "" || key.threadTS == threadTS) && key.botUserID != self && now.Before(status.expiresAt) {
+			working = true
+			break
+		}
+	}
+	return typing, working
 }
 
 // SetBotStatus records an app's status on a thread; an empty status
@@ -303,6 +341,14 @@ func typingExpiredTickCmd() tea.Cmd {
 	})
 }
 
+func typingWorkspaceMatches(a *App, workspaceID string) bool {
+	if workspaceID == "" || a.activeTeamID == "" || workspaceID == a.activeTeamID {
+		return true
+	}
+	// Matrix typing events name the account, even when viewing a space.
+	return workspaceID == a.currentUserID && strings.HasPrefix(workspaceID, "@")
+}
+
 // Handle is the typing-family reducer for App.Update (Phase 4d).
 // Owns UserTypingMsg (record a remote typer + ensure the expiry
 // tick chain is alive) and TypingExpiredMsg (sweep expired entries
@@ -313,17 +359,16 @@ func typingExpiredTickCmd() tea.Cmd {
 // from compose/insert-mode handlers, not from Update, so it's not
 // part of this reducer.
 func (t *typingTracker) Handle(a *App, msg tea.Msg) (tea.Cmd, bool) {
-	_ = a
 	switch m := msg.(type) {
 	case UserTypingMsg:
-		if !t.Enabled() {
+		if !t.Enabled() || !typingWorkspaceMatches(a, m.WorkspaceID) {
 			return nil, true
 		}
-		t.Add(m.ChannelID, m.UserID)
+		t.addUser(m.ChannelID, m.ThreadTS, m.UserID)
 		return t.ensureTicker(), true
 
 	case BotStatusMsg:
-		if !t.Enabled() {
+		if !t.Enabled() || !typingWorkspaceMatches(a, m.WorkspaceID) {
 			return nil, true
 		}
 		t.SetBotStatus(m.ChannelID, m.ThreadTS, m.BotUserID, m.Status)

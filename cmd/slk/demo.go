@@ -45,17 +45,22 @@ func runDemo(scenario string) error {
 		pxW, pxH := imgpkg.CellPixels(int(os.Stdout.Fd()))
 		imgpkg.SetCellPixels(pxW, pxH)
 		d.UseImageProtocol(proto, image.Pt(pxW, pxH))
-		// The same frame-correlated writer run() uses: sixel is painted
-		// after each frame's text, in the frame it belongs to.
 		frames = imgpkg.NewSixelFrameStore()
-		opts = append(opts, tea.WithOutput(imgpkg.NewFrameOutput(os.Stdout, frames)))
+	}
+	osc := terminalChatStatusOSC()
+	var terminalOutput *imgpkg.FrameOutput
+	if frames != nil || osc != "" {
+		// Share the frame writer between Bubble Tea, sixel and status OSC.
+		terminalOutput = imgpkg.NewFrameOutput(os.Stdout, frames)
+		opts = append(opts, tea.WithOutput(terminalOutput))
 	}
 	app := newDemoApp(d)
 	if frames != nil {
 		app.SetSixelFrameStore(frames)
 	}
 
-	p := tea.NewProgram(app, opts...)
+	model := withChatStatus(app, terminalOutput, osc)
+	p := tea.NewProgram(model, opts...)
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -70,7 +75,7 @@ func runDemo(scenario string) error {
 			p.Send(msg)
 		}
 	}()
-	_, err = p.Run()
+	err = runChatProgram(p, model)
 	cancel()
 	wg.Wait()
 	return err

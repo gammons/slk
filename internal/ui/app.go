@@ -287,6 +287,10 @@ type App struct {
 	// only when the value changes between renders -- no per-frame work.
 	// See docs/superpowers/specs/2026-05-21-tab-title-unread-indicator-design.md.
 	windowTitle string
+	// Shared with the window title's active-workspace count.
+	unreadChannelIDs map[string]bool
+	// Indices into threadsView.Summaries; the read flags can change in place.
+	threadSummaryIndex map[threadChatKey]int
 	// Callbacks
 	// channels is the App's ChannelService collaborator (Slack
 	// channels API + local cache + session bookkeeping). See
@@ -986,6 +990,9 @@ type pendingThreadMarkState struct {
 	channelID string
 	threadTS  string
 	ts        string
+	// Latest unseen reply while blurred, separate from the cursor a mark
+	// will advance (which can also include focused arrivals or own sends).
+	unreadTS string
 }
 
 // selfMarkLimit caps the number of DISTINCT keys ONE selfMarkDedup
@@ -3244,16 +3251,22 @@ func (a *App) recordChannelMark(channelID, ts string) {
 
 // recordThreadMark stages a thread read-cursor advance. Newest-wins for
 // the same (channel, thread); a different thread replaces the slot.
-func (a *App) recordThreadMark(channelID, threadTS, ts string) {
+func (a *App) recordThreadMark(channelID string, msg messages.MessageItem) {
+	threadTS, ts := msg.ThreadTS, msg.TS
 	if channelID == "" || threadTS == "" || ts == "" {
 		return
 	}
-	if a.pendingThreadMark.channelID == channelID &&
-		a.pendingThreadMark.threadTS == threadTS &&
-		a.pendingThreadMark.ts >= ts {
+	pending := &a.pendingThreadMark
+	if pending.channelID != channelID || pending.threadTS != threadTS {
+		*pending = pendingThreadMarkState{channelID: channelID, threadTS: threadTS}
+	}
+	if ts <= pending.ts {
 		return
 	}
-	a.pendingThreadMark = pendingThreadMarkState{channelID: channelID, threadTS: threadTS, ts: ts}
+	pending.ts = ts
+	if !a.terminalFocused && !a.isOwnMessage(msg) {
+		pending.unreadTS = ts
+	}
 }
 
 // autoMarkArmed reports whether arrival-driven read-marking may fire.
@@ -3344,12 +3357,9 @@ func (a *App) flushPendingMarks() tea.Cmd {
 			// has not been issued yet and this record cannot lose the
 			// race against Slack's thread_marked broadcast. A nil cmd
 			// means no mark, hence no echo to suppress.
-			//
-			// Converted, not aliased: the types stay distinct (staged
-			// vs. issued). Go allows the conversion only while their
-			// fields match in name, type and order, so a later
-			// divergence is a compile error here, not silent drift.
-			a.selfThreadMarks.record(selfMarkKey(pt))
+			a.selfThreadMarks.record(selfMarkKey{
+				channelID: pt.channelID, threadTS: pt.threadTS, ts: pt.ts,
+			})
 			cmds = append(cmds, c)
 		}
 	}
@@ -3637,6 +3647,7 @@ func (a *App) SetActivityService(s core.ActivityService) {
 // SetUnreadService wires the read state the sidebar and workspace rail
 // render. Must be set before the first render for unread dots to appear.
 func (a *App) SetUnreadService(s core.UnreadService) {
+	a.unreadChannelIDs = nil
 	if s == nil {
 		a.sidebar.SetReadStateReader(nil)
 		a.workspaceRail.SetUnreadReader(nil)
@@ -5100,7 +5111,8 @@ func (a *App) notifyReadStateChanged() {
 	a.sidebar.Invalidate()
 	a.workspaceRail.RefreshUnreads()
 	a.syncWorkspaceFinder()
-	active := a.sidebar.UnreadChannelCount()
+	a.unreadChannelIDs = a.sidebar.UnreadChannelIDs()
+	active := len(a.unreadChannelIDs)
 	other := a.workspaceRail.OtherUnreadCount(a.activeTeamID)
 	name := a.workspaceRail.NameByID(a.activeTeamID)
 	a.windowTitle = computeWindowTitle(a.activeTeamID, name, active, other)
@@ -5205,6 +5217,10 @@ func (a *App) applyThreadMark(channelID, threadTS, lastRead string) {
 // landmark. The read state itself is real, though, so the list flag and
 // the badge must still settle, which is what this does.
 func (a *App) applyThreadMarkListState(channelID, threadTS, lastRead string) {
+	pending := &a.pendingThreadMark
+	if pending.channelID == channelID && pending.threadTS == threadTS && pending.unreadTS <= lastRead {
+		pending.unreadTS = ""
+	}
 	if a.threadsView.MarkByThreadTSReadAt(channelID, threadTS, lastRead) {
 		a.sidebar.SetThreadsUnreadCount(a.threadsView.UnreadCount())
 	}
