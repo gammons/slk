@@ -456,11 +456,11 @@ func (c channelAdapter) Lookup(channelID ids.ChannelID) (name, channelType strin
 	return c.fns.Lookup(channelID)
 }
 
-func (c channelAdapter) Join(channelID ids.ChannelID, channelName string) Msg {
+func (c channelAdapter) Join(teamID ids.TeamID, channelID ids.ChannelID, channelName string) Msg {
 	if c.fns.Join == nil {
 		return nil
 	}
-	return c.fns.Join(channelID, channelName)
+	return c.fns.Join(teamID, channelID, channelName)
 }
 
 func (c channelAdapter) RecordVisit(channelID ids.ChannelID) {
@@ -971,9 +971,10 @@ type PermalinkFetchFunc func(ctx context.Context, channelID ids.ChannelID, ts id
 type FrecentLoadFunc func(limit int) []EmojiEntry
 type FrecentRecordFunc func(emoji string)
 
-// JoinChannelFunc is called to join a public channel by ID. Returns a Msg
-// describing the result (typically ChannelJoinedMsg or ChannelJoinFailedMsg).
-type JoinChannelFunc func(channelID ids.ChannelID, channelName string) Msg
+// JoinChannelFunc is called to join a public channel by ID in teamID's
+// workspace. Returns a Msg describing the result (typically
+// ChannelJoinedMsg or ChannelJoinFailedMsg).
+type JoinChannelFunc func(teamID ids.TeamID, channelID ids.ChannelID, channelName string) Msg
 
 // ChannelVisitRecorder is invoked from case ChannelSelectedMsg to let
 // main.go persist the visit (SQLite write + in-memory map update on

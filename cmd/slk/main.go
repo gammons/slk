@@ -1042,18 +1042,7 @@ func run() error {
 				}
 				return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), Messages: msgItems}
 			},
-			Join: func(channelID ids.ChannelID, channelName string) core.Msg {
-				chIDStr := string(channelID)
-				wctx := router.Active()
-				if wctx == nil {
-					return nil
-				}
-				ctx := context.Background()
-				if err := wctx.Client.JoinChannel(ctx, chIDStr); err != nil {
-					return ui.ChannelJoinFailedMsg{ID: chIDStr, Name: channelName, Err: err}
-				}
-				return ui.ChannelJoinedMsg{ID: chIDStr, Name: channelName}
-			},
+			Join: joinChannelFor(router),
 		}))
 
 		app.SetSearchService(core.NewSearchService(core.SearchServiceFuncs{

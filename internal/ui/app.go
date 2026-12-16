@@ -697,6 +697,18 @@ type App struct {
 	// walks) records its target here via applyLocation.
 	pendingLinkNav *pendingLinkNav
 
+	// linkSeq numbers in-app link jumps. A join's delayed result carries
+	// the number it was started with; a result whose number is no longer
+	// current belongs to a jump the user has since replaced, so it may
+	// still update the sidebar but must not open its channel.
+	linkSeq uint64
+
+	// joiningChannel is the channel an archive-link join is bringing in.
+	// Until that join answers, a load for another channel must not cancel
+	// the pending navigation that selects the linked message once the
+	// joined channel arrives. Empty when no link join is in flight.
+	joiningChannel string
+
 	// pendingFinderPermalink is an archive link chosen in the channel
 	// finder whose workspace is not the one on screen. Nil when
 	// nothing is waiting. takeFinderPermalink navigates once that
@@ -2032,8 +2044,14 @@ func (a *App) linkOpensInApp(rawURL string) bool {
 	if !ok || !a.permalinkBelongsToActiveWorkspace(pl) {
 		return false
 	}
-	_, _, found := a.channels.Lookup(pl.ChannelID)
-	return found
+	if _, _, found := a.channels.Lookup(pl.ChannelID); found {
+		return true
+	}
+	// routeLink joins an unknown public channel the link names, so the
+	// picker must badge it in-app too. An unknown DM is not this path's
+	// business; it opens in the browser.
+	id := string(pl.ChannelID)
+	return id != "" && id[0] == 'C'
 }
 
 func (a *App) saveThreadToFile() tea.Cmd {

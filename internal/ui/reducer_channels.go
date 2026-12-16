@@ -70,9 +70,23 @@ import (
 var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	switch m := msg.(type) {
 	case ChannelSelectedMsg:
+		// A link join's selection belongs to the jump that started it.
+		// A newer jump may have replaced it: drop the whole selection
+		// before any completion hook can clear the newer target.
+		if m.LinkSeq != 0 && m.LinkSeq != a.linkSeq {
+			debuglog.General("channel-selected: dropping stale link selection %s seq=%d current=%d", m.ID, m.LinkSeq, a.linkSeq)
+			return nil, true
+		}
 		if m.TeamID != "" && m.TeamID != a.activeTeamID {
 			// Queued in a workspace the user has since left.
 			return nil, true
+		}
+		if m.LinkSeq == 0 {
+			// An ordinary channel pick supersedes an archive-link join
+			// still in flight: its result must not open the joined
+			// channel afterward.
+			a.linkSeq++
+			a.joiningChannel = ""
 		}
 		refused := a.compose.Uploading() || a.threadCompose.Uploading()
 		cmd, fetchFired := reduceChannelSelected(a, m)
@@ -283,6 +297,12 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 
 	case ChannelJoinedMsg:
+		// A join can outlive the workspace it started in. Folding its
+		// channel into the sidebar now would pollute another
+		// workspace's list and replace the conversation on screen.
+		if m.TeamID != "" && m.TeamID != a.activeTeamID {
+			return nil, true
+		}
 		// Add the newly-joined channel to the sidebar (so it shows
 		// up in the regular list) and mark it joined in the finder.
 		// Then dispatch a ChannelSelectedMsg to open it.
@@ -305,16 +325,47 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			a.SetChannels(items)
 		}
 		a.channelFinder.MarkJoined(m.ID)
+		if m.LinkSeq != 0 && m.LinkSeq != a.linkSeq {
+			// A newer jump replaced this one. The joined channel belongs
+			// in the sidebar, but opening it would undo the new
+			// destination.
+			return nil, true
+		}
 		a.sidebar.SelectByID(m.ID)
-		id, name := m.ID, m.Name
+		id, name, seq := m.ID, m.Name, m.LinkSeq
+		team := m.TeamID
+		if team == "" {
+			team = a.activeTeamID
+		}
 		return func() tea.Msg {
 			// ChannelJoinedMsg only fires for public channels via
 			// the channel finder; type is always "channel".
-			return ChannelSelectedMsg{ID: id, Name: name, Type: "channel"}
+			return ChannelSelectedMsg{ID: id, Name: name, Type: "channel", TeamID: team, LinkSeq: seq}
 		}, true
 
 	case ChannelJoinFailedMsg:
+		if m.TeamID != "" && m.TeamID != a.activeTeamID {
+			// The join ran in a workspace the user has left; its
+			// failure is not this screen's to report.
+			return nil, true
+		}
+		if m.LinkSeq != 0 && m.LinkSeq != a.linkSeq {
+			// A newer jump owns the screen now; the old join's failure
+			// is not this screen's to report either.
+			return nil, true
+		}
 		log.Printf("warning: failed to join channel %s: %v", m.Name, m.Err)
+		// A permalink navigation that joined this channel cannot
+		// complete now; drop it rather than let a later load of the
+		// same channel pick up a stale target.
+		linkJoin := false
+		if p := a.pendingLinkNav; p != nil && string(p.ChannelID) == m.ID {
+			linkJoin = true
+			a.pendingLinkNav = nil
+		}
+		if a.joiningChannel == m.ID {
+			a.joiningChannel = ""
+		}
 		// A join can be refused (a private channel the user cannot enter,
 		// one deleted since the mention was written). Say so: a click
 		// that ends in silence reads as a broken link.
@@ -326,7 +377,18 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if m.Err != nil {
 			text += ": " + m.Err.Error()
 		}
-		return toastWithClear(a, text, 4*time.Second), true
+		toast := toastWithClear(a, text, 4*time.Second)
+		if !linkJoin {
+			return toast, true
+		}
+		// The link was the only thing that would have opened a channel
+		// in this workspace (a cross-workspace jump clears the active
+		// channel first): leave the user on a real conversation rather
+		// than an empty pane with a disconnected composer.
+		if restore := a.restoreChannelAfterFailedJoin(); restore != nil {
+			return tea.Batch(toast, restore), true
+		}
+		return toast, true
 
 	case ChannelStarSetMsg:
 		key := m.TeamID + "\x00" + m.ChannelID
@@ -461,6 +523,49 @@ func (a *App) retargetActiveChannel(id, name, chType string) tea.Cmd {
 // message-fetch was dispatched (i.e. a MessagesLoadedMsg will follow).
 // The permalink-completion hook uses !fetchFired as its `authoritative`
 // flag.
+// restoreChannelAfterFailedJoin opens a real conversation in the active
+// workspace when a permalink join was the only thing that would have
+// opened one: a cross-workspace jump clears the active channel first,
+// and the pending link made workspace restore skip its usual channel.
+// Prefers where the user was last, else the first conversation row.
+func (a *App) restoreChannelAfterFailedJoin() tea.Cmd {
+	if a.activeChannelID != "" {
+		return nil
+	}
+	items := a.sidebar.Items()
+	chosen := sidebar.ChannelItem{}
+	if saved := a.lastChannelByTeam[a.activeTeamID]; saved != "" {
+		for _, it := range items {
+			if it.ID == saved {
+				chosen = it
+				break
+			}
+		}
+	}
+	if chosen.ID == "" {
+		for _, it := range items {
+			switch it.Type {
+			case "channel", "private", "dm", "group_dm", "app":
+				chosen = it
+			}
+			if chosen.ID != "" {
+				break
+			}
+		}
+	}
+	if chosen.ID == "" {
+		return nil
+	}
+	id, name, chType, team := chosen.ID, chosen.Name, chosen.Type, a.activeTeamID
+	seq := a.linkSeq
+	return func() tea.Msg {
+		// Tag the fallback with the jump that asked for the failed
+		// join: if a newer jump starts before this lands, the receiver
+		// drops it instead of mistaking it for a fresh user pick.
+		return ChannelSelectedMsg{ID: id, Name: name, Type: chType, TeamID: team, LinkSeq: seq}
+	}
+}
+
 func reduceChannelSelected(a *App, m ChannelSelectedMsg) (tea.Cmd, bool) {
 	// Capture the position the user is LEAVING before CloseThread and
 	// clearSelections below discard the outgoing selection: the history

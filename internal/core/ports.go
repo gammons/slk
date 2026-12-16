@@ -307,10 +307,11 @@ type ChannelService interface {
 	// workspace. Used by navHistoryStore.Walk to skip stale entries.
 	Lookup(channelID ids.ChannelID) (name, channelType string, ok bool)
 
-	// Join sends conversations.join for channelID. channelName is
-	// for log context. Returns a Msg (typically ChannelJoinedMsg
-	// or ChannelJoinFailedMsg).
-	Join(channelID ids.ChannelID, channelName string) Msg
+	// Join sends conversations.join for channelID in workspace teamID
+	// (the workspace the user was looking at when the join was asked
+	// for). channelName is for log context. Returns a Msg (typically
+	// ChannelJoinedMsg or ChannelJoinFailedMsg).
+	Join(teamID ids.TeamID, channelID ids.ChannelID, channelName string) Msg
 
 	// RecordVisit persists a visit to channelID (SQLite write +
 	// WorkspaceContext last-visited map update). Fired once per

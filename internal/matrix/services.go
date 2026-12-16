@@ -280,8 +280,10 @@ func (b *Backend) recordVisit(channelID ids.ChannelID) {
 	b.mu.Unlock()
 }
 
-// join accepts an invite (or joins a public room by ID).
-func (b *Backend) join(channelID ids.ChannelID, name string) core.Msg {
+// join accepts an invite (or joins a public room by ID). The account is
+// one Matrix user, so teamID only names the workspace the request came
+// from and does not change which session joins.
+func (b *Backend) join(_ ids.TeamID, channelID ids.ChannelID, name string) core.Msg {
 	ctx := b.ctx()
 	inviter, direct := b.directInviter(id.RoomID(channelID))
 	_, err := b.cli.Client.JoinRoomByID(ctx, id.RoomID(channelID))

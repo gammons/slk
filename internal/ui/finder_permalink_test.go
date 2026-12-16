@@ -388,7 +388,9 @@ func TestFinderPermalink_StaleSwitchKeepsNewerLink(t *testing.T) {
 	}
 }
 
-func TestFinderPermalink_UnknownChannelOpensBrowser(t *testing.T) {
+// A pasted permalink to a channel the sidebar does not hold is joined
+// in the active workspace, not sent to a browser that cannot show it.
+func TestFinderPermalink_UnknownChannelJoins(t *testing.T) {
 	app, opened := finderPermalinkApp(t)
 	var switched bool
 	app.SetWorkspaceService(core.NewWorkspaceService(func(string) core.Msg {
@@ -400,14 +402,14 @@ func TestFinderPermalink_UnknownChannelOpensBrowser(t *testing.T) {
 	_, cmd := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	drainCmd(cmd)
 
-	if *opened != url {
-		t.Fatalf("browser opened %q, want %q", *opened, url)
+	if *opened != "" {
+		t.Fatalf("browser opened %q", *opened)
 	}
 	if switched {
 		t.Fatal("unknown channel switched workspace")
 	}
-	if app.pendingLinkNav != nil {
-		t.Fatalf("pending navigation started: %+v", app.pendingLinkNav)
+	if app.pendingLinkNav == nil || string(app.pendingLinkNav.ChannelID) != "CUNKNOWN1" {
+		t.Fatalf("pending navigation = %+v, want the channel target kept for the join", app.pendingLinkNav)
 	}
 	if app.activeChannelID != "C054JFCBN69" {
 		t.Fatalf("active channel = %q, want to stay put", app.activeChannelID)
@@ -434,5 +436,34 @@ func TestFinderPermalink_UnknownWorkspaceOpensBrowser(t *testing.T) {
 	}
 	if app.activeTeamID != "T1" {
 		t.Fatalf("active team = %q, want T1", app.activeTeamID)
+	}
+}
+
+// A link that only opens externally cancels an in-flight join; since a
+// cross-workspace jump has already emptied the pane, a conversation is
+// restored so the TUI does not sit there with no channel open.
+func TestOpenFinderPermalink_BrowserLinkRestoresAfterCancelledJoin(t *testing.T) {
+	app, opened := finderPermalinkApp(t)
+	app.SetChannels([]sidebar.ChannelItem{{ID: "C0FAKEAAAA", Name: "random", Type: "channel"}})
+	app.activeChannelID = ""
+	app.joiningChannel = "C0NEWLINK"
+	app.pendingLinkNav = &pendingLinkNav{Location: Location{ChannelID: "C0NEWLINK"}}
+
+	const url = "https://nope.slack.com/archives/C054JFCBN69/p1779284733270139"
+	var selected *ChannelSelectedMsg
+	for _, m := range drainCmd(app.openFinderPermalink(url)) {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			selected = &cs
+		}
+	}
+
+	if *opened != url {
+		t.Fatalf("browser opened %q, want %q", *opened, url)
+	}
+	if selected == nil || selected.ID != "C0FAKEAAAA" {
+		t.Fatalf("restored %+v, want the workspace's channel C0FAKEAAAA", selected)
+	}
+	if app.joiningChannel != "" || app.pendingLinkNav != nil {
+		t.Fatalf("joiningChannel=%q pendingLinkNav=%+v, want both cleared", app.joiningChannel, app.pendingLinkNav)
 	}
 }

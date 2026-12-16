@@ -41,19 +41,27 @@ func (a *App) openFinderPermalink(rawURL string) tea.Cmd {
 		return toastWithClear(a, "Upload in progress", 2*time.Second)
 	}
 	rawURL = strings.TrimSpace(rawURL)
+	// A new jump supersedes a longer-running one: its delayed join
+	// result may update the sidebar but must not open its channel.
+	a.linkSeq++
+	// A link that only opens externally leaves no channel to open, so
+	// an in-flight join it cancelled must be replaced by a real one.
+	browser := func() tea.Cmd {
+		return tea.Batch(a.browserOpener(rawURL), a.cancelJoinForBrowser())
+	}
 	pl, ok := slackurl.Parse(rawURL)
 	if !ok {
-		return a.browserOpener(rawURL)
+		return browser()
 	}
 	teamID, ok := a.teamForPermalink(pl)
 	if !ok {
-		return a.browserOpener(rawURL)
+		return browser()
 	}
 	if teamID == a.activeTeamID {
 		return a.routeLink(rawURL)
 	}
 	if a.workspaceSvc == nil {
-		return a.browserOpener(rawURL)
+		return browser()
 	}
 	a.finderPermalinkSeq++
 	seq := a.finderPermalinkSeq
@@ -139,4 +147,19 @@ func (a *App) takeFinderPermalink(teamID string, seq uint64) (tea.Cmd, bool) {
 
 func (a *App) clearFinderPermalink() {
 	a.pendingFinderPermalink = nil
+}
+
+// cancelJoinForBrowser drops an archive-link join still bringing in a
+// channel when the link that replaced it only opens externally. A
+// cross-workspace jump has already cleared the active channel, so the
+// pane would otherwise be left empty; this restores a conversation.
+// The caller has already bumped linkSeq, which makes the join's own
+// result stale.
+func (a *App) cancelJoinForBrowser() tea.Cmd {
+	if a.joiningChannel == "" {
+		return nil
+	}
+	a.joiningChannel = ""
+	a.pendingLinkNav = nil
+	return a.restoreChannelAfterFailedJoin()
 }
