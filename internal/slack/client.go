@@ -857,6 +857,17 @@ func (c *Client) GetUserProfileContext(ctx context.Context, userID string) (*Use
 	return decodeUserProfile(raw)
 }
 
+// APIError is Slack answering a hand-rolled call with
+// {"ok":false,"error":code}. Code is Slack's lower_snake_case string.
+// Callers that retry can tell a definitive answer from a transport
+// failure with errors.As.
+type APIError struct {
+	Method string
+	Code   string
+}
+
+func (e *APIError) Error() string { return e.Method + ": " + e.Code }
+
 // decodeUserProfile parses a users.info response body. The user record
 // is decoded twice on purpose: once wholesale into slack-go's User, and
 // once into the small huddle struct that picks the profile field
@@ -876,7 +887,7 @@ func decodeUserProfile(raw []byte) (*UserProfile, error) {
 		if code == "" {
 			code = "unknown_error"
 		}
-		return nil, fmt.Errorf("users.info: %s", code)
+		return nil, &APIError{Method: "users.info", Code: code}
 	}
 	if resp.User == nil {
 		return nil, fmt.Errorf("users.info: response carried no user")
