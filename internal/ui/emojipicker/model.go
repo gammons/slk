@@ -6,6 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/gammons/slk/internal/bubbles/ansi"
 	"github.com/gammons/slk/internal/bubbles/chrome"
 	"github.com/gammons/slk/internal/emoji"
 	imgpkg "github.com/gammons/slk/internal/image"
@@ -18,6 +19,9 @@ var _ chrome.Dialog = (*Model)(nil)
 // MaxVisible caps how many emoji rows are shown in the picker.
 // Independent of mentionpicker.MaxVisible.
 const MaxVisible = 5
+
+// maxResults bounds the scrollable results independently of the visible rows.
+const maxResults = 50
 
 type Model struct {
 	entries  []emoji.EmojiEntry
@@ -119,13 +123,17 @@ func (m *Model) MoveDown() {
 	}
 }
 
-// SelectRow highlights the filtered row at index, returning false for
-// an index outside the list. Mouse clicks use it before inserting.
+func (m Model) window() (start, end int) {
+	return chrome.Window(m.selected, len(m.filtered), MaxVisible)
+}
+
+// SelectRow highlights a visible popup row, relative to the scrolled window.
 func (m *Model) SelectRow(row int) bool {
-	if row < 0 || row >= len(m.filtered) {
+	start, end := m.window()
+	if row < 0 || row >= end-start {
 		return false
 	}
-	m.selected = row
+	m.selected = start + row
 	return true
 }
 
@@ -151,13 +159,11 @@ func (m *Model) SetFrecency(f emoji.Frecency) {
 	}
 }
 
-// filter keeps the first MaxVisible entries whose name starts with the
-// query, the user's frecent ones first (see emoji.Match). Callers must
-// pass alphabetically-sorted entries (emoji.BuildEntries already does);
-// the rest keep that order.
+// filter matches text anywhere in the emoji name, using the same
+// ranking as the reaction picker.
 func (m *Model) filter() {
 	m.filtered = emoji.Match(m.entries, func(e emoji.EmojiEntry) string { return e.Name }, m.query,
-		emoji.MatchOptions{Limit: MaxVisible, Frecency: m.frecency, Customs: m.emojiCtx.Customs})
+		emoji.MatchOptions{Substring: true, Limit: maxResults, Frecency: m.frecency, Customs: m.emojiCtx.Customs})
 	if m.selected >= len(m.filtered) {
 		m.selected = 0
 		if len(m.filtered) > 0 {
@@ -173,10 +179,15 @@ func (m Model) View(width int) string {
 		return ""
 	}
 	s := messages.ChromeStyles()
+	start, end := m.window()
+	visible := m.filtered[start:end]
+	// Match chrome.Popup's outer width, then reserve the marker and the
+	// gap after the preview. One visible row must remain one click target.
+	nameWidth := width - 2 - s.Popup.GetHorizontalFrameSize() - 4
 
 	// Compute the widest display preview so name columns line up.
 	previewWidth := 1
-	for _, e := range m.filtered {
+	for _, e := range visible {
 		w := lipgloss.Width(e.Display)
 		if w > previewWidth {
 			previewWidth = w
@@ -200,8 +211,9 @@ func (m Model) View(width int) string {
 	// first/only surface to reference a given emoji this session.
 	var pendingFlushes []func(io.Writer) error
 
-	var rows []string
-	for i, e := range m.filtered {
+	rows := make([]string, 0, len(visible))
+	for row, e := range visible {
+		i := start + row
 		nameStyle := lipgloss.NewStyle().Foreground(styles.TextPrimary)
 		if i == m.selected {
 			nameStyle = nameStyle.Bold(true)
@@ -228,7 +240,8 @@ func (m Model) View(width int) string {
 			pad = 0
 		}
 		preview = preview + strings.Repeat(" ", pad)
-		row := chrome.PopupMarker(s, i == m.selected) + preview + "  " + nameStyle.Render(":"+e.Name+":")
+		shortcode := ansi.Truncate(":"+e.Name+":", nameWidth-ansi.Cells(preview))
+		row := chrome.PopupMarker(s, i == m.selected) + preview + "  " + nameStyle.Render(shortcode)
 		rows = append(rows, row)
 	}
 

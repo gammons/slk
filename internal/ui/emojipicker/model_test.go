@@ -52,6 +52,53 @@ func TestPrefixFilterCaseInsensitive(t *testing.T) {
 	}
 }
 
+func TestMoonSearchShowsAndSelectsFaceMatchesPastFirstPage(t *testing.T) {
+	m := New()
+	m.SetEntries(emoji.BuildEntries(nil))
+	m.Open("moon")
+	if first, ok := m.SelectedEntry(); !ok || first.Name != "moon" {
+		t.Fatalf("first moon match = %+v, %v; want the prefix match", first, ok)
+	}
+	const want = "new_moon_with_face"
+	idx := -1
+	for i, entry := range m.Filtered() {
+		if entry.Name == want {
+			idx = i
+			break
+		}
+	}
+	if idx < MaxVisible {
+		t.Fatalf("%s index = %d; want a match reachable beyond the first page", want, idx)
+	}
+	for range idx + 1 {
+		m.MoveDown()
+	}
+	if view := m.View(60); !strings.Contains(view, ":"+want+":") {
+		t.Fatalf("scrolled picker does not show :%s:", want)
+	}
+	if m.SelectRow(MaxVisible) {
+		t.Error("selected a row below the visible popup")
+	}
+	if !m.SelectRow(MaxVisible - 2) {
+		t.Fatal("could not select the visible face match one row above the highlight")
+	}
+	if entry, ok := m.SelectedEntry(); !ok || entry.Name != want {
+		t.Fatalf("clicked emoji = %+v, %v; want %s", entry, ok, want)
+	}
+}
+
+func TestMoonWithFaceContainsSearchFindsAllFourFaces(t *testing.T) {
+	m := New()
+	m.SetEntries(emoji.BuildEntries(nil))
+	m.Open("moon_with_face")
+	view := m.View(60)
+	for _, name := range []string{"first_quarter_moon_with_face", "full_moon_with_face", "last_quarter_moon_with_face", "new_moon_with_face"} {
+		if !strings.Contains(view, ":"+name+":") {
+			t.Errorf("missing face match %s from %q", name, view)
+		}
+	}
+}
+
 func TestEmptyQueryShowsFirstN(t *testing.T) {
 	m := New()
 	m.SetEntries(sampleEntries())
