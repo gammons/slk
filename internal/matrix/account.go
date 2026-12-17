@@ -5,6 +5,7 @@ package matrix
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -39,11 +40,59 @@ func (b *Backend) Verification() jsoncmd.VerificationState {
 	return b.cli.VerificationState
 }
 
+// ErrStaleSecretStorage means the recovery key unlocked secret storage,
+// but the cross-signing keys stored there are not the ones the server
+// publishes: the identity was reset without secret storage being
+// updated. No recovery key for that storage can verify the device; a
+// client that holds the current keys has to save them again (a new
+// recovery key), or the identity has to be reset.
+var ErrStaleSecretStorage = errors.New("secret storage holds an older cross-signing identity than the server publishes")
+
 // Verify unlocks secret storage with a recovery key (or passphrase),
 // imports the cross-signing keys and key backup key, signs this device,
-// and starts syncing.
+// and starts syncing. When the server refuses the signature because
+// the imported keys are stale, the error wraps ErrStaleSecretStorage.
 func (b *Backend) Verify(ctx context.Context, recoveryKey string) error {
-	return b.cli.Verify(ctx, strings.TrimSpace(recoveryKey))
+	err := b.cli.Verify(ctx, strings.TrimSpace(recoveryKey))
+	if errors.Is(err, crypto.ErrSignatureUploadFail) && b.importedKeysStale(ctx) {
+		return fmt.Errorf("%w: %w", ErrStaleSecretStorage, err)
+	}
+	return err
+}
+
+// importedKeysStale reports whether the cross-signing keys hicli just
+// imported from secret storage differ from the ones the server
+// publishes for this account, fetched fresh. On a difference it drops
+// the imported private keys, so nothing goes on signing with them; a
+// later Verify imports again.
+func (b *Backend) importedKeysStale(ctx context.Context) bool {
+	mach := b.cli.Crypto
+	if mach == nil || mach.CrossSigningKeys == nil {
+		return false
+	}
+	own := mach.Client.UserID
+	if _, err := mach.FetchKeys(ctx, []id.UserID{own}, true); err != nil {
+		return false
+	}
+	published, err := mach.GetCrossSigningPublicKeys(ctx, own)
+	if err != nil || published == nil {
+		return false
+	}
+	if !identityDiffers(mach.CrossSigningKeys.PublicKeys(), published) {
+		return false
+	}
+	mach.CrossSigningKeys = nil
+	return true
+}
+
+// identityDiffers reports whether two sets of cross-signing public keys
+// name different identities. Only the master and self-signing keys
+// matter for signing this device; an unpublished key (empty) is not a
+// difference.
+func identityDiffers(imported, published *crypto.CrossSigningPublicKeysCache) bool {
+	differs := func(a, b id.Ed25519) bool { return a != "" && b != "" && a != b }
+	return differs(imported.MasterKey, published.MasterKey) ||
+		differs(imported.SelfSigningKey, published.SelfSigningKey)
 }
 
 // Bootstrap sets up cross-signing, secret storage and key backup for an
