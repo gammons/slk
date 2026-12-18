@@ -48,9 +48,10 @@ func (b *Backend) Services() core.Services {
 			SearchRemote:     b.pendingInvites,
 		}),
 		Message: core.NewMessageService(core.MessageServiceFuncs{
-			Send:   b.sendMessage,
-			Edit:   b.editMessage,
-			Delete: b.deleteMessage,
+			Send:    b.sendMessage,
+			Edit:    b.editMessage,
+			Delete:  b.deleteMessage,
+			Forward: b.forwardMessage,
 		}),
 		Thread: core.NewThreadService(core.ThreadServiceFuncs{
 			Fetch:     b.fetchThread,
@@ -558,4 +559,35 @@ func (b *Backend) openConversation(userIDs []string, requestID uint64) core.Cmd 
 		}
 		return ui.NewMessageOpenedMsg{ChannelID: string(resp.RoomID), UserIDs: userIDs, RequestID: requestID}
 	}
+}
+
+func (b *Backend) forwardMessage(ctx context.Context, _ string, sourceChannelID ids.ChannelID, ts ids.MessageTS, _ ids.ThreadTS, destinationChannelID ids.ChannelID) (core.ForwardResult, error) {
+	sourceRoomID := id.RoomID(string(sourceChannelID))
+	evt, err := b.eventForTS(ctx, sourceRoomID, string(ts))
+	if err != nil {
+		return core.ForwardResult{}, err
+	}
+	if evt == nil {
+		return core.ForwardResult{}, fmt.Errorf("message not found")
+	}
+	content := parseMessage(evt)
+	if content == nil || effectiveType(evt) != event.EventMessage.Type {
+		return core.ForwardResult{}, fmt.Errorf("message has no forwardable content")
+	}
+	if content.NewContent != nil {
+		content = content.NewContent
+	}
+	content.RemoveReplyFallback()
+	text := content.Body
+	if text == "" {
+		text = content.FormattedBody
+	}
+	if text == "" {
+		return core.ForwardResult{}, fmt.Errorf("message has no forwardable content")
+	}
+	item, err := b.sendText(ctx, id.RoomID(string(destinationChannelID)), text, nil)
+	if err != nil {
+		return core.ForwardResult{}, err
+	}
+	return core.ForwardResult{TS: ids.MessageTS(item.TS), Text: text}, nil
 }
