@@ -58,10 +58,10 @@ type Backend struct {
 	sendMu sync.RWMutex
 	send   func(tea.Msg)
 
-	mu      sync.Mutex
-	rooms   map[id.RoomID]*database.Room
-	invites map[id.RoomID]*database.InvitedRoom
-	names   map[id.UserID]string
+	mu         sync.Mutex
+	rooms      map[id.RoomID]*database.Room
+	invites    map[id.RoomID]*database.InvitedRoom
+	names      map[id.UserID]string
 	statusMu   sync.Mutex
 	statusSeq  uint64
 	selfStatus ui.UserStatusChangeMsg
