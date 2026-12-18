@@ -238,6 +238,15 @@ var reduceSend reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 	debuglog.Cache("NewMessageMsg: channel=%s ts=%s thread_ts=%s active=%s",
 		m.ChannelID, m.Message.TS, m.Message.ThreadTS, a.activeChannelID)
+	// The resolver runs on another goroutine from the WebSocket handler:
+	// a name can land before the event that shows it is reduced, so the
+	// item was built with the raw user ID and no later resolution will
+	// patch it. Use the name the UI already holds.
+	if m.Message.UserID != "" && (m.Message.UserName == "" || m.Message.UserName == m.Message.UserID) {
+		if name, ok := a.userNames[m.Message.UserID]; ok && name != "" {
+			m.Message.UserName = name
+		}
+	}
 	if m.Changed {
 		debuglog.Cache("NewMessageMsg: channel=%s ts=%s decision=applied_change_echo",
 			m.ChannelID, m.Message.TS)
