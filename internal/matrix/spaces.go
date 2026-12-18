@@ -181,7 +181,7 @@ func (b *Backend) UnreadWorkspaces() []string {
 	now := time.Now()
 	set := map[string]bool{}
 	for roomID, r := range b.rooms {
-		if _, ok := b.channelItem(r); !ok || !roomUnread(r) || b.mutedLocked(roomID, now) {
+		if _, ok := b.channelItemLocked(r); !ok || !roomUnread(r) || b.mutedLocked(roomID, now) {
 			continue
 		}
 		for _, ws := range b.workspacesOfLocked(roomID) {
@@ -198,7 +198,7 @@ func (b *Backend) initialWorkspace() string {
 	defer b.mu.Unlock()
 	var latest *database.Room
 	for _, r := range b.rooms {
-		if _, ok := b.channelItem(r); !ok {
+		if _, ok := b.channelItemLocked(r); !ok {
 			continue
 		}
 		if latest == nil || r.SortingTimestamp.After(latest.SortingTimestamp.Time) {
