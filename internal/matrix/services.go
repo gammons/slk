@@ -5,6 +5,7 @@ package matrix
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -48,9 +49,10 @@ func (b *Backend) Services() core.Services {
 			SearchRemote:     b.pendingInvites,
 		}),
 		Message: core.NewMessageService(core.MessageServiceFuncs{
-			Send:   b.sendMessage,
-			Edit:   b.editMessage,
-			Delete: b.deleteMessage,
+			Send:      b.sendMessage,
+			Edit:      b.editMessage,
+			Delete:    b.deleteMessage,
+			Permalink: b.permalink,
 		}),
 		Thread: core.NewThreadService(core.ThreadServiceFuncs{
 			Fetch:     b.fetchThread,
@@ -558,4 +560,19 @@ func (b *Backend) openConversation(userIDs []string, requestID uint64) core.Cmd 
 		}
 		return ui.NewMessageOpenedMsg{ChannelID: string(resp.RoomID), UserIDs: userIDs, RequestID: requestID}
 	}
+}
+
+func (b *Backend) permalink(ctx context.Context, channelID ids.ChannelID, ts ids.MessageTS, _ ids.ThreadTS) (string, error) {
+	roomID := id.RoomID(string(channelID))
+	if roomID == "" || ts == "" {
+		return "", nil
+	}
+	evt, err := b.eventForTS(ctx, roomID, string(ts))
+	if err != nil {
+		return "", err
+	}
+	if evt == nil || evt.ID == "" {
+		return "", nil
+	}
+	return "https://matrix.to/#/" + url.PathEscape(roomID.String()) + "/" + url.PathEscape(evt.ID.String()), nil
 }
