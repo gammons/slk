@@ -17,9 +17,11 @@ import (
 	"maunium.net/go/mautrix/id"
 
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/emoji"
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui"
 	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/ui/presencemenu"
 )
 
 // pageSize is how many timeline events one history page asks for. Many
@@ -60,7 +62,7 @@ func (b *Backend) Services() core.Services {
 		}),
 		Activity:  core.NewActivityService(core.ActivityServiceFuncs{Fetch: b.fetchActivity, Hydrate: b.hydrateActivity}),
 		Reaction:  core.NewReactionService(b.addReaction, b.removeReaction, recent.load, recent.record),
-		Presence:  core.NewPresenceService(nil, b.sendTyping, nil, nil),
+		Presence:  core.NewPresenceService(b.setPresence, b.sendTyping, b.setCustomStatus, nil),
 		Unread:    core.NewUnreadService(b.ReadStates, b.UnreadWorkspaces),
 		Workspace: core.NewWorkspaceService(b.switchWorkspace),
 		Search: core.NewSearchService(core.SearchServiceFuncs{
@@ -558,4 +560,133 @@ func (b *Backend) openConversation(userIDs []string, requestID uint64) core.Cmd 
 		}
 		return ui.NewMessageOpenedMsg{ChannelID: string(resp.RoomID), UserIDs: userIDs, RequestID: requestID}
 	}
+}
+
+// matrixPresence maps a slk presence action onto a Matrix presence
+// state. Actions with no Matrix equivalent return false so callers make
+// no request.
+func matrixPresence(action core.PresenceAction) (event.Presence, bool) {
+	switch action {
+	case core.PresenceSetActive, core.PresenceEndDND:
+		return event.PresenceOnline, true
+	case core.PresenceSetAway, core.PresenceSnooze, core.PresenceCustomSnooze:
+		return event.PresenceUnavailable, true
+	case core.PresenceSetOffline:
+		return event.PresenceOffline, true
+	default:
+		return "", false
+	}
+}
+
+// setPresence mirrors the presence menu on the Matrix homeserver. It
+// never blocks the UI thread: the request runs with its own deadline in
+// a goroutine. Custom-status presets go through setCustomStatus, which
+// is where Matrix carries status text.
+func (b *Backend) setPresence(action core.PresenceAction, _ int) {
+	if b.cli == nil || b.cli.Client == nil {
+		return
+	}
+	switch action {
+	case core.PresenceSetWFH:
+		b.setCustomStatus("Working from home", ":house:", presencemenu.EndOfDay(time.Now()))
+		return
+	case core.PresenceSetVacation:
+		b.setCustomStatus("On vacation", ":palm_tree:", 0)
+		return
+	}
+
+	if action == core.PresenceClearStatus {
+		b.emit(ui.UserStatusChangeMsg{UserID: string(b.UserID())})
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{
+				Presence:  event.PresenceOnline,
+				StatusMsg: "",
+			})
+			_ = b.cli.Client.DeleteProfileField(ctx, "m.status")
+		}()
+		return
+	}
+
+	presence, ok := matrixPresence(action)
+	if !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence})
+	}()
+}
+
+// statusGlyph resolves a Slack-style shortcode with slk's existing
+// emoji table. An unknown name is left out rather than drawn as literal
+// :name: text in the status bar.
+func statusGlyph(shortcode string) string {
+	name := strings.Trim(strings.TrimSpace(shortcode), ":")
+	if name == "" {
+		return ""
+	}
+	if glyph, ok := emoji.ShortcodeGlyph(name); ok {
+		return glyph
+	}
+	glyph := strings.TrimSpace(emoji.Sprint(":" + name + ":"))
+	if glyph == ":"+name+":" {
+		return ""
+	}
+	return glyph
+}
+
+// matrixStatus composes the legacy status_msg and the MSC4426
+// m.status profile field. The field requires both text and emoji;
+// a partial status stays only in status_msg.
+func matrixStatus(text, glyph string) (string, map[string]string) {
+	switch {
+	case text == "" && glyph == "":
+		return "", nil
+	case text == "":
+		return glyph, nil
+	case glyph == "":
+		return text, nil
+	default:
+		return glyph + " " + text, map[string]string{"text": text, "emoji": glyph}
+	}
+}
+
+// setCustomStatus publishes a Matrix status. The local echo is
+// immediate, as in the Slack engine; the homeserver calls run in the
+// background so opening the status menu never waits on the network.
+func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
+	if b.cli == nil || b.cli.Client == nil {
+		return
+	}
+	text = strings.TrimSpace(text)
+	glyph := statusGlyph(shortcode)
+	msg, fields := matrixStatus(text, glyph)
+
+	var expires time.Time
+	if expiration > 0 {
+		expires = time.Unix(expiration, 0)
+	}
+	b.emit(ui.UserStatusChangeMsg{
+		UserID:  string(b.UserID()),
+		Emoji:   shortcode,
+		Text:    text,
+		Expires: expires,
+	})
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{
+			Presence:  event.PresenceOnline,
+			StatusMsg: msg,
+		})
+		if fields == nil {
+			_ = b.cli.Client.DeleteProfileField(ctx, "m.status")
+			return
+		}
+		_ = b.cli.Client.SetProfileField(ctx, "m.status", fields)
+	}()
 }
