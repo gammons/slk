@@ -535,7 +535,7 @@ func (b *Backend) profile(ctx context.Context, teamID, userID string) (core.User
 
 // emitProfileStatus fetches Matrix custom status (MSC profile field /
 // presence status_msg) for userID and publishes it so the profile dialog
-// shows it. A successful "no status" response clears a previously shown
+// shows it. A successful "no status" result clears a previously shown
 // status; fetch errors leave the old value alone.
 func (b *Backend) emitProfileStatus(ctx context.Context, userID string) {
 	if b.cli == nil || b.cli.Client == nil || !strings.HasPrefix(userID, "@") {
@@ -543,7 +543,7 @@ func (b *Backend) emitProfileStatus(ctx context.Context, userID string) {
 	}
 	mxID := id.UserID(userID)
 	var text, emojiShortcode string
-	confirmedEmpty := false
+	profileEmpty, profileOK := false, false
 
 	// MSC4426-style profile field used by this client.
 	var statusField struct {
@@ -552,34 +552,39 @@ func (b *Backend) emitProfileStatus(ctx context.Context, userID string) {
 	}
 	err := b.cli.Client.GetProfileField(ctx, mxID, "m.status", &statusField)
 	if err == nil {
+		profileOK = true
 		text = strings.TrimSpace(statusField.Text)
 		emojiShortcode = statusEmojiShortcode(statusField.Emoji)
-		confirmedEmpty = text == "" && emojiShortcode == ""
+		profileEmpty = text == "" && emojiShortcode == ""
 	} else if isHTTPNotFound(err) {
-		confirmedEmpty = true
-	} else {
+		profileOK = true
+		profileEmpty = true
+	}
+
+	if text != "" || emojiShortcode != "" {
+		b.emit(ui.UserStatusChangeMsg{UserID: userID, Emoji: emojiShortcode, Text: text})
 		return
 	}
 
-	if text == "" && emojiShortcode == "" {
-		presence, pErr := b.cli.Client.GetPresence(ctx, mxID)
-		if pErr == nil {
-			text = strings.TrimSpace(presence.StatusMsg)
-			confirmedEmpty = confirmedEmpty && text == ""
-		} else if isHTTPNotFound(pErr) {
-			confirmedEmpty = confirmedEmpty && true
-		} else {
+	presence, pErr := b.cli.Client.GetPresence(ctx, mxID)
+	if pErr == nil {
+		presenceText := strings.TrimSpace(presence.StatusMsg)
+		if presenceText != "" {
+			b.emit(ui.UserStatusChangeMsg{UserID: userID, Text: presenceText})
 			return
 		}
-	}
-
-	if text == "" && emojiShortcode == "" {
-		if confirmedEmpty {
+		if profileOK && profileEmpty {
 			b.emit(ui.UserStatusChangeMsg{UserID: userID})
 		}
 		return
 	}
-	b.emit(ui.UserStatusChangeMsg{UserID: userID, Emoji: emojiShortcode, Text: text})
+	if isHTTPNotFound(pErr) {
+		if profileOK && profileEmpty {
+			b.emit(ui.UserStatusChangeMsg{UserID: userID})
+		}
+		return
+	}
+	// Neither source gave a usable result; keep the old value.
 }
 
 func statusEmojiShortcode(v string) string {
