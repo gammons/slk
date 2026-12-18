@@ -383,6 +383,10 @@ func (b *Backend) prepareText(text string) (string, *event.Mentions) {
 
 func (b *Backend) sendText(ctx context.Context, roomID id.RoomID, text string, rel *event.RelatesTo) (messages.MessageItem, error) {
 	body, mentions := b.prepareText(text)
+	return b.sendBody(ctx, roomID, body, rel, mentions)
+}
+
+func (b *Backend) sendBody(ctx context.Context, roomID id.RoomID, body string, rel *event.RelatesTo, mentions *event.Mentions) (messages.MessageItem, error) {
 	evt, err := b.sendAndWait(func() (*database.Event, error) {
 		return b.cli.SendMessage(ctx, roomID, nil, nil, body, rel, mentions, nil)
 	})
@@ -574,20 +578,31 @@ func (b *Backend) forwardMessage(ctx context.Context, _ string, sourceChannelID 
 	if content == nil || effectiveType(evt) != event.EventMessage.Type {
 		return core.ForwardResult{}, fmt.Errorf("message has no forwardable content")
 	}
-	if content.NewContent != nil {
-		content = content.NewContent
+	shown := content
+	if evt.LastEditRowID != nil {
+		if edit, err := b.cli.DB.Event.GetByRowID(ctx, *evt.LastEditRowID); err == nil && edit != nil && edit.Sender == evt.Sender {
+			if ec := parseMessage(edit); ec != nil && ec.NewContent != nil {
+				shown = ec.NewContent
+			}
+		}
 	}
-	content.RemoveReplyFallback()
-	text := content.Body
-	if text == "" {
-		text = content.FormattedBody
+	c := *shown
+	c.RemoveReplyFallback()
+	body := c.Body
+	if body == "" {
+		body = c.FormattedBody
 	}
-	if text == "" {
+	if body == "" {
 		return core.ForwardResult{}, fmt.Errorf("message has no forwardable content")
 	}
-	item, err := b.sendText(ctx, id.RoomID(string(destinationChannelID)), text, nil)
+	// Send copied text as-is (no composer mention substitutions) so literal
+	// <!here>/<!channel>/<!everyone> in the source do not notify the room.
+	if strings.HasPrefix(body, "/") && !strings.HasPrefix(body, "/me ") && !strings.HasPrefix(body, "/notice ") {
+		body = "/" + body
+	}
+	item, err := b.sendBody(ctx, id.RoomID(string(destinationChannelID)), body, nil, nil)
 	if err != nil {
 		return core.ForwardResult{}, err
 	}
-	return core.ForwardResult{TS: ids.MessageTS(item.TS), Text: text}, nil
+	return core.ForwardResult{TS: ids.MessageTS(item.TS)}, nil
 }
