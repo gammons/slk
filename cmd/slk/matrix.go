@@ -156,9 +156,6 @@ func runMatrix() error {
 	if err != nil {
 		return fmt.Errorf("loading account: %w", err)
 	}
-	if cfg.Notifications.Enabled {
-		b.EnableNotifications(ctx)
-	}
 	p := newMatrixPrompter()
 	password := ""
 	if userID == "" {
@@ -168,6 +165,10 @@ func runMatrix() error {
 	}
 	if err := matrixVerify(ctx, b, p, password); err != nil {
 		return err
+	}
+	// After login/verify so a first-login session has credentials.
+	if cfg.Notifications.Enabled {
+		b.EnableNotifications(ctx)
 	}
 
 	styles.LoadCustomThemes(os.DirFS(filepath.Join(xdgConfig(), "themes")))
