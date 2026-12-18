@@ -42,6 +42,7 @@ func (b *Backend) Services() core.Services {
 			ReadCache:        b.readCache,
 			MarkRead:         b.markRead,
 			Lookup:           b.lookup,
+			SetStarred:       b.setStarred,
 			Join:             b.join,
 			RecordVisit:      b.recordVisit,
 			OpenConversation: b.openConversation,
@@ -557,5 +558,21 @@ func (b *Backend) openConversation(userIDs []string, requestID uint64) core.Cmd 
 			time.Sleep(100 * time.Millisecond)
 		}
 		return ui.NewMessageOpenedMsg{ChannelID: string(resp.RoomID), UserIDs: userIDs, RequestID: requestID}
+	}
+}
+
+// setStarred implements the channel star port with Matrix room tags.
+// The UI stamps the sequence number on the returned message.
+func (b *Backend) setStarred(teamID ids.TeamID, channelID ids.ChannelID, starred bool) core.Cmd {
+	roomID := id.RoomID(string(channelID))
+	tid, cid := string(teamID), string(channelID)
+	return func() core.Msg {
+		err := b.setStarredRoom(b.ctx(), roomID, starred)
+		return ui.ChannelStarSetMsg{
+			TeamID:    tid,
+			ChannelID: cid,
+			Starred:   starred,
+			Err:       err,
+		}
 	}
 }
