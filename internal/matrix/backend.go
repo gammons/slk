@@ -129,13 +129,8 @@ func (b *Backend) Load(ctx context.Context) (id.UserID, error) {
 	if err := b.cli.DB.Upgrade(ctx); err != nil {
 		return "", fmt.Errorf("upgrading database: %w", err)
 	}
-	// The starred mirror is best effort: a failed migration must not
-	// stop the Matrix engine from starting.
-	if err := b.ensureStarredTable(ctx); err != nil {
-		b.log.Warn().Err(err).Msg("creating Matrix starred table")
-	} else if err := b.loadStarred(ctx); err != nil {
-		b.log.Warn().Err(err).Msg("loading Matrix starred rooms")
-	}
+	// Starred state is derived from hicli's stored m.tag account data;
+	// it is loaded from there after rooms are known.
 	userID, err := b.cli.DB.Account.GetFirstUserID(ctx)
 	if err != nil {
 		return "", err
@@ -888,41 +883,6 @@ func finderItem(item sidebar.ChannelItem, joined bool) core.ChannelFinderItem {
 	return core.ChannelFinderItem{ID: item.ID, Name: item.Name, Type: item.Type, Joined: joined}
 }
 
-// Matrix tags are authoritative for starred rooms; this table is only
-// a local mirror so the sidebar has an answer before the first sync.
-const starredTable = "matrix_starred"
-
-func (b *Backend) ensureStarredTable(ctx context.Context) error {
-	_, err := b.cli.DB.Exec(ctx,
-		`CREATE TABLE IF NOT EXISTS `+starredTable+` (room_id TEXT NOT NULL PRIMARY KEY)`)
-	return err
-}
-
-func (b *Backend) loadStarred(ctx context.Context) error {
-	rows, err := b.cli.DB.Query(ctx, `SELECT room_id FROM `+starredTable)
-	if err != nil {
-		return err
-	}
-	loaded := make(map[id.RoomID]bool)
-	for rows.Next() {
-		var roomID string
-		if err := rows.Scan(&roomID); err != nil {
-			rows.Close()
-			return err
-		}
-		loaded[id.RoomID(roomID)] = true
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	b.mu.Lock()
-	b.starred = loaded
-	b.mu.Unlock()
-	return nil
-}
-
 // tagEventHasFavourite reads m.tag room account data. Malformed content
 // is treated as untagged rather than failing the whole sync.
 func tagEventHasFavourite(content json.RawMessage) bool {
@@ -947,14 +907,16 @@ func (b *Backend) applyRoomTagStarredLocked(roomID id.RoomID, ad *database.Accou
 }
 
 // loadStarredFromTags rebuilds the starred set from hicli's stored m.tag
-// room account data, so favourites set by another client show up at
-// startup. The mirror table is refreshed best effort.
+// room account data, so favourites set by another client show up at startup.
+// A live sync may update tags while we read; merge so a live change wins.
 func (b *Backend) loadStarredFromTags(ctx context.Context) {
 	b.mu.Lock()
 	rooms := make([]id.RoomID, 0, len(b.rooms))
 	for roomID := range b.rooms {
 		rooms = append(rooms, roomID)
 	}
+	base := make(map[id.RoomID]bool, len(b.starred))
+	maps.Copy(base, b.starred)
 	userID := b.UserID()
 	b.mu.Unlock()
 
@@ -968,20 +930,14 @@ func (b *Backend) loadStarredFromTags(ctx context.Context) {
 	}
 
 	b.mu.Lock()
-	b.starred = starred
-	b.mu.Unlock()
-
-	if _, err := b.cli.DB.Exec(ctx, `DELETE FROM `+starredTable); err != nil {
-		b.log.Warn().Err(err).Msg("refreshing Matrix starred mirror")
-		return
-	}
-	for roomID := range starred {
-		if _, err := b.cli.DB.Exec(ctx,
-			`INSERT OR IGNORE INTO `+starredTable+` (room_id) VALUES (?)`, roomID); err != nil {
-			b.log.Warn().Err(err).Str("room_id", string(roomID)).
-				Msg("persisting Matrix starred room")
+	for roomID := range b.starred {
+		// A live sync changed this room after our snapshot; keep it.
+		if b.starred[roomID] != base[roomID] {
+			starred[roomID] = b.starred[roomID]
 		}
 	}
+	b.starred = starred
+	b.mu.Unlock()
 }
 
 // setStarredRoom maps slk's star onto Matrix's m.favourite room tag.
@@ -994,19 +950,6 @@ func (b *Backend) setStarredRoom(ctx context.Context, roomID id.RoomID, starred 
 	}
 	if err != nil {
 		return err
-	}
-
-	var dbErr error
-	if starred {
-		_, dbErr = b.cli.DB.Exec(ctx,
-			`INSERT OR IGNORE INTO `+starredTable+` (room_id) VALUES (?)`, roomID)
-	} else {
-		_, dbErr = b.cli.DB.Exec(ctx,
-			`DELETE FROM `+starredTable+` WHERE room_id = ?`, roomID)
-	}
-	if dbErr != nil {
-		b.log.Warn().Err(dbErr).Str("room_id", string(roomID)).
-			Msg("persisting Matrix starred room")
 	}
 
 	b.mu.Lock()

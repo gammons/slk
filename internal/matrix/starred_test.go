@@ -36,23 +36,21 @@ func starTagContent(starred bool) json.RawMessage {
 	return raw
 }
 
-func TestStarredRoomsPersistAndLoad(t *testing.T) {
+func TestStarredLoadFromStoredTags(t *testing.T) {
 	b := spacesBackend(t)
 	ctx := context.Background()
 	if err := b.cli.DB.Upgrade(ctx); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.cli.DB.Close() })
-	if err := b.ensureStarredTable(ctx); err != nil {
+	if err := b.cli.DB.Room.CreateRow(ctx, "!home"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.cli.DB.Exec(ctx,
-		`INSERT OR IGNORE INTO `+starredTable+` (room_id) VALUES (?)`, "!home"); err != nil {
+	if _, err := b.cli.DB.AccountData.PutRoom(ctx, testMe, "!home",
+		event.AccountDataRoomTags, starTagContent(true)); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.loadStarred(ctx); err != nil {
-		t.Fatal(err)
-	}
+	b.loadStarredFromTags(ctx)
 	if !b.isStarred("!home") {
 		t.Fatal("expected !home to be starred")
 	}
@@ -72,9 +70,7 @@ func TestStarredLoadFromTagsAndLiveSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.cli.DB.Close() })
-	if err := b.ensureStarredTable(ctx); err != nil {
-		t.Fatal(err)
-	}
+
 	if err := b.cli.DB.Room.CreateRow(ctx, "!home"); err != nil {
 		t.Fatal(err)
 	}
@@ -140,9 +136,7 @@ func TestSetStarredWritesMatrixTag(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.cli.DB.Close() })
-	if err := b.ensureStarredTable(ctx); err != nil {
-		t.Fatal(err)
-	}
+
 
 	type tagRequest struct{ method, path string }
 	reqs := make(chan tagRequest, 2)
