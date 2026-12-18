@@ -908,7 +908,8 @@ func (b *Backend) applyRoomTagStarredLocked(roomID id.RoomID, ad *database.Accou
 
 // loadStarredFromTags rebuilds the starred set from hicli's stored m.tag
 // room account data, so favourites set by another client show up at startup.
-// A live sync may update tags while we read; merge so a live change wins.
+// A live sync may update tags while we read; keep any room whose live state
+// changed after the snapshot.
 func (b *Backend) loadStarredFromTags(ctx context.Context) {
 	b.mu.Lock()
 	rooms := make([]id.RoomID, 0, len(b.rooms))
@@ -920,23 +921,26 @@ func (b *Backend) loadStarredFromTags(ctx context.Context) {
 	userID := b.UserID()
 	b.mu.Unlock()
 
-	starred := make(map[id.RoomID]bool)
+	fromDB := make(map[id.RoomID]bool, len(rooms))
 	for _, roomID := range rooms {
 		ad, err := b.cli.DB.AccountData.GetRoom(ctx, userID, roomID, event.AccountDataRoomTags)
 		if err != nil || ad == nil || !tagEventHasFavourite(ad.Content) {
 			continue
 		}
-		starred[roomID] = true
+		fromDB[roomID] = true
 	}
 
 	b.mu.Lock()
-	for roomID := range b.starred {
-		// A live sync changed this room after our snapshot; keep it.
+	for _, roomID := range rooms {
 		if b.starred[roomID] != base[roomID] {
-			starred[roomID] = b.starred[roomID]
+			continue // live sync changed it while we were reading
+		}
+		if fromDB[roomID] {
+			b.starred[roomID] = true
+		} else {
+			delete(b.starred, roomID)
 		}
 	}
-	b.starred = starred
 	b.mu.Unlock()
 }
 
