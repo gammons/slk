@@ -145,6 +145,7 @@ func runMatrix() error {
 	b.RecentEmojiPath = filepath.Join(matrixDataDir(), "recent-emoji.json")
 	if cfg.Notifications.Enabled {
 		b.Notifier = notify.New(true, cfg.Notifications.NotifyCommand)
+		b.NotifyActiveRoom = cfg.Notifications.OnActiveChannel
 	}
 
 	// Login and verification prompt on the plain terminal, so they run
@@ -154,6 +155,9 @@ func runMatrix() error {
 	userID, err := b.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("loading account: %w", err)
+	}
+	if cfg.Notifications.Enabled {
+		b.EnableNotifications(ctx)
 	}
 	p := newMatrixPrompter()
 	password := ""
