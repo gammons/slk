@@ -144,8 +144,11 @@ func TestSetCustomStatusPublishesMatrixStatusAndEcho(t *testing.T) {
 
 	httpReqs := awaitPresenceRequests(t, reqs, 2)
 	presence := findPresenceRequest(t, httpReqs, http.MethodPut, "/presence/@me:example.com/status")
-	if presence.body["presence"] != "online" || presence.body["status_msg"] != "☕ On a break" {
+	if presence.body["status_msg"] != "☕ On a break" {
 		t.Errorf("presence body = %+v", presence.body)
+	}
+	if p, ok := presence.body["presence"]; ok && p != "" {
+		t.Errorf("custom status should not force presence, got %+v", presence.body)
 	}
 	field := findPresenceRequest(t, httpReqs, http.MethodPut, "/m.status")
 	status, _ := field.body["m.status"].(map[string]any)
@@ -162,6 +165,9 @@ func TestSetCustomStatusTextOnlyDeletesMSC4426Field(t *testing.T) {
 	presence := findPresenceRequest(t, httpReqs, http.MethodPut, "/presence/@me:example.com/status")
 	if presence.body["status_msg"] != "Busy" {
 		t.Errorf("presence body = %+v", presence.body)
+	}
+	if p, ok := presence.body["presence"]; ok && p != "" {
+		t.Errorf("custom status should not force presence, got %+v", presence.body)
 	}
 	findPresenceRequest(t, httpReqs, http.MethodDelete, "/m.status")
 }

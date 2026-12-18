@@ -69,6 +69,9 @@ type Backend struct {
 	// authoritative, this is only a local cache for the sidebar.
 	starred map[id.RoomID]bool
 	names   map[id.UserID]string
+	statusMu   sync.Mutex
+	statusSeq  uint64
+	selfStatus ui.UserStatusChangeMsg
 	// avatars are users' avatar mxc URLs, like names: the first room
 	// that states one wins until a member event changes it.
 	avatars map[id.UserID]id.ContentURIString

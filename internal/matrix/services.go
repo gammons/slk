@@ -781,15 +781,28 @@ func (b *Backend) setPresence(action core.PresenceAction, _ int) {
 	}
 
 	if action == core.PresenceClearStatus {
-		b.emit(ui.UserStatusChangeMsg{UserID: string(b.UserID())})
+		status := ui.UserStatusChangeMsg{UserID: string(b.UserID())}
+		b.setSelfStatus(status)
+		b.emit(status)
+		b.statusMu.Lock()
+		b.statusSeq++
+		seq := b.statusSeq
+		b.statusMu.Unlock()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			_ = b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{
-				Presence:  event.PresenceOnline,
-				StatusMsg: "",
-			})
-			_ = b.cli.Client.DeleteProfileField(ctx, "m.status")
+			b.statusMu.Lock()
+			current := b.statusSeq
+			b.statusMu.Unlock()
+			if seq != current {
+				return
+			}
+			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{StatusMsg: ""}); err != nil {
+				b.log.Warn().Err(err).Msg("clearing Matrix status message")
+			}
+			if err := b.cli.Client.DeleteProfileField(ctx, "m.status"); err != nil {
+				b.log.Warn().Err(err).Msg("clearing Matrix profile status")
+			}
 		}()
 		return
 	}
@@ -839,9 +852,25 @@ func matrixStatus(text, glyph string) (string, map[string]string) {
 	}
 }
 
+func (b *Backend) setSelfStatus(msg ui.UserStatusChangeMsg) {
+	b.statusMu.Lock()
+	b.selfStatus = msg
+	b.statusMu.Unlock()
+}
+
+func (b *Backend) selfStatusSnapshot() (ui.UserStatusChangeMsg, bool) {
+	b.statusMu.Lock()
+	msg := b.selfStatus
+	b.statusMu.Unlock()
+	if msg.UserID == "" {
+		return ui.UserStatusChangeMsg{}, false
+	}
+	return msg, true
+}
+
 // setCustomStatus publishes a Matrix status. The local echo is
-// immediate, as in the Slack engine; the homeserver calls run in the
-// background so opening the status menu never waits on the network.
+// immediate, as in the Slack engine; homeserver writes run in the
+// background and are serialized so an older write cannot win.
 func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 	if b.cli == nil || b.cli.Client == nil {
 		return
@@ -854,24 +883,39 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 	if expiration > 0 {
 		expires = time.Unix(expiration, 0)
 	}
-	b.emit(ui.UserStatusChangeMsg{
+	status := ui.UserStatusChangeMsg{
 		UserID:  string(b.UserID()),
 		Emoji:   shortcode,
 		Text:    text,
 		Expires: expires,
-	})
+	}
+	b.setSelfStatus(status)
+	b.emit(status)
 
+	b.statusMu.Lock()
+	b.statusSeq++
+	seq := b.statusSeq
+	b.statusMu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{
-			Presence:  event.PresenceOnline,
-			StatusMsg: msg,
-		})
-		if fields == nil {
-			_ = b.cli.Client.DeleteProfileField(ctx, "m.status")
+		b.statusMu.Lock()
+		current := b.statusSeq
+		b.statusMu.Unlock()
+		if seq != current {
 			return
 		}
-		_ = b.cli.Client.SetProfileField(ctx, "m.status", fields)
+		if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{StatusMsg: msg}); err != nil {
+			b.log.Warn().Err(err).Msg("setting Matrix status message")
+		}
+		var err error
+		if fields == nil {
+			err = b.cli.Client.DeleteProfileField(ctx, "m.status")
+		} else {
+			err = b.cli.Client.SetProfileField(ctx, "m.status", fields)
+		}
+		if err != nil {
+			b.log.Warn().Err(err).Msg("setting Matrix profile status")
+		}
 	}()
 }
