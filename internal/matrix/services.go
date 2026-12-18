@@ -767,7 +767,7 @@ func matrixPresence(action core.PresenceAction) (event.Presence, bool) {
 // never blocks the UI thread: the request runs with its own deadline in
 // a goroutine. Custom-status presets go through setCustomStatus, which
 // is where Matrix carries status text.
-func (b *Backend) setPresence(action core.PresenceAction, _ int) {
+func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 	if b.cli == nil || b.cli.Client == nil {
 		return
 	}
@@ -823,6 +823,8 @@ func (b *Backend) setPresence(action core.PresenceAction, _ int) {
 	}
 	b.statusMu.Lock()
 	b.selfPresence = presence
+	b.presenceSeq++
+	seq := b.presenceSeq
 	b.statusMu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -831,6 +833,28 @@ func (b *Backend) setPresence(action core.PresenceAction, _ int) {
 			b.log.Warn().Err(err).Str("presence", string(presence)).Msg("setting Matrix presence")
 		}
 	}()
+
+	if (action == core.PresenceSnooze || action == core.PresenceCustomSnooze) && snoozeMinutes > 0 {
+		go func() {
+			timer := time.NewTimer(time.Duration(snoozeMinutes) * time.Minute)
+			defer timer.Stop()
+			<-timer.C
+			b.statusMu.Lock()
+			current := b.presenceSeq
+			if current == seq {
+				b.selfPresence = event.PresenceOnline
+			}
+			b.statusMu.Unlock()
+			if current != seq {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: event.PresenceOnline}); err != nil {
+				b.log.Warn().Err(err).Msg("restoring Matrix presence after snooze")
+			}
+		}()
+	}
 }
 
 // statusGlyph resolves a Slack-style shortcode with slk's existing

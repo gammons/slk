@@ -71,6 +71,7 @@ type Backend struct {
 	names   map[id.UserID]string
 	statusMu     sync.Mutex
 	statusSeq    uint64
+	presenceSeq  uint64
 	selfStatus   ui.UserStatusChangeMsg
 	selfPresence event.Presence
 	// avatars are users' avatar mxc URLs, like names: the first room
