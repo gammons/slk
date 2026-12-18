@@ -67,6 +67,9 @@ func (b *Backend) Services() core.Services {
 			SearchChannel: b.searchChannel,
 		}),
 		File: core.NewFileService(b.upload, b.download),
+		Profile: core.NewProfileService(core.ProfileServiceFuncs{
+			Profile: b.profile,
+		}),
 	}
 }
 
@@ -507,6 +510,70 @@ func (b *Backend) sendTyping(channelID string) {
 
 // openConversation opens (or creates) an encrypted DM with userIDs.
 // Several users get an encrypted group DM.
+func (b *Backend) profile(ctx context.Context, teamID, userID string) (core.UserProfile, error) {
+	p := core.UserProfile{
+		UserID:      userID,
+		TeamID:      teamID,
+		DisplayName: b.displayName(id.UserID(userID)),
+	}
+	if strings.HasPrefix(userID, "@") {
+		if i := strings.IndexByte(userID, ':'); i > 1 {
+			p.Handle = userID[1:i]
+		} else {
+			p.Handle = strings.TrimPrefix(userID, "@")
+		}
+	} else {
+		p.Handle = userID
+	}
+	if p.DisplayName == "" {
+		p.DisplayName = p.Handle
+	}
+	b.emitProfileStatus(ctx, userID)
+	return p, nil
+}
+
+// emitProfileStatus fetches Matrix custom status (MSC profile field /
+// presence status_msg) for userID and publishes it so the profile dialog
+// shows it.
+func (b *Backend) emitProfileStatus(ctx context.Context, userID string) {
+	if b.cli == nil || b.cli.Client == nil || !strings.HasPrefix(userID, "@") {
+		return
+	}
+	mxID := id.UserID(userID)
+	var text, emojiName string
+	// MSC4426-style profile field used by this client.
+	var statusField struct {
+		Text  string `json:"text"`
+		Emoji string `json:"emoji"`
+	}
+	if err := b.cli.Client.GetProfileField(ctx, mxID, "m.status", &statusField); err == nil {
+		text = strings.TrimSpace(statusField.Text)
+		emojiName = strings.Trim(strings.TrimSpace(statusField.Emoji), ":")
+	}
+	if text == "" && emojiName == "" {
+		if presence, err := b.cli.Client.GetPresence(ctx, mxID); err == nil {
+			text = strings.TrimSpace(presence.StatusMsg)
+		}
+	}
+	if text == "" && emojiName == "" {
+		return
+	}
+	b.emit(ui.UserStatusChangeMsg{UserID: userID, Emoji: statusEmojiShortcode(emojiName), Text: text})
+}
+
+func statusEmojiShortcode(glyphOrName string) string {
+	glyphOrName = strings.TrimSpace(glyphOrName)
+	if glyphOrName == "" {
+		return ""
+	}
+	if strings.HasPrefix(glyphOrName, ":") && strings.HasSuffix(glyphOrName, ":") {
+		return glyphOrName
+	}
+	// If it's a glyph, keep it as text-only status; the UI renders emoji
+	// shortcodes. Returning empty means we show text only.
+	return ""
+}
+
 func (b *Backend) openConversation(userIDs []string, requestID uint64) core.Cmd {
 	return func() core.Msg {
 		ctx := b.ctx()
