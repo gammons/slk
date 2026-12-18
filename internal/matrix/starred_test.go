@@ -137,7 +137,6 @@ func TestSetStarredWritesMatrixTag(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = b.cli.DB.Close() })
 
-
 	type tagRequest struct{ method, path string }
 	reqs := make(chan tagRequest, 2)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
