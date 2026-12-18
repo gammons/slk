@@ -4,6 +4,7 @@ package matrix
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -534,44 +535,75 @@ func (b *Backend) profile(ctx context.Context, teamID, userID string) (core.User
 
 // emitProfileStatus fetches Matrix custom status (MSC profile field /
 // presence status_msg) for userID and publishes it so the profile dialog
-// shows it.
+// shows it. A successful "no status" response clears a previously shown
+// status; fetch errors leave the old value alone.
 func (b *Backend) emitProfileStatus(ctx context.Context, userID string) {
 	if b.cli == nil || b.cli.Client == nil || !strings.HasPrefix(userID, "@") {
 		return
 	}
 	mxID := id.UserID(userID)
-	var text, emojiName string
+	var text, emojiShortcode string
+	confirmedEmpty := false
+
 	// MSC4426-style profile field used by this client.
 	var statusField struct {
 		Text  string `json:"text"`
 		Emoji string `json:"emoji"`
 	}
-	if err := b.cli.Client.GetProfileField(ctx, mxID, "m.status", &statusField); err == nil {
+	err := b.cli.Client.GetProfileField(ctx, mxID, "m.status", &statusField)
+	if err == nil {
 		text = strings.TrimSpace(statusField.Text)
-		emojiName = strings.Trim(strings.TrimSpace(statusField.Emoji), ":")
-	}
-	if text == "" && emojiName == "" {
-		if presence, err := b.cli.Client.GetPresence(ctx, mxID); err == nil {
-			text = strings.TrimSpace(presence.StatusMsg)
-		}
-	}
-	if text == "" && emojiName == "" {
+		emojiShortcode = statusEmojiShortcode(statusField.Emoji)
+		confirmedEmpty = text == "" && emojiShortcode == ""
+	} else if isHTTPNotFound(err) {
+		confirmedEmpty = true
+	} else {
 		return
 	}
-	b.emit(ui.UserStatusChangeMsg{UserID: userID, Emoji: statusEmojiShortcode(emojiName), Text: text})
+
+	if text == "" && emojiShortcode == "" {
+		presence, pErr := b.cli.Client.GetPresence(ctx, mxID)
+		if pErr == nil {
+			text = strings.TrimSpace(presence.StatusMsg)
+			confirmedEmpty = confirmedEmpty && text == ""
+		} else if isHTTPNotFound(pErr) {
+			confirmedEmpty = confirmedEmpty && true
+		} else {
+			return
+		}
+	}
+
+	if text == "" && emojiShortcode == "" {
+		if confirmedEmpty {
+			b.emit(ui.UserStatusChangeMsg{UserID: userID})
+		}
+		return
+	}
+	b.emit(ui.UserStatusChangeMsg{UserID: userID, Emoji: emojiShortcode, Text: text})
 }
 
-func statusEmojiShortcode(glyphOrName string) string {
-	glyphOrName = strings.TrimSpace(glyphOrName)
-	if glyphOrName == "" {
+func statusEmojiShortcode(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
 		return ""
 	}
-	if strings.HasPrefix(glyphOrName, ":") && strings.HasSuffix(glyphOrName, ":") {
-		return glyphOrName
+	if strings.HasPrefix(v, ":") && strings.HasSuffix(v, ":") {
+		return v
 	}
-	// If it's a glyph, keep it as text-only status; the UI renders emoji
-	// shortcodes. Returning empty means we show text only.
+	// Glyph -> shortcode name.
+	name := reactionName(v)
+	if name != "" && name != v {
+		return ":" + name + ":"
+	}
 	return ""
+}
+
+func isHTTPNotFound(err error) bool {
+	var httpErr mautrix.HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.IsStatus(404)
+	}
+	return false
 }
 
 func (b *Backend) openConversation(userIDs []string, requestID uint64) core.Cmd {
