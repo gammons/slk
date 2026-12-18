@@ -25,6 +25,12 @@ import (
 // whose workspace ID is the user ID. A room in a subspace belongs to the
 // top-level space above it; a room in two spaces is listed in both.
 //
+// A space's workspace ID is "<user ID>/<space room ID>", not the bare room
+// ID: two accounts in one process can both be in a space, and each
+// account's entry needs its own ID. A user ID cannot contain "/", so the
+// account owning any workspace ID is the part before the first "/"
+// (Owns).
+//
 // hicli maintains the space graph (its space_edge table); the engine only
 // maps each room to its top-level spaces.
 
@@ -99,6 +105,26 @@ func (b *Backend) setSpaces(top []id.RoomID, roomSpaces map[id.RoomID][]id.RoomI
 
 func (b *Backend) homeWorkspace() string { return string(b.UserID()) }
 
+// spaceWorkspace is the workspace ID of a top-level space.
+func (b *Backend) spaceWorkspace(space id.RoomID) string {
+	return b.homeWorkspace() + "/" + string(space)
+}
+
+// workspaceSpace is the space a space's workspace ID names; false for
+// Home and for another account's IDs.
+func (b *Backend) workspaceSpace(ws string) (id.RoomID, bool) {
+	space, ok := strings.CutPrefix(ws, b.homeWorkspace()+"/")
+	return id.RoomID(space), ok && space != ""
+}
+
+// Owns reports whether ws is one of this account's workspace IDs (Home,
+// or one of its spaces, current or not), for routing a call that names a
+// workspace to the account it belongs to.
+func (b *Backend) Owns(ws string) bool {
+	home := b.homeWorkspace()
+	return ws == home || strings.HasPrefix(ws, home+"/")
+}
+
 // activeWorkspace is the workspace the TUI shows: Home until the user
 // switches.
 func (b *Backend) activeWorkspace() string {
@@ -122,7 +148,7 @@ func (b *Backend) workspacesOfLocked(roomID id.RoomID) []string {
 	}
 	out := make([]string, len(spaces))
 	for i, s := range spaces {
-		out[i] = string(s)
+		out[i] = b.spaceWorkspace(s)
 	}
 	return out
 }
@@ -139,7 +165,11 @@ func (b *Backend) inWorkspace(roomID id.RoomID, ws string) bool {
 }
 
 func (b *Backend) knownWorkspaceLocked(ws string) bool {
-	return ws == b.homeWorkspace() || slices.Contains(b.spaces, id.RoomID(ws))
+	if ws == b.homeWorkspace() {
+		return true
+	}
+	space, ok := b.workspaceSpace(ws)
+	return ok && slices.Contains(b.spaces, space)
 }
 
 // workspaceNameLocked is a workspace's rail name: the homeserver for
@@ -149,8 +179,10 @@ func (b *Backend) workspaceNameLocked(ws string) string {
 		_, server, _ := b.UserID().Parse()
 		return server
 	}
-	if r := b.rooms[id.RoomID(ws)]; r != nil {
-		return roomName(r)
+	if space, ok := b.workspaceSpace(ws); ok {
+		if r := b.rooms[space]; r != nil {
+			return roomName(r)
+		}
 	}
 	return ws
 }
@@ -167,8 +199,9 @@ func (b *Backend) railItemsLocked() []workspace.WorkspaceItem {
 	name := b.workspaceNameLocked(home)
 	items := []workspace.WorkspaceItem{{ID: home, Name: name, Initials: workspace.WorkspaceInitials(name)}}
 	for _, s := range b.spaces {
-		name := b.workspaceNameLocked(string(s))
-		items = append(items, workspace.WorkspaceItem{ID: string(s), Name: name, Initials: spaceInitials(name)})
+		ws := b.spaceWorkspace(s)
+		name := b.workspaceNameLocked(ws)
+		items = append(items, workspace.WorkspaceItem{ID: ws, Name: name, Initials: spaceInitials(name)})
 	}
 	return items
 }

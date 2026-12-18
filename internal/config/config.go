@@ -25,6 +25,7 @@ type Config struct {
 	Sections      map[string]SectionDef `toml:"sections"`
 	Theme         Theme                 `toml:"theme"`
 	Workspaces    map[string]Workspace  `toml:"workspaces"`
+	Matrix        Matrix                `toml:"matrix"`
 }
 
 type Compose struct {
@@ -456,6 +457,10 @@ func Load(path string) (Config, error) {
 	}
 
 	if err := toml.Unmarshal(data, &cfg); err != nil {
+		return cfg, err
+	}
+
+	if err := cfg.Matrix.validate(); err != nil {
 		return cfg, err
 	}
 

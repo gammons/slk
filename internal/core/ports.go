@@ -374,6 +374,13 @@ type ChannelService interface {
 	// user is looking at). Blocking; callers run it from a tea.Cmd with
 	// a bounded context.
 	Info(ctx context.Context, teamID ids.TeamID, channelID ids.ChannelID) (ChannelInfo, error)
+
+	// Leave leaves channelID in workspace teamID (/leave). An empty
+	// channelID leaves the workspace itself, where the engine has such
+	// a thing to leave (a Matrix space). Blocking; call it from a
+	// tea.Cmd. errors.ErrUnsupported when the engine cannot. The
+	// engine's own events then update the sidebar and rail.
+	Leave(teamID ids.TeamID, channelID ids.ChannelID) error
 }
 
 // SearchService runs message searches. SearchChannel queries the local

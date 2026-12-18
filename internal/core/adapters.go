@@ -405,6 +405,7 @@ type ChannelServiceFuncs struct {
 	MessagingCapability func(channelID ids.ChannelID) Cmd
 	SetStarred          func(teamID ids.TeamID, channelID ids.ChannelID, starred bool) Cmd
 	Info                func(ctx context.Context, teamID ids.TeamID, channelID ids.ChannelID) (ChannelInfo, error)
+	Leave               func(teamID ids.TeamID, channelID ids.ChannelID) error
 }
 
 // NewChannelService builds a ChannelService from a
@@ -534,6 +535,13 @@ func (c channelAdapter) Info(ctx context.Context, teamID ids.TeamID, channelID i
 		return ChannelInfo{}, errors.ErrUnsupported
 	}
 	return c.fns.Info(ctx, teamID, channelID)
+}
+
+func (c channelAdapter) Leave(teamID ids.TeamID, channelID ids.ChannelID) error {
+	if c.fns.Leave == nil {
+		return errors.ErrUnsupported
+	}
+	return c.fns.Leave(teamID, channelID)
 }
 
 // SearchServiceFuncs is the closure bundle accepted by

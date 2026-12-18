@@ -88,10 +88,25 @@ the homeserver supports it (next-gen auth), otherwise with a password. Then
 it verifies this device with your recovery key, or sets up cross-signing and
 key backup for a new account. Spaces appear in the workspace rail, Home holds
 rooms outside any space, and bridged chats (Signal, Google Messages) show
-delivery and read ticks on your own messages. `slk --matrix-logout` ends the
+delivery and read ticks on your own messages. `/leave` leaves the room on
+screen, and `/leave space` leaves the space on screen (its rooms stay, under
+Home or another space they are in). `slk --matrix-logout` ends the
 session and deletes its local data in `~/.local/share/slk/matrix/`. The Matrix
 side uses the same `config.toml` and themes as Slack. For now one slk process
 runs either Slack or Matrix, not both.
+
+To connect several Matrix accounts at once, name them in `config.toml`:
+
+```toml
+[matrix]
+accounts = ["personal", "work"]
+```
+
+Each account's workspaces join the rail, the first account's open at startup,
+and each new account logs in on the next `slk --matrix`. An account's data
+lives in `~/.local/share/slk/matrix/<name>/`; the account you used before
+naming any moves into the first one's directory, still logged in.
+`slk --matrix-logout <name>` logs one out.
 
 Building from source with `go build` or `go install`? Add
 `-tags goolm,sqlite_fts5` to include Matrix; `make build`, the release

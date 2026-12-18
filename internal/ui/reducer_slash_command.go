@@ -26,6 +26,9 @@ var reduceSlashCommand reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		}
 		return a.openChannel(channelResultOf(lookup.item)), true
 	}
+	if leave, ok := msg.(leaveDoneMsg); ok {
+		return a.reduceLeaveDone(leave), true
+	}
 	m, ok := msg.(commandRanMsg)
 	if !ok {
 		return nil, false

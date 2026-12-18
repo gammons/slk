@@ -5,6 +5,7 @@ package matrix
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui"
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
@@ -73,6 +75,12 @@ func TestSpaceInitials(t *testing.T) {
 
 const testMe = id.UserID("@me:example.com")
 
+// Workspace IDs of the spacesBackend spaces.
+const (
+	slackWS  = string(testMe) + "/!slack"
+	signalWS = string(testMe) + "/!signal"
+)
+
 // spacesBackend is a Backend with a home room, rooms in a Slack and a
 // Signal space, and one room in both.
 func spacesBackend(t *testing.T) *Backend {
@@ -121,8 +129,8 @@ func TestWorkspaceChannels(t *testing.T) {
 	b := spacesBackend(t)
 	for ws, want := range map[string][]string{
 		string(testMe): {"!home"},
-		"!slack":       {"!shared", "!general"},
-		"!signal":      {"!dm", "!shared"},
+		slackWS:        {"!shared", "!general"},
+		signalWS:       {"!dm", "!shared"},
 	} {
 		if got := channelIDs(b.channelList(ws)); !slices.Equal(got, want) {
 			t.Errorf("%s: got %v, want %v", ws, got, want)
@@ -137,7 +145,7 @@ func TestRailItems(t *testing.T) {
 	for _, it := range items {
 		got = append(got, it.ID+"="+it.Name+"/"+it.Initials)
 	}
-	want := []string{string(testMe) + "=example.com/EX", "!slack=Slack (Work)/SW", "!signal=Signal/SI"}
+	want := []string{string(testMe) + "=example.com/EX", slackWS + "=Slack (Work)/SW", signalWS + "=Signal/SI"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
@@ -152,7 +160,7 @@ func TestUnreadWorkspaces(t *testing.T) {
 	b.rooms["!home"].UnreadMessages = 1
 	got := b.UnreadWorkspaces()
 	slices.Sort(got)
-	want := []string{"!signal", "!slack", string(testMe)}
+	want := []string{signalWS, slackWS, string(testMe)}
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
@@ -161,11 +169,11 @@ func TestUnreadWorkspaces(t *testing.T) {
 
 func TestSwitchWorkspace(t *testing.T) {
 	b := spacesBackend(t)
-	msg, ok := b.switchWorkspace("!signal").(ui.WorkspaceSwitchedMsg)
+	msg, ok := b.switchWorkspace(signalWS).(ui.WorkspaceSwitchedMsg)
 	if !ok {
 		t.Fatalf("got %T, want WorkspaceSwitchedMsg", msg)
 	}
-	if msg.TeamID != "!signal" || msg.TeamName != "Signal" || msg.UserID != string(testMe) {
+	if msg.TeamID != signalWS || msg.TeamName != "Signal" || msg.UserID != string(testMe) {
 		t.Errorf("got team %q %q user %q", msg.TeamID, msg.TeamName, msg.UserID)
 	}
 	if got := channelIDs(msg.Channels); !slices.Equal(got, []string{"!dm", "!shared"}) {
@@ -175,13 +183,17 @@ func TestSwitchWorkspace(t *testing.T) {
 	if len(msg.FinderItems) != 4 {
 		t.Errorf("finder has %d items, want 4", len(msg.FinderItems))
 	}
-	if b.activeWorkspace() != "!signal" {
+	if b.activeWorkspace() != signalWS {
 		t.Errorf("active workspace %q", b.activeWorkspace())
+	}
+	// A bare space room ID is not a workspace ID.
+	if b.switchWorkspace("!slack") != nil {
+		t.Error("switching to a bare room ID should do nothing")
 	}
 	if b.switchWorkspace("!nope") != nil {
 		t.Error("switching to an unknown workspace should do nothing")
 	}
-	if b.activeWorkspace() != "!signal" {
+	if b.activeWorkspace() != signalWS {
 		t.Errorf("unknown switch changed the active workspace to %q", b.activeWorkspace())
 	}
 }
@@ -217,11 +229,43 @@ func TestSetSpacesReportsChanges(t *testing.T) {
 // The initial workspace is the one holding the most recently active room.
 func TestInitialWorkspace(t *testing.T) {
 	b := spacesBackend(t)
-	if got := b.initialWorkspace(); got != "!signal" {
+	if got := b.initialWorkspace(); got != signalWS {
 		t.Errorf("got %q, want !signal (holds !dm)", got)
 	}
 	b.rooms["!home"].SortingTimestamp = jsontime.UM(time.Now())
 	if got := b.initialWorkspace(); got != string(testMe) {
 		t.Errorf("got %q, want home", got)
+	}
+}
+
+// Owns claims Home and every space ID of this account (left spaces
+// included, so a late call still routes here), and nothing of another
+// account's, even one whose user ID this one's is a prefix of.
+func TestOwns(t *testing.T) {
+	b := spacesBackend(t)
+	for ws, want := range map[string]bool{
+		string(testMe):              true,
+		slackWS:                     true,
+		string(testMe) + "/!gone":   true,
+		"!slack":                    false,
+		"@me:example.com.evil":      false,
+		"@me:example.com.evil/!x":   false,
+		"@other:example.com/!slack": false,
+		"":                          false,
+	} {
+		if got := b.Owns(ws); got != want {
+			t.Errorf("Owns(%q) = %v, want %v", ws, got, want)
+		}
+	}
+}
+
+// /leave space on Home has no space to leave, and says so without a
+// call to the server; another account's space is not this one's either.
+func TestLeaveSpaceNeedsASpace(t *testing.T) {
+	b := spacesBackend(t)
+	for _, ws := range []string{string(testMe), "@other:example.com/!slack"} {
+		if err := b.leave(ids.TeamID(ws), ""); err == nil || !strings.Contains(err.Error(), "not a space") {
+			t.Errorf("leave %q: got %v, want the not-a-space error", ws, err)
+		}
 	}
 }

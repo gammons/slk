@@ -68,9 +68,9 @@ var slashCommands = map[string]commandFunc{
 	"/dm":     slashMsg("/dm"),
 	"/star":   slashStar,
 	"/unstar": slashUnstar,
-	"/leave":  slashUnsupported("/leave"),
-	"/close":  slashUnsupported("/close"),
-	"/part":   slashUnsupported("/part"),
+	"/leave":  slashLeave("/leave"),
+	"/close":  slashLeave("/close"),
+	"/part":   slashLeave("/part"),
 }
 
 // builtinSlashCommands is the picker catalog for slashCommands. Aliases
@@ -88,7 +88,7 @@ func builtinSlashCommands() []core.SlashCommand {
 		{Name: "/dm", Usage: "@user [message]", Desc: "Open a DM", AliasOf: "/msg"},
 		{Name: "/star", Desc: "Star this conversation"},
 		{Name: "/unstar", Desc: "Unstar this conversation"},
-		{Name: "/leave", Desc: "Leave the current channel"},
+		{Name: "/leave", Usage: "[space]", Desc: "Leave the current channel (or, on Matrix, the space on screen)"},
 		{Name: "/close", Desc: "Leave the current channel", AliasOf: "/leave"},
 		{Name: "/part", Desc: "Leave the current channel", AliasOf: "/leave"},
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,8 @@ import (
 
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui"
+	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/ui/workspace"
 )
 
 // The integration test runs two clients against a real homeserver. It is
@@ -48,10 +51,16 @@ func (p *peer) record(msg tea.Msg) {
 // await waits for a recorded message matching match.
 func (p *peer) await(what string, match func(tea.Msg) bool) tea.Msg {
 	p.t.Helper()
+	return p.awaitSince(0, what, match)
+}
+
+// awaitSince waits for a message matching match recorded after mark n.
+func (p *peer) awaitSince(n int, what string, match func(tea.Msg) bool) tea.Msg {
+	p.t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		p.mu.Lock()
-		for _, m := range p.msgs {
+		for _, m := range p.msgs[n:] {
 			if match(m) {
 				p.mu.Unlock()
 				return m
@@ -62,6 +71,20 @@ func (p *peer) await(what string, match func(tea.Msg) bool) tea.Msg {
 	}
 	p.t.Fatalf("%s: timed out waiting for %s", p.b.UserID(), what)
 	return nil
+}
+
+// mark is how many messages p has recorded, for since.
+func (p *peer) mark() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.msgs)
+}
+
+// since returns the messages recorded after mark n.
+func (p *peer) since(n int) []tea.Msg {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]tea.Msg(nil), p.msgs[n:]...)
 }
 
 func env(t *testing.T, key, def string) string {
@@ -349,4 +372,80 @@ func TestIntegration(t *testing.T) {
 	if !again.AlreadyOpen || again.ChannelID != string(dm) {
 		t.Errorf("reopening DM created a new room: %+v", again)
 	}
+
+	// --- two accounts in one space: one rail entry each ---
+	_, server, _ := u1.Parse()
+	spaceResp, err := alice.b.cli.Client.CreateRoom(ctx, &mautrix.ReqCreateRoom{
+		Name:            "slk space",
+		Preset:          "private_chat",
+		Invite:          []id.UserID{u2},
+		CreationContent: map[string]any{"type": event.RoomTypeSpace},
+		InitialState: []*event.Event{{
+			Type:     event.StateSpaceChild,
+			StateKey: (*string)(&room),
+			Content:  event.Content{Parsed: &event.SpaceChildEventContent{Via: []string{server}}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("create space: %v", err)
+	}
+	space := spaceResp.RoomID
+	bob.await("space invite", func(tea.Msg) bool { return bob.b.hasInvite(space) })
+	if _, ok := bob.b.join(ids.ChannelID(space), "").(ui.ChannelJoinedMsg); !ok {
+		t.Fatal("join space failed")
+	}
+	aliceWS, bobWS := string(u1)+"/"+string(space), string(u2)+"/"+string(space)
+	for _, pw := range []struct {
+		p  *peer
+		ws string
+	}{{alice, aliceWS}, {bob, bobWS}} {
+		pw.p.await("space on the rail", func(m tea.Msg) bool {
+			wc, ok := m.(ui.WorkspacesChangedMsg)
+			return ok && slices.ContainsFunc(wc.Items, func(it workspace.WorkspaceItem) bool { return it.ID == pw.ws })
+		})
+		if got := channelIDs(pw.p.b.channelList(pw.ws)); !slices.Contains(got, string(room)) {
+			t.Errorf("%s: room not in the space's workspace: %v", pw.ws, got)
+		}
+	}
+	if !alice.b.Owns(aliceWS) || alice.b.Owns(bobWS) || !bob.b.Owns(bobWS) || bob.b.Owns(aliceWS) {
+		t.Error("each account must own its own space entry and not the other's")
+	}
+
+	// --- a backgrounded account sends read state, not rows ---
+	bob.b.SetBackground(true)
+	from := bob.mark()
+	alice.b.sendMessage(ch, "while you were away")
+	bob.awaitSince(from, "read state while in the background", func(m tea.Msg) bool {
+		_, ok := m.(ui.ReadStateChangedMsg)
+		return ok
+	})
+	for _, m := range bob.since(from) {
+		if !reachesBackground(m) {
+			t.Errorf("backgrounded account sent %T", m)
+		}
+	}
+	bob.b.SetBackground(false)
+	history := bob.b.fetchChannel(ch, "").(ui.MessagesLoadedMsg)
+	if !slices.ContainsFunc(history.Messages, func(it messages.MessageItem) bool { return strings.Contains(it.Text, "while you were away") }) {
+		t.Error("message sent while in the background missing from history")
+	}
+
+	// --- /leave space: the space goes, its rooms stay ---
+	from = bob.mark()
+	if err := bob.b.leave(ids.TeamID(bobWS), ""); err != nil {
+		t.Fatalf("leave space: %v", err)
+	}
+	bob.awaitSince(from, "space off the rail", func(m tea.Msg) bool {
+		wc, ok := m.(ui.WorkspacesChangedMsg)
+		return ok && !slices.ContainsFunc(wc.Items, func(it workspace.WorkspaceItem) bool { return it.ID == bobWS })
+	})
+	if bob.b.room(room) == nil {
+		t.Error("leaving the space left its room too")
+	}
+
+	// --- /leave: the room goes ---
+	if err := bob.b.leave(ids.TeamID(u2), ch); err != nil {
+		t.Fatalf("leave room: %v", err)
+	}
+	bob.await("room left", func(tea.Msg) bool { return bob.b.room(room) == nil })
 }
