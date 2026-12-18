@@ -62,6 +62,9 @@ type Backend struct {
 	rooms   map[id.RoomID]*database.Room
 	invites map[id.RoomID]*database.InvitedRoom
 	names   map[id.UserID]string
+	statusMu   sync.Mutex
+	statusSeq  uint64
+	selfStatus ui.UserStatusChangeMsg
 	// avatars are users' avatar mxc URLs, like names: the first room
 	// that states one wins until a member event changes it.
 	avatars map[id.UserID]id.ContentURIString
