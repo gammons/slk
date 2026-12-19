@@ -17,9 +17,11 @@ import (
 	"maunium.net/go/mautrix/id"
 
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/emoji"
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui"
 	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/ui/presencemenu"
 )
 
 // pageSize is how many timeline events one history page asks for. Many
@@ -60,7 +62,7 @@ func (b *Backend) Services() core.Services {
 		}),
 		Activity:  core.NewActivityService(core.ActivityServiceFuncs{Fetch: b.fetchActivity, Hydrate: b.hydrateActivity}),
 		Reaction:  core.NewReactionService(b.addReaction, b.removeReaction, recent.load, recent.record),
-		Presence:  core.NewPresenceService(nil, b.sendTyping, nil, nil),
+		Presence:  core.NewPresenceService(b.setPresence, b.sendTyping, b.setCustomStatus, nil),
 		Unread:    core.NewUnreadService(b.ReadStates, b.UnreadWorkspaces),
 		Workspace: core.NewWorkspaceService(b.switchWorkspace),
 		Search: core.NewSearchService(core.SearchServiceFuncs{
@@ -557,5 +559,306 @@ func (b *Backend) openConversation(userIDs []string, requestID uint64) core.Cmd 
 			time.Sleep(100 * time.Millisecond)
 		}
 		return ui.NewMessageOpenedMsg{ChannelID: string(resp.RoomID), UserIDs: userIDs, RequestID: requestID}
+	}
+}
+
+// matrixPresence maps a slk presence action onto a Matrix presence
+// state. Actions with no Matrix equivalent return false so callers make
+// no request.
+func matrixPresence(action core.PresenceAction) (event.Presence, bool) {
+	switch action {
+	case core.PresenceSetActive, core.PresenceEndDND:
+		return event.PresenceOnline, true
+	case core.PresenceSetAway, core.PresenceSnooze, core.PresenceCustomSnooze:
+		return event.PresenceUnavailable, true
+	case core.PresenceSetOffline:
+		return event.PresenceOffline, true
+	default:
+		return "", false
+	}
+}
+
+// setPresence mirrors the presence menu on the Matrix homeserver. It
+// never blocks the UI thread: the request runs with its own deadline in
+// a goroutine. Custom-status presets go through setCustomStatus, which
+// is where Matrix carries status text.
+func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
+	if b.cli == nil || b.cli.Client == nil {
+		return
+	}
+	switch action {
+	case core.PresenceSetWFH:
+		b.setCustomStatus("Working from home", ":house:", presencemenu.EndOfDay(time.Now()))
+		return
+	case core.PresenceSetVacation:
+		b.setCustomStatus("On vacation", ":palm_tree:", 0)
+		return
+	}
+
+	if action == core.PresenceClearStatus {
+		status := ui.UserStatusChangeMsg{UserID: string(b.UserID())}
+		b.setSelfStatus(status)
+		b.emit(status)
+		b.statusMu.Lock()
+		b.statusSeq++
+		seq := b.statusSeq
+		b.statusMu.Unlock()
+		go func() {
+			b.statusWriteMu.Lock()
+			defer b.statusWriteMu.Unlock()
+			b.statusMu.Lock()
+			current := b.statusSeq
+			presence := b.selfPresence
+			b.statusMu.Unlock()
+			if seq != current {
+				return
+			}
+			if presence == "" {
+				presence = event.PresenceOnline
+			}
+			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+			defer cancel()
+			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: ""}); err != nil {
+				b.log.Warn().Err(err).Msg("clearing Matrix status message")
+			}
+			if err := b.cli.Client.DeleteProfileField(ctx, "m.status"); err != nil {
+				b.log.Warn().Err(err).Msg("clearing Matrix profile status")
+			}
+		}()
+		return
+	}
+
+	presence, ok := matrixPresence(action)
+	if !ok {
+		return
+	}
+	isSnooze := (action == core.PresenceSnooze || action == core.PresenceCustomSnooze) && snoozeMinutes > 0
+	b.statusMu.Lock()
+	if isSnooze {
+		if !b.snoozing {
+			b.preSnoozePresence = b.selfPresence
+			b.snoozing = true
+		}
+	} else {
+		b.snoozing = false
+		b.preSnoozePresence = ""
+	}
+	b.selfPresence = presence
+	b.presenceSeq++
+	seq := b.presenceSeq
+	b.statusMu.Unlock()
+	go func() {
+		b.statusWriteMu.Lock()
+		defer b.statusWriteMu.Unlock()
+		b.statusMu.Lock()
+		current := b.presenceSeq
+		if seq != current {
+			b.statusMu.Unlock()
+			return
+		}
+		statusMsg, _ := matrixStatus(strings.TrimSpace(b.selfStatus.Text), statusGlyph(b.selfStatus.Emoji))
+		b.statusMu.Unlock()
+		ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+		defer cancel()
+		if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: statusMsg}); err != nil {
+			b.log.Warn().Err(err).Str("presence", string(presence)).Msg("setting Matrix presence")
+		}
+	}()
+
+	if isSnooze {
+		go func() {
+			timer := time.NewTimer(time.Duration(snoozeMinutes) * time.Minute)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-b.ctx().Done():
+				return
+			}
+			b.statusMu.Lock()
+			if b.presenceSeq != seq {
+				b.statusMu.Unlock()
+				return
+			}
+			restore := b.preSnoozePresence
+			if restore == "" {
+				restore = event.PresenceOnline
+			}
+			b.selfPresence = restore
+			b.snoozing = false
+			b.preSnoozePresence = ""
+			b.statusMu.Unlock()
+
+			b.statusWriteMu.Lock()
+			defer b.statusWriteMu.Unlock()
+			b.statusMu.Lock()
+			if b.presenceSeq != seq {
+				b.statusMu.Unlock()
+				return
+			}
+			statusMsg, _ := matrixStatus(strings.TrimSpace(b.selfStatus.Text), statusGlyph(b.selfStatus.Emoji))
+			b.statusMu.Unlock()
+			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+			defer cancel()
+			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: restore, StatusMsg: statusMsg}); err != nil {
+				b.log.Warn().Err(err).Msg("restoring Matrix presence after snooze")
+			}
+		}()
+	}
+}
+
+// statusGlyph resolves a Slack-style shortcode with slk's existing
+// emoji table. An unknown name is left out rather than drawn as literal
+// :name: text in the status bar.
+func statusGlyph(shortcode string) string {
+	name := strings.Trim(strings.TrimSpace(shortcode), ":")
+	if name == "" {
+		return ""
+	}
+	if glyph, ok := emoji.ShortcodeGlyph(name); ok {
+		return glyph
+	}
+	glyph := strings.TrimSpace(emoji.Sprint(":" + name + ":"))
+	if glyph == ":"+name+":" {
+		return ""
+	}
+	return glyph
+}
+
+// matrixStatus composes the legacy status_msg and the MSC4426
+// m.status profile field. The field requires both text and emoji;
+// a partial status stays only in status_msg.
+func matrixStatus(text, glyph string) (string, map[string]string) {
+	switch {
+	case text == "" && glyph == "":
+		return "", nil
+	case text == "":
+		return glyph, nil
+	case glyph == "":
+		return text, nil
+	default:
+		return glyph + " " + text, map[string]string{"text": text, "emoji": glyph}
+	}
+}
+
+func (b *Backend) setSelfStatus(msg ui.UserStatusChangeMsg) {
+	b.statusMu.Lock()
+	b.selfStatus = msg
+	b.statusMu.Unlock()
+}
+
+func (b *Backend) selfStatusSnapshot() (ui.UserStatusChangeMsg, bool) {
+	b.statusMu.Lock()
+	msg := b.selfStatus
+	b.statusMu.Unlock()
+	if msg.UserID == "" {
+		return ui.UserStatusChangeMsg{}, false
+	}
+	return msg, true
+}
+
+// setCustomStatus publishes a Matrix status. The local echo is
+// immediate, as in the Slack engine; homeserver writes run in the
+// background and are serialized so an older write cannot win.
+func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
+	if b.cli == nil || b.cli.Client == nil {
+		return
+	}
+	text = strings.TrimSpace(text)
+	glyph := statusGlyph(shortcode)
+	msg, fields := matrixStatus(text, glyph)
+
+	var expires time.Time
+	if expiration > 0 {
+		expires = time.Unix(expiration, 0)
+	}
+	status := ui.UserStatusChangeMsg{
+		UserID:  string(b.UserID()),
+		Emoji:   shortcode,
+		Text:    text,
+		Expires: expires,
+	}
+	b.setSelfStatus(status)
+	b.emit(status)
+
+	b.statusMu.Lock()
+	b.statusSeq++
+	seq := b.statusSeq
+	b.statusMu.Unlock()
+	go func() {
+		b.statusWriteMu.Lock()
+		defer b.statusWriteMu.Unlock()
+		b.statusMu.Lock()
+		current := b.statusSeq
+		if seq != current {
+			b.statusMu.Unlock()
+			return
+		}
+		presence := b.selfPresence
+		b.statusMu.Unlock()
+		if presence == "" {
+			presence = event.PresenceOnline
+		}
+		ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+		defer cancel()
+		if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: msg}); err != nil {
+			b.log.Warn().Err(err).Msg("setting Matrix status message")
+		}
+		var err error
+		if fields == nil {
+			err = b.cli.Client.DeleteProfileField(ctx, "m.status")
+		} else {
+			err = b.cli.Client.SetProfileField(ctx, "m.status", fields)
+		}
+		if err != nil {
+			b.log.Warn().Err(err).Msg("setting Matrix profile status")
+		}
+	}()
+
+	if expiration > 0 {
+		go func() {
+			delay := time.Until(expires)
+			if delay < 0 {
+				delay = 0
+			}
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-b.ctx().Done():
+				return
+			}
+			b.statusMu.Lock()
+			if b.statusSeq != seq {
+				b.statusMu.Unlock()
+				return
+			}
+			b.statusSeq++
+			clearSeq := b.statusSeq
+			b.selfStatus = ui.UserStatusChangeMsg{UserID: string(b.UserID())}
+			b.statusMu.Unlock()
+			b.emit(ui.UserStatusChangeMsg{UserID: string(b.UserID())})
+
+			b.statusWriteMu.Lock()
+			defer b.statusWriteMu.Unlock()
+			b.statusMu.Lock()
+			current := b.statusSeq
+			if clearSeq != current {
+				b.statusMu.Unlock()
+				return
+			}
+			presence := b.selfPresence
+			b.statusMu.Unlock()
+			if presence == "" {
+				presence = event.PresenceOnline
+			}
+			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+			defer cancel()
+			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: ""}); err != nil {
+				b.log.Warn().Err(err).Msg("clearing expired Matrix status message")
+			}
+			if err := b.cli.Client.DeleteProfileField(ctx, "m.status"); err != nil {
+				b.log.Warn().Err(err).Msg("clearing expired Matrix profile status")
+			}
+		}()
 	}
 }

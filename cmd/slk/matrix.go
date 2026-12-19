@@ -217,6 +217,7 @@ func runMatrix() error {
 	installServices(app, b.Services())
 
 	me := b.UserID()
+	app.SetCurrentUserID(string(me))
 	_, server, _ := me.Parse()
 	app.SetLoadingWorkspaces([]string{server})
 	app.SetWorkspaces([]workspace.WorkspaceItem{{

@@ -58,10 +58,18 @@ type Backend struct {
 	sendMu sync.RWMutex
 	send   func(tea.Msg)
 
-	mu      sync.Mutex
-	rooms   map[id.RoomID]*database.Room
-	invites map[id.RoomID]*database.InvitedRoom
-	names   map[id.UserID]string
+	mu                sync.Mutex
+	rooms             map[id.RoomID]*database.Room
+	invites           map[id.RoomID]*database.InvitedRoom
+	names             map[id.UserID]string
+	statusMu          sync.Mutex
+	statusWriteMu     sync.Mutex
+	statusSeq         uint64
+	presenceSeq       uint64
+	selfStatus        ui.UserStatusChangeMsg
+	selfPresence      event.Presence
+	preSnoozePresence event.Presence
+	snoozing          bool
 	// avatars are users' avatar mxc URLs, like names: the first room
 	// that states one wins until a member event changes it.
 	avatars map[id.UserID]id.ContentURIString
