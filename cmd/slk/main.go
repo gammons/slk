@@ -93,10 +93,14 @@ func main() {
 		case "--help", "-h", "help":
 			printHelp()
 			return
-		case "--add-workspace", "--browser":
-			browser, err := addWorkspaceArgs(os.Args[1:])
+		case "--add-workspace", "--browser", "--login":
+			browser, login, err := addWorkspaceMode(os.Args[1:])
 			if err == nil {
-				err = addWorkspace(browser)
+				if login {
+					err = addWorkspaceLogin()
+				} else {
+					err = addWorkspace(browser)
+				}
 			}
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -209,6 +213,9 @@ Usage:
   slk --add-workspace     Add a Slack workspace (interactive)
   slk --add-workspace --browser
                           Add one from a browser session (no desktop app)
+  slk --add-workspace --login
+                          Sign in through a browser window slk opens (no
+                          desktop app); renewed from it when Slack signs out
   slk --remove-workspace  Remove a configured workspace (interactive)
   slk --list-workspaces   List configured workspaces (TeamID, Slug, Name)
   slk --open <permalink>  Open a Slack message link in the running slk
@@ -351,6 +358,9 @@ func run() error {
 		slackclient.MintToken,
 		tokenStore.Save,
 	)
+	// Tokens from slk's own login profile: renew an expired session from
+	// the profile, or offer the sign-in window, before the TUI starts.
+	tokens = healLoginTokens(context.Background(), tokens, tokenStore)
 
 	// Initialize services
 	wsMgr := service.NewWorkspaceManager(db)
