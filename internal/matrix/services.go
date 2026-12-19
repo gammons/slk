@@ -999,9 +999,13 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 		}
 	}()
 
-	if expiration > 0 && time.Until(expires) > 0 {
+	if expiration > 0 {
 		go func() {
-			timer := time.NewTimer(time.Until(expires))
+			delay := time.Until(expires)
+			if delay < 0 {
+				delay = 0
+			}
+			timer := time.NewTimer(delay)
 			defer timer.Stop()
 			select {
 			case <-timer.C:

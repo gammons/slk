@@ -125,7 +125,8 @@ func TestMatrixStatusComposition(t *testing.T) {
 
 func TestSetCustomStatusPublishesMatrixStatusAndEcho(t *testing.T) {
 	f, reqs := newPresenceFixture(t, nil)
-	f.b.setCustomStatus("On a break", ":coffee:", 1234)
+	expires := time.Now().Add(time.Hour).Unix()
+	f.b.setCustomStatus("On a break", ":coffee:", expires)
 
 	sent := f.msgs()
 	if len(sent) != 1 {
@@ -138,7 +139,7 @@ func TestSetCustomStatusPublishesMatrixStatusAndEcho(t *testing.T) {
 	if got.UserID != string(dlvMe) || got.Text != "On a break" || got.Emoji != ":coffee:" {
 		t.Errorf("status echo = %+v", got)
 	}
-	if want := time.Unix(1234, 0); !got.Expires.Equal(want) {
+	if want := time.Unix(expires, 0); !got.Expires.Equal(want) {
 		t.Errorf("expiry = %v, want %v", got.Expires, want)
 	}
 
