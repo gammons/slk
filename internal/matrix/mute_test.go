@@ -73,7 +73,7 @@ func TestMutedChannels(t *testing.T) {
 	b.cli.PushRules.Store(roomRules(&pushrules.PushRule{RuleID: "!dm", Enabled: true}))
 
 	muted := map[string]bool{}
-	for _, ws := range []string{string(testMe), "!slack", "!signal"} {
+	for _, ws := range []string{string(testMe), slackWS, signalWS} {
 		for _, it := range b.channelList(ws) {
 			muted[it.ID] = it.IsMuted
 		}
@@ -92,7 +92,7 @@ func TestMutedChannels(t *testing.T) {
 	b.rooms["!shared"].UnreadMessages = 1
 	got := b.UnreadWorkspaces()
 	slices.Sort(got)
-	if want := []string{"!signal", "!slack"}; !slices.Equal(got, want) {
+	if want := []string{signalWS, slackWS}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }

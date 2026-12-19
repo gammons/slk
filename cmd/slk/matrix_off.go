@@ -11,5 +11,5 @@ import "errors"
 // both.
 var errNoMatrix = errors.New("this slk was built without Matrix support; rebuild with: go build -tags goolm,sqlite_fts5 ./cmd/slk")
 
-func runMatrix() error    { return errNoMatrix }
-func matrixLogout() error { return errNoMatrix }
+func runMatrix() error            { return errNoMatrix }
+func matrixLogout([]string) error { return errNoMatrix }
