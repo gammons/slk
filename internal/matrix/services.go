@@ -604,8 +604,6 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 		seq := b.statusSeq
 		b.statusMu.Unlock()
 		go func() {
-			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
-			defer cancel()
 			b.statusWriteMu.Lock()
 			defer b.statusWriteMu.Unlock()
 			b.statusMu.Lock()
@@ -618,6 +616,8 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 			if presence == "" {
 				presence = event.PresenceOnline
 			}
+			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+			defer cancel()
 			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: ""}); err != nil {
 				b.log.Warn().Err(err).Msg("clearing Matrix status message")
 			}
@@ -632,15 +632,22 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 	if !ok {
 		return
 	}
+	isSnooze := (action == core.PresenceSnooze || action == core.PresenceCustomSnooze) && snoozeMinutes > 0
 	b.statusMu.Lock()
-	prevPresence := b.selfPresence
+	if isSnooze {
+		if !b.snoozing {
+			b.preSnoozePresence = b.selfPresence
+			b.snoozing = true
+		}
+	} else {
+		b.snoozing = false
+		b.preSnoozePresence = ""
+	}
 	b.selfPresence = presence
 	b.presenceSeq++
 	seq := b.presenceSeq
 	b.statusMu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
-		defer cancel()
 		b.statusWriteMu.Lock()
 		defer b.statusWriteMu.Unlock()
 		b.statusMu.Lock()
@@ -651,12 +658,14 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 		}
 		statusMsg, _ := matrixStatus(strings.TrimSpace(b.selfStatus.Text), statusGlyph(b.selfStatus.Emoji))
 		b.statusMu.Unlock()
+		ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+		defer cancel()
 		if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: statusMsg}); err != nil {
 			b.log.Warn().Err(err).Str("presence", string(presence)).Msg("setting Matrix presence")
 		}
 	}()
 
-	if (action == core.PresenceSnooze || action == core.PresenceCustomSnooze) && snoozeMinutes > 0 {
+	if isSnooze {
 		go func() {
 			timer := time.NewTimer(time.Duration(snoozeMinutes) * time.Minute)
 			defer timer.Stop()
@@ -670,16 +679,15 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 				b.statusMu.Unlock()
 				return
 			}
-			restore := prevPresence
+			restore := b.preSnoozePresence
 			if restore == "" {
 				restore = event.PresenceOnline
 			}
 			b.selfPresence = restore
-			statusMsg, _ := matrixStatus(strings.TrimSpace(b.selfStatus.Text), statusGlyph(b.selfStatus.Emoji))
+			b.snoozing = false
+			b.preSnoozePresence = ""
 			b.statusMu.Unlock()
 
-			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
-			defer cancel()
 			b.statusWriteMu.Lock()
 			defer b.statusWriteMu.Unlock()
 			b.statusMu.Lock()
@@ -687,7 +695,10 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 				b.statusMu.Unlock()
 				return
 			}
+			statusMsg, _ := matrixStatus(strings.TrimSpace(b.selfStatus.Text), statusGlyph(b.selfStatus.Emoji))
 			b.statusMu.Unlock()
+			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+			defer cancel()
 			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: restore, StatusMsg: statusMsg}); err != nil {
 				b.log.Warn().Err(err).Msg("restoring Matrix presence after snooze")
 			}
@@ -774,8 +785,6 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 	seq := b.statusSeq
 	b.statusMu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
-		defer cancel()
 		b.statusWriteMu.Lock()
 		defer b.statusWriteMu.Unlock()
 		b.statusMu.Lock()
@@ -789,6 +798,8 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 		if presence == "" {
 			presence = event.PresenceOnline
 		}
+		ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+		defer cancel()
 		if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: msg}); err != nil {
 			b.log.Warn().Err(err).Msg("setting Matrix status message")
 		}
@@ -803,7 +814,7 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 		}
 	}()
 
-	if expiration > 0 {
+	if expiration > 0 && time.Until(expires) > 0 {
 		go func() {
 			timer := time.NewTimer(time.Until(expires))
 			defer timer.Stop()
@@ -820,23 +831,24 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 			b.statusSeq++
 			clearSeq := b.statusSeq
 			b.selfStatus = ui.UserStatusChangeMsg{UserID: string(b.UserID())}
-			presence := b.selfPresence
 			b.statusMu.Unlock()
 			b.emit(ui.UserStatusChangeMsg{UserID: string(b.UserID())})
 
-			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
-			defer cancel()
 			b.statusWriteMu.Lock()
 			defer b.statusWriteMu.Unlock()
 			b.statusMu.Lock()
 			current := b.statusSeq
-			b.statusMu.Unlock()
 			if clearSeq != current {
+				b.statusMu.Unlock()
 				return
 			}
+			presence := b.selfPresence
+			b.statusMu.Unlock()
 			if presence == "" {
 				presence = event.PresenceOnline
 			}
+			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
+			defer cancel()
 			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: ""}); err != nil {
 				b.log.Warn().Err(err).Msg("clearing expired Matrix status message")
 			}
