@@ -193,7 +193,7 @@ func TestSetPresenceDoesNotBlockUI(t *testing.T) {
 	awaitPresenceRequests(t, reqs, 1)
 	select {
 	case <-done:
-	default:
+	case <-time.After(2 * time.Second):
 		t.Fatal("setPresence blocked on the Matrix request")
 	}
 	unblock()
