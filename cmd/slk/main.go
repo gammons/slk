@@ -67,6 +67,18 @@ func main() {
 		return
 	}
 
+	// Scriptable CLI subcommands also run before debuglog.Init so they
+	// never truncate a running TUI's slk-debug.log when SLK_DEBUG is set.
+	if len(os.Args) > 1 && isCLISubcommand(os.Args[1]) {
+		if err := runCLISubcommand(os.Args[1], os.Args[2:]); err != nil {
+			if !errors.Is(err, errJSONReported) && !errors.Is(err, errCLIUsage) {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			}
+			os.Exit(cliExitCode(err))
+		}
+		return
+	}
+
 	// Debug log: when SLK_DEBUG is set, debuglog.Init opens
 	// slk-debug.log in cwd (truncating any prior session) and routes
 	// both the package-internal logger and the global stdlib log to
@@ -215,6 +227,10 @@ Usage:
   slk --dump-sections     Dump raw users.channelSections.list JSON (diagnostic)
   slk export [flags]      Export a channel's messages and threads to Markdown
                           (see 'slk export --help')
+  slk messages <cmd>      Send, edit, delete, react, unreact messages (--json)
+  slk conversations <cmd> List, unread, read, mark-read conversations (--json)
+  slk search <cmd>        Search people (incl. Slack Connect) and messages (--json)
+  slk workspace <cmd>     List workspaces or verify auth with whoami (--json)
   slk --matrix            Launch the TUI on a Matrix account instead of Slack
                           (logs in and verifies this device on first run)
   slk --matrix-logout     Log the Matrix device out and delete its local data
