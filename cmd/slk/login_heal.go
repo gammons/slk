@@ -86,10 +86,13 @@ func (h loginHealer) heal(ctx context.Context, tokens []slackclient.Token) []sla
 			continue
 		}
 		h.logf("login: %s: session expired (%v)", out[i].TeamName, err)
-		if h.renew(ctx, &out[i], out[i].Cookie) {
-			continue
+		switch h.renew(ctx, &out[i], out[i].Cookie) {
+		case renewRetry:
+			pending = append(pending, i)
+		case renewDone, renewStop:
+			// Renewed now, or stopped for this startup (the user declined
+			// replacing the account, or its identity could not be confirmed).
 		}
-		pending = append(pending, i)
 	}
 	if len(pending) == 0 {
 		return out
@@ -102,15 +105,15 @@ func (h loginHealer) heal(ctx context.Context, tokens []slackclient.Token) []sla
 		return out
 	}
 
-	renewed := make([]bool, len(pending))
+	settled := make([]bool, len(pending))
 	remaining := len(pending)
 	err := h.request(ctx, func(session browserbridge.Session) (bool, error) {
 		for j, idx := range pending {
-			if renewed[j] {
+			if settled[j] {
 				continue
 			}
-			if h.renewFromSession(ctx, &out[idx], session) {
-				renewed[j] = true
+			if h.renewFromSession(ctx, &out[idx], session) != renewRetry {
+				settled[j] = true
 				remaining--
 			}
 		}
@@ -122,13 +125,27 @@ func (h loginHealer) heal(ctx context.Context, tokens []slackclient.Token) []sla
 	return out
 }
 
+// renewOutcome says what a renewal attempt did to a workspace.
+type renewOutcome int
+
+const (
+	// renewRetry means another browser session or cookie may succeed.
+	renewRetry renewOutcome = iota
+	// renewDone means the token was renewed and saved.
+	renewDone
+	// renewStop means do not keep waiting for this workspace this startup:
+	// the user declined replacing the account, or its identity could not be
+	// confirmed non-interactively.
+	renewStop
+)
+
 // renewFromSession replaces old's credentials using what the extension read
 // from the browser: the workspace's xoxc token for old's team plus the fresh
 // d cookie. If the token map has no entry for this workspace (or the token is
 // refused), a fresh, different cookie still falls back to page-scrape minting
 // for older workspaces. The renewed token must be for the same team and keeps
 // old's source.
-func (h loginHealer) renewFromSession(ctx context.Context, old *slackclient.Token, session browserbridge.Session) bool {
+func (h loginHealer) renewFromSession(ctx context.Context, old *slackclient.Token, session browserbridge.Session) renewOutcome {
 	cookie := encodeCookie(session.Cookie)
 	if xoxc := session.Tokens[old.TeamID]; xoxc != "" {
 		tok, err := h.auth(xoxc, cookie)
@@ -137,44 +154,45 @@ func (h loginHealer) renewFromSession(ctx context.Context, old *slackclient.Toke
 			h.logf("login: %s: workspace token refused: %v", old.TeamName, err)
 		case tok.TeamID != old.TeamID:
 			h.logf("login: %s: session is for team %s, not %s", old.TeamName, tok.TeamID, old.TeamID)
-		case !h.sameAccount(*old, tok):
-			return false
 		default:
+			if outcome := h.sameAccount(*old, tok); outcome != renewDone {
+				return outcome
+			}
 			return h.adopt(old, tok, xoxc, cookie)
 		}
 	}
 	// A dead saved cookie was already tried; only a genuinely new cookie is
 	// worth a page-scrape mint.
-	if cookie != "" && cookie != encodeCookie(old.Cookie) && h.renew(ctx, old, cookie) {
-		return true
+	if cookie != "" && cookie != encodeCookie(old.Cookie) {
+		return h.renew(ctx, old, cookie)
 	}
-	return false
+	return renewRetry
 }
 
 // renew replaces old's credentials using a d cookie: mint a fresh xoxc for
 // the workspace and validate it. The renewed token must be for the same team,
 // and keeps old's source.
-func (h loginHealer) renew(ctx context.Context, old *slackclient.Token, cookie string) bool {
+func (h loginHealer) renew(ctx context.Context, old *slackclient.Token, cookie string) renewOutcome {
 	cookie = encodeCookie(cookie)
 	if cookie == "" || old.Domain == "" || h.mint == nil {
-		return false
+		return renewRetry
 	}
 	xoxc, err := h.mint(ctx, old.Domain, cookie)
 	if err != nil {
 		h.logf("login: %s: mint: %v", old.TeamName, err)
-		return false
+		return renewRetry
 	}
 	tok, err := h.auth(xoxc, cookie)
 	if err != nil {
 		h.logf("login: %s: renewed session refused: %v", old.TeamName, err)
-		return false
+		return renewRetry
 	}
 	if tok.TeamID != old.TeamID {
 		h.logf("login: %s: session is for team %s, not %s", old.TeamName, tok.TeamID, old.TeamID)
-		return false
+		return renewRetry
 	}
-	if !h.sameAccount(*old, tok) {
-		return false
+	if outcome := h.sameAccount(*old, tok); outcome != renewDone {
+		return outcome
 	}
 	return h.adopt(old, tok, xoxc, cookie)
 }
@@ -182,24 +200,29 @@ func (h loginHealer) renew(ctx context.Context, old *slackclient.Token, cookie s
 // sameAccount refuses a renewal for a different Slack user, so a browser
 // signed in as another member of the same workspace cannot silently replace
 // the saved account. If either side lacks an auth.test user ID, ask
-// explicitly; without an interactive confirmation, refuse.
-func (h loginHealer) sameAccount(old, renewed slackclient.Token) bool {
+// explicitly; without an interactive confirmation, refuse. A declined or
+// unconfirmable replacement stops retrying this workspace for this startup.
+func (h loginHealer) sameAccount(old, renewed slackclient.Token) renewOutcome {
 	if old.UserID != "" && renewed.UserID != "" {
 		if old.UserID == renewed.UserID {
-			return true
+			return renewDone
 		}
 		h.logf("login: %s: renewed session belongs to user %s, not %s; keeping the saved account", old.TeamName, renewed.UserID, old.UserID)
-		return false
+		return renewRetry
 	}
-	if h.confirmReplace != nil {
-		return h.confirmReplace(old, renewed)
+	if h.confirmReplace == nil {
+		h.logf("login: %s: cannot verify the renewed session belongs to the same user; keeping the saved account", old.TeamName)
+		return renewStop
 	}
-	h.logf("login: %s: cannot verify the renewed session belongs to the same user; keeping the saved account", old.TeamName)
-	return false
+	if h.confirmReplace(old, renewed) {
+		return renewDone
+	}
+	h.logf("login: %s: renewal declined; keeping the saved account", old.TeamName)
+	return renewStop
 }
 
 // adopt saves a validated renewed token in place, preserving old's source.
-func (h loginHealer) adopt(old *slackclient.Token, tok slackclient.Token, xoxc, cookie string) bool {
+func (h loginHealer) adopt(old *slackclient.Token, tok slackclient.Token, xoxc, cookie string) renewOutcome {
 	tok.AccessToken = xoxc
 	tok.Source = old.Source
 	tok.Cookie = cookie
@@ -208,7 +231,7 @@ func (h loginHealer) adopt(old *slackclient.Token, tok slackclient.Token, xoxc, 
 	}
 	h.logf("login: %s: session renewed", tok.TeamName)
 	*old = tok
-	return true
+	return renewDone
 }
 
 // healLoginTokens is the startup step, wired to the real browser bridge,

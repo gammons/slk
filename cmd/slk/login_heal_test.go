@@ -446,6 +446,89 @@ func TestHealConfirmsUnverifiedAccount(t *testing.T) {
 	})
 }
 
+func TestHealStopsWaitingWhenReplacementDeclined(t *testing.T) {
+	t.Run("last pending workspace", func(t *testing.T) {
+		var r healRec
+		request := func(accept func(browserbridge.Session) (bool, error)) error {
+			done, err := accept(browserbridge.Session{
+				Cookie: "xoxd-new",
+				Tokens: map[string]string{"T1": "xoxc-T1"},
+			})
+			if err != nil {
+				return err
+			}
+			if !done {
+				t.Error("declined replacement left the workspace pending")
+			}
+			return nil
+		}
+		h := newHealer(&r, map[string]error{"T1": errDead}, modernSlackMint, request, true)
+		old := loginTok("T1")
+		old.UserID = ""
+		prompts := 0
+		h.confirmReplace = func(slackclient.Token, slackclient.Token) bool {
+			prompts++
+			return false
+		}
+		out := h.heal(context.Background(), []slackclient.Token{old})
+		if prompts != 1 {
+			t.Errorf("prompts = %d, want 1", prompts)
+		}
+		if out[0] != old || len(r.saved) != 0 {
+			t.Errorf("declined replacement changed token: %+v saved=%+v", out[0], r.saved)
+		}
+	})
+
+	t.Run("does not ask again on another session", func(t *testing.T) {
+		var r healRec
+		request := func(accept func(browserbridge.Session) (bool, error)) error {
+			done, err := accept(browserbridge.Session{
+				Cookie: "xoxd-new",
+				Tokens: map[string]string{"T1": "xoxc-T1"},
+			})
+			if err != nil {
+				return err
+			}
+			if done {
+				t.Error("accepted before the remaining workspace renewed")
+			}
+			done, err = accept(browserbridge.Session{
+				Cookie: "xoxd-new",
+				Tokens: map[string]string{"T1": "xoxc-T1", "T2": "xoxc-T2"},
+			})
+			if err != nil {
+				return err
+			}
+			if !done {
+				t.Error("renewed workspace not settled")
+			}
+			return nil
+		}
+		h := newHealer(&r, map[string]error{"T1": errDead, "T2": errDead}, modernSlackMint, request, true)
+		t1 := loginTok("T1")
+		t1.UserID = ""
+		t2 := loginTok("T2")
+		prompts := 0
+		h.confirmReplace = func(old, _ slackclient.Token) bool {
+			prompts++
+			if old.TeamID != "T1" {
+				t.Errorf("prompted for %s, want T1", old.TeamID)
+			}
+			return false
+		}
+		out := h.heal(context.Background(), []slackclient.Token{t1, t2})
+		if prompts != 1 {
+			t.Errorf("prompts = %d, want 1", prompts)
+		}
+		if out[0] != t1 {
+			t.Errorf("declined token changed: %+v", out[0])
+		}
+		if out[1].AccessToken != "xoxc-T2" || out[1].UserID != "U-T2" {
+			t.Errorf("renewed token = %+v, want xoxc-T2 for U-T2", out[1])
+		}
+	})
+}
+
 func TestMintWorkspaceTokens(t *testing.T) {
 	cookie := "xoxd-a/b+c="
 	domains := []string{"other", "maruhub.enterprise", "bad"}

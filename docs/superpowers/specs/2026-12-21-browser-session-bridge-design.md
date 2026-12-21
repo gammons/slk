@@ -70,7 +70,9 @@ as a best-effort fallback for older workspaces.
   a container) with the browser on another machine, the user copies the
   generated extension directory to the browser machine and forwards port
   `38917` while signing in or renewing (`ssh -L 38917:127.0.0.1:38917`, or a
-  loopback port publish for a container).
+  loopback port publish for a container, combining both for a remote
+  container). A container keeps slk's data directory on a persistent volume
+  so the pairing secret survives restarts.
 - Extension triggers: `cookies.onChanged` for Slack's `d` cookie, Slack tab
   updates (`tabs.onUpdated` on completion or URL change), and the popup's
   "Send Slack session now". If slk is reachable but the session has the

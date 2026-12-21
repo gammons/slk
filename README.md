@@ -117,26 +117,32 @@ separate browser window, and no browser automation.
 
 #### Remote or container setup
 
-The bridge listens only on `127.0.0.1:38917`, and the extension connects to
-`127.0.0.1:38917` on the browser's machine. If the browser and slk are on
-different machines (or slk runs in a container):
+The bridge listens only on `127.0.0.1:38917` on the machine running `slk`, and
+the extension always connects to `127.0.0.1:38917` on the browser's machine.
+When those differ (an SSH server, or a container), set up both ends:
 
-1. Run `slk --browser-extension` on the slk host and copy the printed
-   `~/.local/share/slk/browser-extension/` directory to the browser machine;
-   load the extension there.
+1. Run `slk --browser-extension` on the slk host, copy the printed
+   `~/.local/share/slk/browser-extension/` directory to the browser machine,
+   and load the extension there. In a container, copy the directory out with
+   `docker cp` (or a bind mount). Keep slk's data directory
+   (`~/.local/share/slk`) on a persistent volume or mount; an ephemeral
+   container generates a new pairing code each time it starts.
 2. Paste the pairing code printed on the slk host into the extension popup.
-3. While signing in or renewing, forward the browser machine's
-   `127.0.0.1:38917` to the slk host's `127.0.0.1:38917`:
-   - **SSH:** `ssh -L 38917:127.0.0.1:38917 user@server` — keep the tunnel
-     open while running `slk`.
-   - **Container:** publish the port when starting it, e.g.
-     `-p 127.0.0.1:38917:38917`.
+3. Make the browser machine's `127.0.0.1:38917` reach the slk bridge while
+   signing in or renewing:
+   - **SSH:** from the browser machine, run
+     `ssh -L 38917:127.0.0.1:38917 user@server` and keep the tunnel open
+     while running `slk`.
+   - **Container on the browser's machine:** start the container with the
+     port published to loopback, e.g. `-p 127.0.0.1:38917:38917`.
+   - **Remote container:** publish the port on the server, then open the SSH
+     tunnel from the browser machine to the server.
 4. Run `slk --add-workspace --login` on the slk host. If it cannot open a
    browser over SSH, open `https://app.slack.com/` on the browser machine
    yourself.
 
-Without the copy and port forward, the extension has no bridge to reach and
-the flow times out.
+Without copying the extension and forwarding the port, the extension has no
+bridge to reach and the flow times out.
 
 When a token expires, slk first tries the saved `d` cookie silently — no
 browser needed. Modern Slack no longer embeds the `xoxc` token in the
