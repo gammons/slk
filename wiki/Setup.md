@@ -3,7 +3,8 @@
 slk reads your session directly from the **Slack desktop app** — no Slack App,
 no admin approval, no OAuth flow, and no tokens to copy. If you don't use the
 desktop app, the automated browser extension flow below works on a server, in
-a container, or over SSH too.
+a container, or over SSH too (copy the extension to the browser machine and
+forward the loopback port; see [Remote or container setup](#remote-or-container-setup)).
 
 ## 1. Sign in to the Slack desktop app
 
@@ -99,6 +100,29 @@ squatting on the port without the secret cannot make the extension send the
 session and cannot submit a session to slk. The listener exists only while
 slk is waiting for a session.
 
+#### Remote or container setup
+
+The bridge listens only on `127.0.0.1:38917` on the machine running `slk`, and
+the extension connects to `127.0.0.1:38917` on the browser's machine. When
+those differ (slk on a server over SSH, or in a container):
+
+1. Run `slk --browser-extension` on the slk host and copy its
+   `~/.local/share/slk/browser-extension/` directory to the browser machine;
+   load the extension there.
+2. Paste the pairing code printed on the slk host into the extension popup.
+3. While signing in or renewing, forward the browser machine's
+   `127.0.0.1:38917` to the slk host's `127.0.0.1:38917`:
+   - **SSH:** run `ssh -L 38917:127.0.0.1:38917 user@server` from the browser
+     machine and keep that tunnel open while running `slk`.
+   - **Container:** publish the port when starting it, e.g.
+     `docker run -p 127.0.0.1:38917:38917 ...`.
+4. Run `slk --add-workspace --login` on the slk host. If it cannot launch a
+   browser over SSH, open `https://app.slack.com/` on the browser machine
+   yourself.
+
+Without copying the extension and forwarding the port, the extension cannot
+reach the bridge and the flow times out.
+
 At startup slk checks browser-sourced tokens with `auth.test`. Only Slack's
 auth refusals count as signed out; network errors do not. An expired token is
 first tried from its saved `d` cookie, silently and without a browser; modern
@@ -106,7 +130,9 @@ Slack usually no longer embeds that token in the workspace page, so if the
 saved cookie does not renew it, slk asks once (on a terminal only) to open
 your browser. The extension supplies the fresh cookie and each workspace's
 token from `localConfig_v2`, and every signed-out workspace is renewed from
-it. A renewed token must be for the same team ID.
+it. A renewed token must be for the same team ID and Slack user ID, so signing
+the browser in as another member of the same workspace will not replace the
+saved account.
 
 The pairing secret and the browser extension files are as sensitive as the
 token files: the secret lets the extension trust slk's listener, and the

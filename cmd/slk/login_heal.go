@@ -24,14 +24,19 @@ import (
 // Every effect is injected, so the order of attempts is testable without a
 // browser, a listener, or Slack.
 type loginHealer struct {
-	// check validates a token (auth.test).
-	check func(slackclient.Token) error
+	// check validates a token (auth.test) and returns the authenticated
+	// user's Slack ID.
+	check func(slackclient.Token) (string, error)
 	// mint makes an xoxc from a d cookie.
 	mint minter
 	// auth validates a renewed pair and returns the token to save.
 	auth func(token, cookie string) (slackclient.Token, error)
 	// ask asks whether to open the browser to sign in again.
 	ask func(teamName string) bool
+	// confirmReplace asks before replacing a session whose user identity
+	// cannot be verified. nil refuses, so a non-interactive startup never
+	// swaps accounts silently.
+	confirmReplace func(old, renewed slackclient.Token) bool
 	// request opens Slack in the browser and feeds fresh sessions from the
 	// extension to accept until it reports done. nil when interactive
 	// renewal is unavailable.
@@ -63,7 +68,20 @@ func (h loginHealer) heal(ctx context.Context, tokens []slackclient.Token) []sla
 		if !out[i].SelfManaged() {
 			continue
 		}
-		err := h.check(out[i])
+		userID, err := h.check(out[i])
+		if err == nil {
+			// Backfill the user identity for tokens saved before it was
+			// recorded, so a later renewal can verify the account.
+			if out[i].UserID == "" && userID != "" {
+				out[i].UserID = userID
+				if h.save != nil {
+					if saveErr := h.save(out[i]); saveErr != nil {
+						h.logf("login: %s: saving user identity failed: %v", out[i].TeamName, saveErr)
+					}
+				}
+			}
+			continue
+		}
 		if !sessionDead(err) {
 			continue
 		}
@@ -119,6 +137,8 @@ func (h loginHealer) renewFromSession(ctx context.Context, old *slackclient.Toke
 			h.logf("login: %s: workspace token refused: %v", old.TeamName, err)
 		case tok.TeamID != old.TeamID:
 			h.logf("login: %s: session is for team %s, not %s", old.TeamName, tok.TeamID, old.TeamID)
+		case !h.sameAccount(*old, tok):
+			return false
 		default:
 			return h.adopt(old, tok, xoxc, cookie)
 		}
@@ -153,7 +173,29 @@ func (h loginHealer) renew(ctx context.Context, old *slackclient.Token, cookie s
 		h.logf("login: %s: session is for team %s, not %s", old.TeamName, tok.TeamID, old.TeamID)
 		return false
 	}
+	if !h.sameAccount(*old, tok) {
+		return false
+	}
 	return h.adopt(old, tok, xoxc, cookie)
+}
+
+// sameAccount refuses a renewal for a different Slack user, so a browser
+// signed in as another member of the same workspace cannot silently replace
+// the saved account. If either side lacks an auth.test user ID, ask
+// explicitly; without an interactive confirmation, refuse.
+func (h loginHealer) sameAccount(old, renewed slackclient.Token) bool {
+	if old.UserID != "" && renewed.UserID != "" {
+		if old.UserID == renewed.UserID {
+			return true
+		}
+		h.logf("login: %s: renewed session belongs to user %s, not %s; keeping the saved account", old.TeamName, renewed.UserID, old.UserID)
+		return false
+	}
+	if h.confirmReplace != nil {
+		return h.confirmReplace(old, renewed)
+	}
+	h.logf("login: %s: cannot verify the renewed session belongs to the same user; keeping the saved account", old.TeamName)
+	return false
 }
 
 // adopt saves a validated renewed token in place, preserving old's source.
@@ -183,8 +225,14 @@ func healLoginTokens(ctx context.Context, tokens []slackclient.Token, tokenStore
 		return tokens
 	}
 	h := loginHealer{
-		check: func(t slackclient.Token) error {
-			return slackclient.NewClient(t.AccessToken, t.Cookie).Connect(ctx)
+		check: func(t slackclient.Token) (string, error) {
+			cctx, cancel := context.WithTimeout(ctx, slackAuthTimeout)
+			defer cancel()
+			c := slackclient.NewClient(t.AccessToken, t.Cookie)
+			if err := c.Connect(cctx); err != nil {
+				return "", err
+			}
+			return c.UserID(), nil
 		},
 		mint: slackclient.MintToken,
 		auth: authBrowserSession,
@@ -192,6 +240,7 @@ func healLoginTokens(ctx context.Context, tokens []slackclient.Token, tokenStore
 		logf: log.Printf,
 	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
+		h.confirmReplace = askReplaceAccount
 		if cfg, err := browserbridge.Load(browserBridgeConfigPath()); err == nil {
 			h.ask = askSignInAgain
 			h.request = func(ctx context.Context, accept func(browserbridge.Session) (bool, error)) error {
@@ -200,6 +249,29 @@ func healLoginTokens(ctx context.Context, tokens []slackclient.Token, tokenStore
 		}
 	}
 	return h.heal(ctx, tokens)
+}
+
+// askReplaceAccount asks explicitly before a renewal whose Slack user cannot
+// be matched to the saved session. Defaults to no.
+func askReplaceAccount(old, renewed slackclient.Token) bool {
+	saved := old.UserID
+	if saved == "" {
+		saved = "unknown"
+	}
+	next := renewed.UserID
+	if next == "" {
+		next = "unknown"
+	}
+	yes := false
+	confirm := huh.NewConfirm().
+		Title(fmt.Sprintf("Replace the saved Slack session for %s (user %s) with the session for user %s?", old.TeamName, saved, next)).
+		Affirmative("Yes").
+		Negative("No").
+		Value(&yes)
+	if err := huh.NewForm(huh.NewGroup(confirm)).WithTheme(huh.ThemeFunc(huh.ThemeDracula)).Run(); err != nil {
+		return false
+	}
+	return yes
 }
 
 // askSignInAgain asks whether to open the user's browser for a fresh session;

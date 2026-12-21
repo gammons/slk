@@ -115,6 +115,29 @@ separate browser window, and no browser automation.
    says it is waiting for a workspace token, open a workspace in Slack, then
    click the extension icon and choose **Send Slack session now**.
 
+#### Remote or container setup
+
+The bridge listens only on `127.0.0.1:38917`, and the extension connects to
+`127.0.0.1:38917` on the browser's machine. If the browser and slk are on
+different machines (or slk runs in a container):
+
+1. Run `slk --browser-extension` on the slk host and copy the printed
+   `~/.local/share/slk/browser-extension/` directory to the browser machine;
+   load the extension there.
+2. Paste the pairing code printed on the slk host into the extension popup.
+3. While signing in or renewing, forward the browser machine's
+   `127.0.0.1:38917` to the slk host's `127.0.0.1:38917`:
+   - **SSH:** `ssh -L 38917:127.0.0.1:38917 user@server` — keep the tunnel
+     open while running `slk`.
+   - **Container:** publish the port when starting it, e.g.
+     `-p 127.0.0.1:38917:38917`.
+4. Run `slk --add-workspace --login` on the slk host. If it cannot open a
+   browser over SSH, open `https://app.slack.com/` on the browser machine
+   yourself.
+
+Without the copy and port forward, the extension has no bridge to reach and
+the flow times out.
+
 When a token expires, slk first tries the saved `d` cookie silently — no
 browser needed. Modern Slack no longer embeds the `xoxc` token in the
 workspace page, so that path often falls through to the extension: slk asks

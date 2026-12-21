@@ -317,11 +317,17 @@ func (b browserLogin) runCookie(st onboardingStyles, cookie string) error {
 	return nil
 }
 
+// slackAuthTimeout bounds one auth.test validation (startup session checks
+// and browser sign-in), matching MintToken's 15s request timeout.
+const slackAuthTimeout = 15 * time.Second
+
 // authBrowserSession checks the pair with auth.test, which also yields the
-// team ID, name and subdomain the token file needs.
+// team ID, name, subdomain and user ID the token file needs.
 func authBrowserSession(token, cookie string) (slackclient.Token, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), slackAuthTimeout)
+	defer cancel()
 	client := slackclient.NewClient(token, cookie)
-	if err := client.Connect(context.Background()); err != nil {
+	if err := client.Connect(ctx); err != nil {
 		return slackclient.Token{}, err
 	}
 	return slackclient.Token{
@@ -330,6 +336,7 @@ func authBrowserSession(token, cookie string) (slackclient.Token, error) {
 		Domain:      client.TeamSubdomain(),
 		TeamID:      client.TeamID(),
 		TeamName:    client.TeamName(),
+		UserID:      client.UserID(),
 	}, nil
 }
 

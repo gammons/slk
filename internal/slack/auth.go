@@ -18,6 +18,11 @@ type Token struct {
 	Domain      string `json:"domain"`       // workspace subdomain (to re-mint)
 	TeamID      string `json:"team_id"`
 	TeamName    string `json:"team_name"`
+	// UserID is the authenticated Slack user from auth.test. Browser-session
+	// renewal compares it so a browser signed in as another account cannot
+	// silently replace the saved one. Empty on tokens saved before this was
+	// recorded; a live check backfills it.
+	UserID string `json:"user_id,omitempty"`
 	// Source is TokenSourceBrowser for a token signed in from a pasted
 	// browser session, TokenSourceLogin for one from the browser extension
 	// (slk --add-workspace --login), and empty for one read from the Slack

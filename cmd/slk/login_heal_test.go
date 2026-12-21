@@ -11,13 +11,21 @@ import (
 	slackclient "github.com/gammons/slk/internal/slack"
 )
 
-// fakeAuth accepts "xoxc-<team>" and answers with that team.
+// fakeAuth accepts "xoxc-<team>" and answers with that team and a stable
+// user ID for it.
 func fakeAuth(token, cookie string) (slackclient.Token, error) {
 	if !strings.HasPrefix(token, "xoxc-") {
 		return slackclient.Token{}, errors.New("invalid_auth")
 	}
 	team := strings.TrimPrefix(token, "xoxc-")
-	return slackclient.Token{AccessToken: token, Cookie: cookie, TeamID: team, TeamName: "Team " + team, Domain: strings.ToLower(team)}, nil
+	return slackclient.Token{
+		AccessToken: token,
+		Cookie:      cookie,
+		TeamID:      team,
+		TeamName:    "Team " + team,
+		Domain:      strings.ToLower(team),
+		UserID:      "U-" + team,
+	}, nil
 }
 
 type healRec struct {
@@ -37,9 +45,12 @@ func newHealer(r *healRec, dead map[string]error, mint healMint, request func(ac
 		}
 	}
 	h := loginHealer{
-		check: func(t slackclient.Token) error {
+		check: func(t slackclient.Token) (string, error) {
 			r.checked = append(r.checked, t.TeamID)
-			return dead[t.TeamID]
+			if err := dead[t.TeamID]; err != nil {
+				return "", err
+			}
+			return t.UserID, nil
 		},
 		mint: minter(mint),
 		auth: fakeAuth,
@@ -62,7 +73,7 @@ func newHealer(r *healRec, dead map[string]error, mint healMint, request func(ac
 
 func loginTok(team string) slackclient.Token {
 	return slackclient.Token{AccessToken: "old", Cookie: "c-old", TeamID: team, TeamName: "Team " + team,
-		Domain: strings.ToLower(team), Source: slackclient.TokenSourceLogin}
+		Domain: strings.ToLower(team), UserID: "U-" + team, Source: slackclient.TokenSourceLogin}
 }
 
 var errDead = errors.New("auth test failed: invalid_auth")
@@ -94,6 +105,26 @@ func TestHealLeavesLiveAndForeignTokensAlone(t *testing.T) {
 	}
 	if r.requests+r.asks != 0 {
 		t.Errorf("live token must not ask for a browser session: %+v", r)
+	}
+}
+
+// A live token saved before UserID was recorded backfills it, so a later
+// renewal can verify the account.
+func TestHealBackfillsUserIDOnLiveSession(t *testing.T) {
+	var r healRec
+	h := newHealer(&r, nil, nil, nil, true)
+	h.check = func(slackclient.Token) (string, error) { return "U1", nil }
+	tok := loginTok("T1")
+	tok.UserID = ""
+	out := h.heal(context.Background(), []slackclient.Token{tok})
+	if out[0].UserID != "U1" || out[0].AccessToken != tok.AccessToken || out[0].Cookie != tok.Cookie {
+		t.Errorf("token = %+v, want unchanged credentials with UserID U1", out[0])
+	}
+	if r.saved["T1"].UserID != "U1" {
+		t.Errorf("saved = %+v, want UserID U1 backfilled", r.saved)
+	}
+	if r.asks+r.requests != 0 {
+		t.Errorf("backfill must not ask for a browser: %+v", r)
 	}
 }
 
@@ -314,6 +345,107 @@ func TestHealRefusesExtensionTokenForOtherTeam(t *testing.T) {
 	}
 }
 
+func TestHealRefusesRenewalForDifferentUser(t *testing.T) {
+	t.Run("saved cookie", func(t *testing.T) {
+		var r healRec
+		h := newHealer(&r, map[string]error{"T1": errDead}, nil, nil, true)
+		h.auth = func(token, cookie string) (slackclient.Token, error) {
+			return slackclient.Token{
+				AccessToken: token, Cookie: cookie, TeamID: "T1", TeamName: "Team T1",
+				Domain: "t1", UserID: "U-OTHER",
+			}, nil
+		}
+		h.confirmReplace = func(slackclient.Token, slackclient.Token) bool {
+			t.Error("a known user mismatch must not prompt")
+			return true
+		}
+		out := h.heal(context.Background(), []slackclient.Token{loginTok("T1")})
+		if out[0] != loginTok("T1") || len(r.saved) != 0 {
+			t.Errorf("other user's session accepted: %+v saved=%+v", out[0], r.saved)
+		}
+	})
+
+	t.Run("extension token", func(t *testing.T) {
+		var r healRec
+		request := func(accept func(browserbridge.Session) (bool, error)) error {
+			done, err := accept(browserbridge.Session{
+				Cookie: "xoxd-new",
+				Tokens: map[string]string{"T1": "xoxc-T1"},
+			})
+			if err != nil {
+				return err
+			}
+			if done {
+				t.Error("another user's extension session accepted")
+			}
+			return nil
+		}
+		h := newHealer(&r, map[string]error{"T1": errDead}, modernSlackMint, request, true)
+		h.auth = func(token, cookie string) (slackclient.Token, error) {
+			return slackclient.Token{
+				AccessToken: token, Cookie: cookie, TeamID: "T1", TeamName: "Team T1",
+				Domain: "t1", UserID: "U-OTHER",
+			}, nil
+		}
+		h.confirmReplace = func(slackclient.Token, slackclient.Token) bool {
+			t.Error("a known user mismatch must not prompt")
+			return true
+		}
+		out := h.heal(context.Background(), []slackclient.Token{loginTok("T1")})
+		if out[0] != loginTok("T1") || len(r.saved) != 0 {
+			t.Errorf("other user's extension session accepted: %+v saved=%+v", out[0], r.saved)
+		}
+	})
+}
+
+// A saved session with no recorded user ID is only replaced after an
+// explicit confirmation; non-interactive startup leaves it alone.
+func TestHealConfirmsUnverifiedAccount(t *testing.T) {
+	t.Run("confirmed", func(t *testing.T) {
+		var r healRec
+		h := newHealer(&r, map[string]error{"T1": errDead}, nil, nil, true)
+		old := loginTok("T1")
+		old.UserID = ""
+		var gotOld, gotNew string
+		h.confirmReplace = func(o, n slackclient.Token) bool {
+			gotOld, gotNew = o.UserID, n.UserID
+			return true
+		}
+		out := h.heal(context.Background(), []slackclient.Token{old})
+		if gotOld != "" || gotNew != "U-T1" {
+			t.Errorf("confirm identities = %q -> %q, want empty -> U-T1", gotOld, gotNew)
+		}
+		if out[0].AccessToken != "xoxc-T1" || out[0].UserID != "U-T1" || r.saved["T1"].UserID != "U-T1" {
+			t.Errorf("confirmed replacement = %+v saved=%+v", out[0], r.saved)
+		}
+	})
+
+	t.Run("declined", func(t *testing.T) {
+		var r healRec
+		h := newHealer(&r, map[string]error{"T1": errDead}, nil, nil, true)
+		var old, want slackclient.Token
+		want = loginTok("T1")
+		old = want
+		old.UserID = ""
+		h.confirmReplace = func(slackclient.Token, slackclient.Token) bool { return false }
+		out := h.heal(context.Background(), []slackclient.Token{old})
+		if out[0] != old || len(r.saved) != 0 {
+			t.Errorf("declined replacement changed token: %+v saved=%+v", out[0], r.saved)
+		}
+	})
+
+	t.Run("non-interactive", func(t *testing.T) {
+		var r healRec
+		h := newHealer(&r, map[string]error{"T1": errDead}, nil, nil, true)
+		old := loginTok("T1")
+		old.UserID = ""
+		out := h.heal(context.Background(), []slackclient.Token{old})
+		if out[0] != old || len(r.saved) != 0 {
+			t.Errorf("unverified replacement without confirmation: %+v saved=%+v", out[0], r.saved)
+		}
+	})
+}
+
 func TestMintWorkspaceTokens(t *testing.T) {
 	cookie := "xoxd-a/b+c="
 	domains := []string{"other", "maruhub.enterprise", "bad"}
@@ -451,7 +583,7 @@ func TestLoginFlowAcceptsExtensionTokens(t *testing.T) {
 	if gotCfg.Port != 1234 || len(saved) != 1 {
 		t.Fatalf("cfg=%+v saved=%+v", gotCfg, saved)
 	}
-	if saved[0].TeamID != "ACME" || saved[0].AccessToken != "xoxc-ACME" || saved[0].Source != slackclient.TokenSourceLogin || saved[0].Cookie != "xoxd-live%2F" {
+	if saved[0].TeamID != "ACME" || saved[0].AccessToken != "xoxc-ACME" || saved[0].Source != slackclient.TokenSourceLogin || saved[0].Cookie != "xoxd-live%2F" || saved[0].UserID != "U-ACME" {
 		t.Errorf("saved = %+v", saved[0])
 	}
 	if authCalls != 3 {

@@ -66,6 +66,11 @@ as a best-effort fallback for older workspaces.
 - A local process without the secret cannot make the extension send the
   session, and cannot feed slk a session. The listener only exists during a
   login/renewal wait.
+- The listener is loopback-only on the slk host. For a remote slk host (SSH or
+  a container) with the browser on another machine, the user copies the
+  generated extension directory to the browser machine and forwards port
+  `38917` while signing in or renewing (`ssh -L 38917:127.0.0.1:38917`, or a
+  loopback port publish for a container).
 - Extension triggers: `cookies.onChanged` for Slack's `d` cookie, Slack tab
   updates (`tabs.onUpdated` on completion or URL change), and the popup's
   "Send Slack session now". If slk is reachable but the session has the
@@ -103,8 +108,13 @@ points at cURL/`xoxc` or the browser extension.
    extension. Each expired workspace is renewed from the session's token for
    its team ID plus the session cookie (or, for older workspaces, from a
    genuinely new cookie through `MintToken`). A renewed token must match the
-   old team ID and keeps its source. Stale or token-less pushes leave the flow
-   waiting; nothing renewed is left unchanged.
+   old team ID and user ID (from `auth.test`) and keeps its source; a saved
+   token without a recorded user ID requires explicit confirmation before a
+   renewal replaces it. Stale or token-less pushes leave the flow waiting;
+   nothing renewed is left unchanged.
+4. Each session check is bounded by a context deadline on `auth.test` (15s),
+   so a proxy that accepts the connection and never answers cannot stall
+   startup.
 
 ## Non-goals
 

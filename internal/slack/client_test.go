@@ -138,6 +138,7 @@ func TestSendMessage_EmptyTextSendsNoBlocks(t *testing.T) {
 // Function fields allow tests to override default behavior.
 type mockSlackAPI struct {
 	authTestFn                      func() (*slack.AuthTestResponse, error)
+	authTestContextFn               func(ctx context.Context) (*slack.AuthTestResponse, error)
 	getConversationHistoryFn        func(params *slack.GetConversationHistoryParameters) (*slack.GetConversationHistoryResponse, error)
 	getConversationRepliesFn        func(params *slack.GetConversationRepliesParameters) ([]slack.Message, bool, string, error)
 	getEmojiFn                      func() (map[string]string, error)
@@ -229,7 +230,10 @@ func (m *mockSlackAPI) RemoveReaction(name string, item slack.ItemRef) error {
 	return nil
 }
 
-func (m *mockSlackAPI) AuthTest() (*slack.AuthTestResponse, error) {
+func (m *mockSlackAPI) AuthTestContext(ctx context.Context) (*slack.AuthTestResponse, error) {
+	if m.authTestContextFn != nil {
+		return m.authTestContextFn(ctx)
+	}
 	if m.authTestFn != nil {
 		return m.authTestFn()
 	}
@@ -1023,6 +1027,25 @@ func TestConnect_FallsBackWhenAuthTestURLIsEmpty(t *testing.T) {
 	want := "https://slack.com/api/"
 	if c.apiBaseURL != want {
 		t.Errorf("apiBaseURL = %q, want %q", c.apiBaseURL, want)
+	}
+}
+
+func TestConnect_UsesAuthTestContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	called := false
+	c := &Client{api: &mockSlackAPI{
+		authTestContextFn: func(got context.Context) (*slack.AuthTestResponse, error) {
+			called = true
+			return nil, got.Err()
+		},
+	}}
+	err := c.Connect(ctx)
+	if !called {
+		t.Fatal("Connect did not call AuthTestContext")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Connect error = %v, want context.Canceled", err)
 	}
 }
 
@@ -2349,7 +2372,7 @@ func TestNewClient_UsesBrowserTransport(t *testing.T) {
 	}
 
 	// Sanity check: a real call goes through and reaches the server.
-	if _, err := c.api.AuthTest(); err != nil {
+	if _, err := c.api.AuthTestContext(context.Background()); err != nil {
 		t.Fatalf("AuthTest: %v", err)
 	}
 	if gotHeaders == nil {
