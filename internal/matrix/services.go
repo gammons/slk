@@ -4,7 +4,9 @@ package matrix
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -48,10 +50,11 @@ func (b *Backend) Services() core.Services {
 			SearchRemote:     b.pendingInvites,
 		}),
 		Message: core.NewMessageService(core.MessageServiceFuncs{
-			Send:    b.sendMessage,
-			Edit:    b.editMessage,
-			Delete:  b.deleteMessage,
-			Forward: b.forwardMessage,
+			Send:      b.sendMessage,
+			Edit:      b.editMessage,
+			Delete:    b.deleteMessage,
+			Forward:   b.forwardMessage,
+			Permalink: b.permalink,
 		}),
 		Thread: core.NewThreadService(core.ThreadServiceFuncs{
 			Fetch:     b.fetchThread,
@@ -68,6 +71,9 @@ func (b *Backend) Services() core.Services {
 			SearchChannel: b.searchChannel,
 		}),
 		File: core.NewFileService(b.upload, b.download),
+		Profile: core.NewProfileService(core.ProfileServiceFuncs{
+			Profile: b.profile,
+		}),
 	}
 }
 
@@ -512,6 +518,106 @@ func (b *Backend) sendTyping(channelID string) {
 
 // openConversation opens (or creates) an encrypted DM with userIDs.
 // Several users get an encrypted group DM.
+func (b *Backend) profile(ctx context.Context, teamID, userID string) (core.UserProfile, error) {
+	p := core.UserProfile{
+		UserID:      userID,
+		TeamID:      teamID,
+		DisplayName: b.displayName(id.UserID(userID)),
+	}
+	if strings.HasPrefix(userID, "@") {
+		if i := strings.IndexByte(userID, ':'); i > 1 {
+			p.Handle = userID[1:i]
+		} else {
+			p.Handle = strings.TrimPrefix(userID, "@")
+		}
+	} else {
+		p.Handle = userID
+	}
+	if p.DisplayName == "" {
+		p.DisplayName = p.Handle
+	}
+	b.emitProfileStatus(ctx, userID)
+	return p, nil
+}
+
+// emitProfileStatus fetches Matrix custom status (MSC profile field /
+// presence status_msg) for userID and publishes it so the profile dialog
+// shows it. A successful "no status" result clears a previously shown
+// status; fetch errors leave the old value alone.
+func (b *Backend) emitProfileStatus(ctx context.Context, userID string) {
+	if b.cli == nil || b.cli.Client == nil || !strings.HasPrefix(userID, "@") {
+		return
+	}
+	mxID := id.UserID(userID)
+	var text, emojiShortcode string
+	profileEmpty, profileOK := false, false
+
+	// MSC4426-style profile field used by this client.
+	var statusField struct {
+		Text  string `json:"text"`
+		Emoji string `json:"emoji"`
+	}
+	err := b.cli.Client.GetProfileField(ctx, mxID, "m.status", &statusField)
+	if err == nil {
+		profileOK = true
+		text = strings.TrimSpace(statusField.Text)
+		emojiShortcode = statusEmojiShortcode(statusField.Emoji)
+		profileEmpty = text == "" && emojiShortcode == ""
+	} else if isHTTPNotFound(err) {
+		profileOK = true
+		profileEmpty = true
+	}
+
+	if text != "" || emojiShortcode != "" {
+		b.emit(ui.UserStatusChangeMsg{UserID: userID, Emoji: emojiShortcode, Text: text})
+		return
+	}
+
+	presence, pErr := b.cli.Client.GetPresence(ctx, mxID)
+	if pErr == nil {
+		presenceText := strings.TrimSpace(presence.StatusMsg)
+		if presenceText != "" {
+			b.emit(ui.UserStatusChangeMsg{UserID: userID, Text: presenceText})
+			return
+		}
+		if profileOK && profileEmpty {
+			b.emit(ui.UserStatusChangeMsg{UserID: userID})
+		}
+		return
+	}
+	if isHTTPNotFound(pErr) {
+		if profileOK && profileEmpty {
+			b.emit(ui.UserStatusChangeMsg{UserID: userID})
+		}
+		return
+	}
+	// Neither source gave a usable result; keep the old value.
+}
+
+func statusEmojiShortcode(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	if strings.HasPrefix(v, ":") && strings.HasSuffix(v, ":") {
+		return v
+	}
+	// Glyph -> shortcode name.
+	name := reactionName(v)
+	if name != "" && name != v {
+		return ":" + name + ":"
+	}
+	return ""
+}
+
+func isHTTPNotFound(err error) bool {
+	var httpErr mautrix.HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.IsStatus(404)
+	}
+	return false
+}
+
 func (b *Backend) openConversation(userIDs []string, requestID uint64) core.Cmd {
 	return func() core.Msg {
 		ctx := b.ctx()
@@ -563,6 +669,21 @@ func (b *Backend) openConversation(userIDs []string, requestID uint64) core.Cmd 
 		}
 		return ui.NewMessageOpenedMsg{ChannelID: string(resp.RoomID), UserIDs: userIDs, RequestID: requestID}
 	}
+}
+
+func (b *Backend) permalink(ctx context.Context, channelID ids.ChannelID, ts ids.MessageTS, _ ids.ThreadTS) (string, error) {
+	roomID := id.RoomID(string(channelID))
+	if roomID == "" || ts == "" {
+		return "", nil
+	}
+	evt, err := b.eventForTS(ctx, roomID, string(ts))
+	if err != nil {
+		return "", err
+	}
+	if evt == nil || evt.ID == "" {
+		return "", nil
+	}
+	return "https://matrix.to/#/" + url.PathEscape(roomID.String()) + "/" + url.PathEscape(evt.ID.String()), nil
 }
 
 func (b *Backend) forwardMessage(ctx context.Context, _ string, sourceChannelID ids.ChannelID, ts ids.MessageTS, _ ids.ThreadTS, destinationChannelID ids.ChannelID) (core.ForwardResult, error) {

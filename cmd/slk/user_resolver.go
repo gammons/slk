@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -241,13 +242,58 @@ func (r *userResolver) Request(userID string) {
 	r.pendingMu.Unlock()
 }
 
+// userResolverAttempts is how many times a failed users.info lookup is
+// tried. A live message from a user the cache has never seen is shown
+// with the raw U… until the lookup lands; one transient failure used to
+// leave it that way for the rest of the session.
+const userResolverAttempts = 3
+
+// userResolverRetryBase is the first retry delay; it doubles per attempt.
+const userResolverRetryBase = 2 * time.Second
+
+// userResolveRetrySleep waits out a retry delay. A test can replace it.
+var userResolveRetrySleep = func(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
 // resolveOne resolves a single user through the Web API users.info
 // path: the pre-batch behaviour, now the fallback for ids edge did
 // not return, for a failed edge call, and for workspaces whose edge
 // is degraded. Callers run it on its own goroutine.
 func (r *userResolver) resolveOne(userID string) {
 	defer r.inflight.Delete(userID)
-	r.resolveOneContext(context.Background(), userID)
+	ctx := context.Background()
+	for attempt := 1; ; attempt++ {
+		err := r.resolveOneContext(ctx, userID)
+		if err == nil || attempt >= userResolverAttempts || !retryableUserResolveError(err) {
+			return
+		}
+		// A rate limit says how long to wait; other transport failures
+		// get a short backoff.
+		if waited, werr := slackclient.WaitOutRateLimit(ctx, err); waited {
+			if werr != nil {
+				return
+			}
+			continue
+		}
+		if !userResolveRetrySleep(ctx, userResolverRetryBase<<(attempt-1)) {
+			return
+		}
+	}
+}
+
+// retryableUserResolveError says whether another users.info try can
+// help. Slack answering {"ok":false,...} is final (the user is unknown,
+// not visible to this token, and so on); a transport failure or a rate
+// limit is not.
+func retryableUserResolveError(err error) bool {
+	var api *slackclient.APIError
+	return !errors.As(err, &api)
 }
 
 // resolveOneContext is the synchronous, context-bounded variant of resolveOne.
@@ -257,20 +303,22 @@ func (r *userResolver) resolveOne(userID string) {
 // workspace conversation slices. Cancellation also bounds the semaphore wait.
 // This direct path does not own a Request inflight slot; background callers
 // release their own claim in resolveOne rather than clearing a racing request.
-func (r *userResolver) resolveOneContext(ctx context.Context, userID string) {
+// The returned error is nil once the profile is applied; callers that do not
+// retry can ignore it.
+func (r *userResolver) resolveOneContext(ctx context.Context, userID string) error {
 	if r.sem != nil {
 		select {
 		case r.sem <- struct{}{}:
 			defer func() { <-r.sem }()
 		case <-ctx.Done():
-			return
+			return ctx.Err()
 		}
 	}
 	u, err := r.client.GetUserProfileContext(ctx, userID)
 	if err != nil {
 		debuglog.Cache("userResolver: GetUserProfile team=%s user=%s err=%v",
 			r.teamID, userID, err)
-		return
+		return err
 	}
 	name := u.Profile.DisplayName
 	if name == "" {
@@ -339,6 +387,7 @@ func (r *userResolver) resolveOneContext(ctx context.Context, userID string) {
 	if isExternal && r.send != nil {
 		r.send(ui.UserExternalMsg{TeamID: r.teamID, UserID: userID, IsExternal: true})
 	}
+	return nil
 }
 
 // wantsAvatarBackfill reports whether userID is a human user users.info
