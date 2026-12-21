@@ -44,6 +44,7 @@ func (b *Backend) Services() core.Services {
 			ReadCache:        b.readCache,
 			MarkRead:         b.markRead,
 			Lookup:           b.lookup,
+			SetStarred:       b.setStarred,
 			Join:             b.join,
 			RecordVisit:      b.recordVisit,
 			OpenConversation: b.openConversation,
@@ -684,6 +685,22 @@ func (b *Backend) permalink(ctx context.Context, channelID ids.ChannelID, ts ids
 		return "", nil
 	}
 	return "https://matrix.to/#/" + url.PathEscape(roomID.String()) + "/" + url.PathEscape(evt.ID.String()), nil
+}
+
+// setStarred implements the channel star port with Matrix room tags.
+// The UI stamps the sequence number on the returned message.
+func (b *Backend) setStarred(teamID ids.TeamID, channelID ids.ChannelID, starred bool) core.Cmd {
+	roomID := id.RoomID(string(channelID))
+	tid, cid := string(teamID), string(channelID)
+	return func() core.Msg {
+		err := b.setStarredRoom(b.ctx(), roomID, starred)
+		return ui.ChannelStarSetMsg{
+			TeamID:    tid,
+			ChannelID: cid,
+			Starred:   starred,
+			Err:       err,
+		}
+	}
 }
 
 func (b *Backend) forwardMessage(ctx context.Context, _ string, sourceChannelID ids.ChannelID, ts ids.MessageTS, _ ids.ThreadTS, destinationChannelID ids.ChannelID) (core.ForwardResult, error) {
