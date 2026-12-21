@@ -145,6 +145,7 @@ func runMatrix() error {
 	b.RecentEmojiPath = filepath.Join(matrixDataDir(), "recent-emoji.json")
 	if cfg.Notifications.Enabled {
 		b.Notifier = notify.New(true, cfg.Notifications.NotifyCommand)
+		b.NotifyActiveRoom = cfg.Notifications.OnActiveChannel
 	}
 
 	// Login and verification prompt on the plain terminal, so they run
@@ -164,6 +165,10 @@ func runMatrix() error {
 	}
 	if err := matrixVerify(ctx, b, p, password); err != nil {
 		return err
+	}
+	// After login/verify so a first-login session has credentials.
+	if cfg.Notifications.Enabled {
+		b.EnableNotifications(ctx)
 	}
 
 	styles.LoadCustomThemes(os.DirFS(filepath.Join(xdgConfig(), "themes")))
