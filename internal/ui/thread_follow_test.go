@@ -127,11 +127,25 @@ func (b *threadsBackend) service() core.ThreadService {
 	})
 }
 
-// settle runs cmd and whatever its messages lead to.
+// settle runs cmd and whatever its messages lead to, apart from timers
+// such as the one that takes a toast down.
 func settle(a *App, cmd tea.Cmd) {
-	for _, msg := range drainCmd(cmd) {
+	if cmd == nil {
+		return
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	select {
+	case msg := <-done:
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range batch {
+				settle(a, c)
+			}
+			return
+		}
 		_, next := a.Update(msg)
 		settle(a, next)
+	case <-time.After(250 * time.Millisecond):
 	}
 }
 
@@ -153,7 +167,6 @@ func TestUnfollowKey_InsideAnOpenThread(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			a := newTestApp(t, withWindowSize(160, 40), withActiveChannel("C1"), withActiveTeam("T1"),
 				withMessages(messages.MessageItem{TS: "1.0", ThreadTS: "1.0", ReplyCount: 1, Text: "parent"}))
 			a.threadsDirtyDebounce = time.Millisecond
