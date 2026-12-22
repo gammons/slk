@@ -3,6 +3,7 @@ package sidebar
 import (
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -1212,6 +1213,17 @@ func (m *Model) SetStartCollapsed(on bool) {
 		return
 	}
 	m.startCollapsed = on
+	m.rebuildNavPreserveCursor()
+	m.cacheValid = false
+	m.dirty()
+}
+
+// SetCollapsedSections restores toggles from an earlier session, keyed as
+// ToggleCollapse keys them. Both modes get all of them: a Slack section ID
+// is never also a config section's name.
+func (m *Model) SetCollapsedSections(collapsed map[string]bool) {
+	m.collapseByID = maps.Clone(collapsed)
+	m.collapsed = maps.Clone(collapsed)
 	m.rebuildNavPreserveCursor()
 	m.cacheValid = false
 	m.dirty()

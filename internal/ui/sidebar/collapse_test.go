@@ -330,3 +330,26 @@ func TestShowUnreadInCollapsed_CursorFallsBackToHeader(t *testing.T) {
 		t.Errorf("cursor should fall back to the Channels header, got name=%q ok=%v", name, ok)
 	}
 }
+
+// The saved state is a header the user toggled, so it wins over where
+// config says a section starts, in either section mode.
+func TestSetCollapsedSections_WinsOverTheStartingState(t *testing.T) {
+	t.Run("config sections", func(t *testing.T) {
+		m := New([]ChannelItem{{ID: "C1", Name: "general", Type: "channel"}})
+		m.SetCollapsedSections(map[string]bool{"Channels": false})
+		if m.IsCollapsed("Channels") {
+			t.Error("Channels is collapsed, want it expanded as saved")
+		}
+	})
+	t.Run("Slack sections", func(t *testing.T) {
+		m := New([]ChannelItem{{ID: "C1", Name: "general", Type: "channel", Section: "L1"}})
+		m.SetSectionsProvider(&fakeProvider{ready: true, sections: []SectionMeta{{ID: "L1", Name: "Alerts", Type: "standard"}}})
+		m.SetCollapsedSections(map[string]bool{"L1": true})
+		if !m.IsCollapsed("L1") {
+			t.Error("L1 is expanded, want it collapsed as saved")
+		}
+		if view := m.View(20, 30); strings.Contains(view, "general") {
+			t.Errorf("collapsed section still draws its channel:\n%s", view)
+		}
+	})
+}

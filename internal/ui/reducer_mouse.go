@@ -411,7 +411,7 @@ func reduceMouseClick(a *App, m tea.MouseClickMsg) tea.Cmd {
 		// Section header: expand or collapse it in place, matching the
 		// Enter behaviour. Returns false when the selected row is not
 		// a header.
-		if a.sidebar.ToggleCollapseSelected() {
+		if a.toggleSelectedSection() {
 			return nil
 		}
 		return nil
