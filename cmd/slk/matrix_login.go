@@ -64,8 +64,9 @@ func (p *matrixPrompter) yes(prompt string, def bool) (bool, error) {
 }
 
 // matrixLogin runs the interactive login: through the browser (OAuth device
-// code) when the homeserver offers it, otherwise with a password. The
-// password is returned for verify, empty after a browser login.
+// code) when the homeserver offers it, otherwise with a password, which is
+// also the fallback when the browser login cannot start. The password is
+// returned for verify, empty after a browser login.
 func matrixLogin(ctx context.Context, b *matrix.Backend, p *matrixPrompter) (password string, err error) {
 	fmt.Println("Log in to Matrix.")
 	raw, err := p.line("User ID (e.g. @you:example.com)", "")
@@ -90,7 +91,16 @@ func matrixLogin(ctx context.Context, b *matrix.Backend, p *matrixPrompter) (pas
 	}
 	switch {
 	case methods.OAuthDeviceCode:
-		return "", matrixDeviceLogin(ctx, b, hsURL, userID)
+		d, err := b.StartDeviceLogin(ctx, hsURL, userID)
+		if err == nil {
+			return "", matrixDeviceLogin(ctx, b, d)
+		}
+		// Some servers advertise the device code flow but refuse to register
+		// a client that only uses it (Tuwunel answers 422).
+		if !methods.Password {
+			return "", err
+		}
+		fmt.Printf("Browser login is not available (%v).\nLogging in with your password instead.\n", err)
 	case methods.Password:
 	case methods.OAuth || methods.SSO:
 		return "", errors.New("this homeserver only offers browser login without a device code (SSO), which slk does not support yet")
@@ -108,13 +118,9 @@ func matrixLogin(ctx context.Context, b *matrix.Backend, p *matrixPrompter) (pas
 	return password, nil
 }
 
-// matrixDeviceLogin logs in through the homeserver's authorization server:
-// the user approves the login in any browser, on any device.
-func matrixDeviceLogin(ctx context.Context, b *matrix.Backend, hsURL string, userID id.UserID) error {
-	d, err := b.StartDeviceLogin(ctx, hsURL, userID)
-	if err != nil {
-		return err
-	}
+// matrixDeviceLogin finishes a login started through the homeserver's
+// authorization server: the user approves it in any browser, on any device.
+func matrixDeviceLogin(ctx context.Context, b *matrix.Backend, d *matrix.DeviceLogin) error {
 	fmt.Println()
 	fmt.Println("Approve this login in a browser (on any device):")
 	fmt.Println()
