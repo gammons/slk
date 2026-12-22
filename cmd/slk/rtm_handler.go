@@ -87,6 +87,12 @@ type rtmEventHandler struct {
 	// Initialized at construction with window = 30 * time.Second.
 	backfillGate dedupeGate
 
+	// counts, recheckDelay and recheck drive the client.counts re-read
+	// after a delete (delete_unread.go). A nil counts disables it.
+	counts       reconnectClient
+	recheckDelay time.Duration
+	recheck      unreadRecheck
+
 	// refreshChannel reloads one channel from the server through the
 	// same path a channel switch uses, and pushes the result into the
 	// UI. The reconnect handler calls it for the channel on screen and
@@ -427,6 +433,7 @@ func (h *rtmEventHandler) OnMessage(channelID, userID, ts, text, threadTS, subty
 	// see it, so it must not draw them to the channel either.
 	shouldMarkChannel := channelEligible && !isSelfMessage && !changed && !hidden && !core.IsSystemNoticeSubtype(subtype)
 	if h.db != nil && shouldMarkChannel {
+		h.recheck.superseded(channelID)
 		if err := h.db.UpdateChannelReadState(channelID, "", true); err != nil {
 			log.Printf("Warning: failed to set has_unread for %s: %v", channelID, err)
 		}
@@ -694,6 +701,7 @@ func (h *rtmEventHandler) OnMessageDeleted(channelID, ts string) {
 	if err := h.db.DeleteMessage(channelID, ts); err != nil {
 		log.Printf("Warning: failed to soft-delete cached message %s/%s: %v", channelID, ts, err)
 	}
+	h.recheckUnread(channelID)
 	if h.isActive != nil && !h.isActive() {
 		// Inactive workspace — nothing to update in the UI.
 		return

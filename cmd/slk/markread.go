@@ -207,6 +207,7 @@ func (h *rtmEventHandler) OnChannelMarked(channelID, ts string, unreadCount, men
 	// original spec hardcoded false here, which meant a remote
 	// mark-unread (via another client) silently cleared slk's dot.
 	hasUnread := unreadCount > 0
+	h.recheck.superseded(channelID)
 	// Persist regardless of active workspace so the cache stays
 	// authoritative across workspace switches.
 	if err := h.db.UpdateChannelReadState(channelID, ts, hasUnread); err != nil {
