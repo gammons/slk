@@ -10,7 +10,6 @@ import (
 	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/core"
 	slackclient "github.com/gammons/slk/internal/slack"
-	"github.com/gammons/slk/internal/slack/edge"
 	"github.com/gammons/slk/internal/ui"
 )
 
@@ -83,10 +82,13 @@ func TestActivityClosures_RequestUnknownNames(t *testing.T) {
 				t.Fatal(err)
 			}
 			client := newTestClient(t, srv.Server)
-			batcher := &fakeBatcher{res: []edge.User{
-				edgeUserRecord("UNEW", "new", "New", "", "T1", 1, false),
-				edgeUserRecord("UMENTIONED", "mentioned", "Mentioned", "", "T1", 1, false),
-			}}
+			// Answer only what is asked for: the watch counts one event per
+			// wanted name, and a record past that would still be written
+			// after the test closed its database.
+			batcher := &fakeBatcher{}
+			for id := range c.want {
+				batcher.res = append(batcher.res, edgeUserRecord(id, id, "Name of "+id, "", "T1", 1, false))
+			}
 			watch := newResolvedWatch(len(c.want), nil)
 			router := newWorkspaceRouter()
 			router.Add(&WorkspaceContext{
