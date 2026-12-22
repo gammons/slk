@@ -1,0 +1,189 @@
+// internal/ui/thread_follow_test.go
+//
+// Following and unfollowing a thread: the M key, :unfollow and :follow,
+// which thread each view names, and what the result does to the screen.
+package ui
+
+import (
+	"errors"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/ids"
+	"github.com/gammons/slk/internal/ui/messages"
+)
+
+type followCall struct {
+	channelID, threadTS string
+	follow              bool
+}
+
+// followApp returns an App on T1/C1 that records the follow changes it
+// asks for and answers each with err.
+func followApp(t *testing.T, err error, opts ...testOpt) (*App, *[]followCall) {
+	t.Helper()
+	opts = append([]testOpt{withActiveChannel("C1"), withActiveTeam("T1")}, opts...)
+	a := newTestApp(t, opts...)
+	calls := &[]followCall{}
+	a.SetThreadService(core.NewThreadService(core.ThreadServiceFuncs{
+		SetFollowed: func(ch ids.ChannelID, ts ids.ThreadTS, follow bool) core.Cmd {
+			*calls = append(*calls, followCall{string(ch), string(ts), follow})
+			return func() core.Msg {
+				return ThreadFollowSetMsg{TeamID: "T1", Follow: follow, Err: err}
+			}
+		},
+	}))
+	return a, calls
+}
+
+func wantFollowCall(t *testing.T, calls []followCall, want followCall) {
+	t.Helper()
+	if len(calls) != 1 || calls[0] != want {
+		t.Fatalf("follow changes = %+v, want only %+v", calls, want)
+	}
+}
+
+func TestUnfollowKey_NamesTheThreadOnScreen(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		opts  []testOpt
+		setup func(*App)
+		want  followCall
+	}{
+		{
+			name: "focused thread pane, whatever channel is active",
+			setup: func(a *App) {
+				a.threadPanel.SetThread(messages.MessageItem{TS: "2.0"}, nil, "C2", "2.0")
+				a.threadVisible = true
+				a.focusedPanel = PanelThread
+			},
+			want: followCall{"C2", "2.0", false},
+		},
+		{
+			name:  "threads view row",
+			opts:  []testOpt{withThreadsView([]core.ThreadSummary{{ChannelID: "C3", ThreadTS: "3.0"}})},
+			setup: func(a *App) { a.view, a.focusedPanel = ViewThreads, PanelMessages },
+			want:  followCall{"C3", "3.0", false},
+		},
+		{
+			name: "activity thread row",
+			setup: func(a *App) {
+				a.view, a.focusedPanel = ViewActivity, PanelMessages
+				a.activityView.SetItems([]core.ActivityItem{{Key: "k", ChannelID: "C4", TS: "4.5", ThreadTS: "4.0"}})
+			},
+			want: followCall{"C4", "4.0", false},
+		},
+		{
+			name:  "reply also sent to the channel",
+			opts:  []testOpt{withMessages(messages.MessageItem{TS: "5.5", ThreadTS: "5.0"})},
+			setup: func(a *App) { a.focusedPanel = PanelMessages },
+			want:  followCall{"C1", "5.0", false},
+		},
+		{
+			name:  "message with no replies yet",
+			opts:  []testOpt{withMessages(messages.MessageItem{TS: "6.0"})},
+			setup: func(a *App) { a.focusedPanel = PanelMessages },
+			want:  followCall{"C1", "6.0", false},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, calls := followApp(t, nil, tc.opts...)
+			tc.setup(a)
+			a.Update(keyPress('M'))
+			wantFollowCall(t, *calls, tc.want)
+		})
+	}
+}
+
+// Each of these has a channel message selected behind it, which the key
+// must not act on.
+func TestUnfollowKey_RefusesWithoutAThreadOnScreen(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*App)
+	}{
+		{"activity row outside a thread", func(a *App) {
+			a.view = ViewActivity
+			a.activityView.SetItems([]core.ActivityItem{{Key: "k", ChannelID: "C4", TS: "4.5"}})
+		}},
+		{"empty threads view", func(a *App) { a.view = ViewThreads }},
+		{"drafts view", func(a *App) { a.view = ViewDrafts }},
+		{"sidebar", func(a *App) { a.focusedPanel = PanelSidebar }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, calls := followApp(t, nil, withMessages(testMessageItems(1)...))
+			a.focusedPanel = PanelMessages
+			tc.setup(a)
+			a.Update(keyPress('M'))
+			if len(*calls) != 0 {
+				t.Fatalf("follow changes = %+v, want none", *calls)
+			}
+			if got := statusbarText(a); !containsToast(got, "No thread selected") {
+				t.Errorf("statusbar = %q, want a No thread selected toast", got)
+			}
+		})
+	}
+}
+
+// Slack does not know an ephemeral message's ts.
+func TestUnfollowKey_RefusesAnEphemeralMessage(t *testing.T) {
+	a, calls := followApp(t, nil, withMessages(messages.MessageItem{TS: "1.0", Ephemeral: true}))
+	focusMessages(t, a)
+
+	a.Update(keyPress('M'))
+
+	if len(*calls) != 0 {
+		t.Fatalf("follow changes = %+v, want none", *calls)
+	}
+}
+
+func TestFollowCommands_SetTheirOwnDirection(t *testing.T) {
+	for name, follow := range map[string]bool{"follow": true, "unfollow": false} {
+		t.Run(name, func(t *testing.T) {
+			a, calls := followApp(t, nil, withMessages(messages.MessageItem{TS: "1.0"}))
+			focusMessages(t, a)
+			executeCommand(a, name)
+			wantFollowCall(t, *calls, followCall{"C1", "1.0", follow})
+		})
+	}
+}
+
+func TestThreadFollowSet_ReportsAndRefreshesTheThreadsList(t *testing.T) {
+	for _, tc := range []struct {
+		follow bool
+		toast  string
+	}{{true, "Following thread"}, {false, "Unfollowed thread"}} {
+		a, _ := followApp(t, nil)
+		_, cmd := a.Update(ThreadFollowSetMsg{TeamID: "T1", Follow: tc.follow})
+		if got := statusbarText(a); !containsToast(got, tc.toast) {
+			t.Errorf("statusbar = %q, want %q", got, tc.toast)
+		}
+		if dirty := deliveredMsgs[ThreadsListDirtyMsg](t, cmd); len(dirty) != 1 || dirty[0].TeamID != "T1" {
+			t.Errorf("list refreshes = %+v, want one for T1", dirty)
+		}
+	}
+}
+
+func TestThreadFollowSet_RefusalIsShown(t *testing.T) {
+	a, _ := followApp(t, nil)
+
+	a.Update(ThreadFollowSetMsg{TeamID: "T1", Err: errors.New("team_is_restricted")})
+
+	if got := statusbarText(a); !containsToast(got, "Could not unfollow thread") {
+		t.Errorf("statusbar = %q, want the failure toast", got)
+	}
+}
+
+// Matrix and the demo have no thread subscriptions to change.
+func TestUnfollow_UnavailableBackendSaysSo(t *testing.T) {
+	a := newTestApp(t, withActiveChannel("C1"), withActiveTeam("T1"), withMessages(messages.MessageItem{TS: "1.0"}))
+	focusMessages(t, a)
+
+	var _ tea.Cmd = executeCommand(a, "unfollow")
+
+	if got := statusbarText(a); !containsToast(got, "Following threads is not available here") {
+		t.Errorf("statusbar = %q, want the unavailable toast", got)
+	}
+}

@@ -84,6 +84,8 @@ See [[Terminal Compatibility|Terminal-Compatibility]] for which protocol your te
   thread you authored, replied to, or were @-mentioned in for the active
   workspace. Unread first, then newest activity. Selecting a thread opens
   it in the side panel; the list re-ranks live as new replies arrive.
+  `M` (or `:unfollow`) turns off a thread's reply notifications in every
+  Slack client and takes it off the list; `:follow` turns them back on.
   v1 is computed from the local SQLite cache, so threads from channels
   you have not yet opened in slk will not appear until they are seen.
 

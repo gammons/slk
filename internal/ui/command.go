@@ -7,7 +7,7 @@
 // executeCommand parses a command line (without the leading ':')
 // and dispatches through the commands map — the designated
 // extension point for :commands (ws, marks, sp, vsp, q, only, activity,
-// huddle, help, version).
+// huddle, follow, unfollow, help, version).
 package ui
 
 import (
@@ -58,6 +58,8 @@ var commands = map[string]commandFunc{
 	"schedule":   cmdSchedule,
 	"todo":       cmdTodo,
 	"todos":      cmdTodos,
+	"follow":     cmdFollow,
+	"unfollow":   cmdUnfollow,
 }
 
 // cmdVersion toasts the running build's version and short commit (see
@@ -131,6 +133,25 @@ func cmdHuddle(a *App, _ commandArgs) tea.Cmd {
 	}
 	url := slackurl.HuddleURL(a.activeTeamID, channelID)
 	return tea.Batch(a.clipboardWrite(url), toastWithClear(a, "Copied huddle link", 2*time.Second))
+}
+
+// cmdFollow and cmdUnfollow turn a thread's reply notifications on and
+// off, on Slack's side. They are two commands rather than a toggle so
+// that neither can go the wrong way on a stale local subscription; the M
+// key is cmdUnfollow.
+func cmdFollow(a *App, _ commandArgs) tea.Cmd   { return a.setSelectedThreadFollowed(true) }
+func cmdUnfollow(a *App, _ commandArgs) tea.Cmd { return a.setSelectedThreadFollowed(false) }
+
+func (a *App) setSelectedThreadFollowed(follow bool) tea.Cmd {
+	channelID, threadTS := a.selectedThread()
+	if channelID == "" || threadTS == "" {
+		return toastWithClear(a, "No thread selected", 2*time.Second)
+	}
+	cmd := teaCmd(a.threads.SetFollowed(channelID, threadTS, follow))
+	if cmd == nil {
+		return toastWithClear(a, "Following threads is not available here", 3*time.Second)
+	}
+	return cmd
 }
 
 // cmdSplit / cmdVSplit create a stacked / side-by-side split of the

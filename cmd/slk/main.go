@@ -1370,6 +1370,21 @@ func run() error {
 					}
 				}
 			},
+			SetFollowed: func(channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) core.Cmd {
+				wctx := router.Active()
+				if wctx == nil {
+					return nil
+				}
+				return func() core.Msg {
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					err := setThreadFollowed(ctx, wctx.Client, db, wctx.TeamID, string(channelID), string(threadTS), follow)
+					if err != nil {
+						log.Printf("Warning: SetThreadFollowed(%s, %s, %v): %v", channelID, threadTS, follow, err)
+					}
+					return ui.ThreadFollowSetMsg{TeamID: wctx.TeamID, Follow: follow, Err: err}
+				}
+			},
 			SendReply: func(channelID ids.ChannelID, threadTS ids.ThreadTS, text string, broadcast bool) core.Msg {
 				chIDStr, threadTSStr := string(channelID), string(threadTS)
 				wctx := router.Active()

@@ -57,6 +57,22 @@ ON CONFLICT(workspace_id, channel_id, thread_ts) DO UPDATE SET
 	return nil
 }
 
+// SetThreadSubscriptionActive follows or unfollows a thread the cache
+// already has a row for, keeping its read cursor. It never creates a row:
+// one without a cursor would show the whole thread as unread, and Slack's
+// thread_subscribed event brings the row with its cursor.
+func (db *DB) SetThreadSubscriptionActive(workspaceID, channelID, threadTS string, active bool) error {
+	const q = `
+UPDATE thread_subscriptions
+SET active = ?, updated_at = ?
+WHERE workspace_id=? AND channel_id=? AND thread_ts=?
+`
+	if _, err := db.conn.Exec(q, active, time.Now().Unix(), workspaceID, channelID, threadTS); err != nil {
+		return fmt.Errorf("updating thread subscription: %w", err)
+	}
+	return nil
+}
+
 // DeleteThreadSubscription removes a thread_subscriptions row outright
 // (not a tombstone). Used by tests; production callers prefer
 // UpsertThreadSubscription with active=false to preserve LastRead.

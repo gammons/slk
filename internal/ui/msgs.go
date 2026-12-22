@@ -987,6 +987,15 @@ type ThreadMarkedLocalMsg struct {
 	Err       error
 }
 
+// ThreadFollowSetMsg reports the outcome of following (Follow) or
+// unfollowing a thread. Err is nil when Slack accepted it, in which case
+// thread_subscriptions already agrees.
+type ThreadFollowSetMsg struct {
+	TeamID string
+	Follow bool
+	Err    error
+}
+
 // WSMessageDeletedMsg is dispatched by the RTM event handler when a
 // message_deleted event arrives. App.Update handles it by removing the
 // message from both panes and the cache.
