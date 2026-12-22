@@ -1926,15 +1926,13 @@ func run() error {
 			teamID := wctx.TeamID
 			gridEnt := wctx.Client.EnterpriseID()
 			handler := &rtmEventHandler{
-				program:      p,
-				userNames:    wctx.UserNames,
-				tsFormat:     tsFormat,
-				db:           db,
-				workspaceID:  teamID,
-				emojiLister:  wctx.Client,
-				counts:       wctx.Client,
-				recheckDelay: deleteRecheckDelay,
-				isActive:     func() bool { a := router.Active(); return a != nil && a.TeamID == teamID },
+				program:     p,
+				userNames:   wctx.UserNames,
+				tsFormat:    tsFormat,
+				db:          db,
+				workspaceID: teamID,
+				emojiLister: wctx.Client,
+				isActive:    func() bool { a := router.Active(); return a != nil && a.TeamID == teamID },
 				// Every session of this handler's grid, read at event
 				// time so late-connecting siblings are included:
 				// OnMessage uses it to tell whether it is on a grid
@@ -1990,6 +1988,11 @@ func run() error {
 				},
 				resolveConversation: conversationResolverFor(router, wctx),
 				starWake:            make(chan struct{}, 1),
+			}
+			// client.counts rejects a grid member's token.
+			if !wctx.Client.IsGridMember() {
+				handler.recheck.counts = wctx.Client
+				handler.recheck.delay = deleteRecheckDelay
 			}
 			wctx.RTMHandler = handler
 			// The resolver's wake joins the handler's shared channel,
