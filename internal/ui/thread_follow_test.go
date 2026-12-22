@@ -30,10 +30,10 @@ func followApp(t *testing.T, err error, opts ...testOpt) (*App, *[]followCall) {
 	a := newTestApp(t, opts...)
 	calls := &[]followCall{}
 	a.SetThreadService(core.NewThreadService(core.ThreadServiceFuncs{
-		SetFollowed: func(ch ids.ChannelID, ts ids.ThreadTS, follow bool) core.Cmd {
+		SetFollowed: func(_ ids.TeamID, ch ids.ChannelID, ts ids.ThreadTS, follow bool) core.Cmd {
 			*calls = append(*calls, followCall{string(ch), string(ts), follow})
 			return func() core.Msg {
-				return ThreadFollowSetMsg{TeamID: "T1", Follow: follow, Err: err}
+				return ThreadFollowSetMsg{TeamID: "T1", ChannelID: ch, ThreadTS: ts, Follow: follow, Err: err}
 			}
 		},
 	}))
@@ -115,12 +115,14 @@ func (b *threadsBackend) service() core.ThreadService {
 		ListFetch: func(team ids.TeamID) core.Msg {
 			return ThreadsListLoadedMsg{TeamID: string(team), Summaries: slices.Clone(b.followed), SubscriptionsAvailable: true}
 		},
-		SetFollowed: func(ch ids.ChannelID, ts ids.ThreadTS, follow bool) core.Cmd {
+		SetFollowed: func(_ ids.TeamID, ch ids.ChannelID, ts ids.ThreadTS, follow bool) core.Cmd {
 			b.calls = append(b.calls, followCall{string(ch), string(ts), follow})
 			b.followed = slices.DeleteFunc(b.followed, func(s core.ThreadSummary) bool {
 				return s.ChannelID == string(ch) && s.ThreadTS == string(ts)
 			})
-			return func() core.Msg { return ThreadFollowSetMsg{TeamID: "T1", Follow: follow} }
+			return func() core.Msg {
+				return ThreadFollowSetMsg{TeamID: "T1", ChannelID: ch, ThreadTS: ts, Follow: follow}
+			}
 		},
 	})
 }
@@ -233,6 +235,31 @@ func TestFollowCommands_SetTheirOwnDirection(t *testing.T) {
 			executeCommand(a, name)
 			wantFollowCall(t, *calls, followCall{"C1", "1.0", follow})
 		})
+	}
+}
+
+// Slack could take two requests for a thread in either order, so the
+// second waits for the first.
+func TestFollow_LastChoiceIsSentAfterTheFirstAnswer(t *testing.T) {
+	a, calls := followApp(t, nil, withMessages(messages.MessageItem{TS: "1.0"}))
+	focusMessages(t, a)
+	_, first := a.Update(keyPress('M'))
+	if cmd := executeCommand(a, "follow"); cmd != nil || len(*calls) != 1 {
+		t.Fatalf("follow changes = %+v while the first is in flight, want only it", *calls)
+	}
+
+	_, second := a.Update(deliveredMsgs[ThreadFollowSetMsg](t, first)[0])
+	if want := (followCall{"C1", "1.0", true}); len(*calls) != 2 || (*calls)[1] != want {
+		t.Fatalf("follow changes = %+v, want %+v sent second", *calls, want)
+	}
+	a.Update(deliveredMsgs[ThreadFollowSetMsg](t, second)[0])
+
+	if got := statusbarText(a); !containsToast(got, "Following thread") {
+		t.Errorf("statusbar = %q, want the last choice reported", got)
+	}
+	executeCommand(a, "unfollow")
+	if len(*calls) != 3 {
+		t.Errorf("follow changes = %+v, want a third once nothing is in flight", *calls)
 	}
 }
 

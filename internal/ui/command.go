@@ -17,6 +17,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/wintree"
 )
@@ -147,10 +148,31 @@ func (a *App) setSelectedThreadFollowed(follow bool) tea.Cmd {
 	if channelID == "" || threadTS == "" {
 		return toastWithClear(a, "No thread selected", 2*time.Second)
 	}
-	cmd := teaCmd(a.threads.SetFollowed(channelID, threadTS, follow))
+	k := threadKey{ids.TeamID(a.activeTeamID), channelID, threadTS}
+	if _, inFlight := a.threadFollows[k]; inFlight {
+		a.threadFollows[k] = follow
+		return nil
+	}
+	return a.sendThreadFollow(k, follow)
+}
+
+// threadKey names a thread across workspaces.
+type threadKey struct {
+	team    ids.TeamID
+	channel ids.ChannelID
+	thread  ids.ThreadTS
+}
+
+func (a *App) sendThreadFollow(k threadKey, follow bool) tea.Cmd {
+	cmd := teaCmd(a.threads.SetFollowed(k.team, k.channel, k.thread, follow))
 	if cmd == nil {
+		delete(a.threadFollows, k)
 		return toastWithClear(a, "Following threads is not available here", 3*time.Second)
 	}
+	if a.threadFollows == nil {
+		a.threadFollows = map[threadKey]bool{}
+	}
+	a.threadFollows[k] = follow
 	return cmd
 }
 

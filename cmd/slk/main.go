@@ -1370,8 +1370,8 @@ func run() error {
 					}
 				}
 			},
-			SetFollowed: func(channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) core.Cmd {
-				wctx := router.Active()
+			SetFollowed: func(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) core.Cmd {
+				wctx := router.ByID(string(teamID))
 				if wctx == nil {
 					return nil
 				}
@@ -1382,7 +1382,7 @@ func run() error {
 					if err != nil {
 						log.Printf("Warning: SetThreadFollowed(%s, %s, %v): %v", channelID, threadTS, follow, err)
 					}
-					return ui.ThreadFollowSetMsg{TeamID: wctx.TeamID, Follow: follow, Err: err}
+					return ui.ThreadFollowSetMsg{TeamID: wctx.TeamID, ChannelID: channelID, ThreadTS: threadTS, Follow: follow, Err: err}
 				}
 			},
 			SendReply: func(channelID ids.ChannelID, threadTS ids.ThreadTS, text string, broadcast bool) core.Msg {

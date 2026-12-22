@@ -244,11 +244,11 @@ func (t threadAdapter) Mark(channelID ids.ChannelID, threadTS ids.ThreadTS, ts i
 	return t.fns.Mark(channelID, threadTS, ts)
 }
 
-func (t threadAdapter) SetFollowed(channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd {
+func (t threadAdapter) SetFollowed(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd {
 	if t.fns.SetFollowed == nil {
 		return nil
 	}
-	return t.fns.SetFollowed(channelID, threadTS, follow)
+	return t.fns.SetFollowed(teamID, channelID, threadTS, follow)
 }
 
 func (t threadAdapter) SendReply(channelID ids.ChannelID, threadTS ids.ThreadTS, text string, broadcast bool) Msg {
@@ -975,9 +975,9 @@ type ThreadMarkFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS, ts ids.
 
 // ThreadFollowFunc is called to follow or unfollow a thread on Slack's
 // servers and, on success, in the local thread_subscriptions table.
-// Returns a Cmd yielding ThreadFollowSetMsg, or nil when no workspace is
-// active.
-type ThreadFollowFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd
+// Returns a Cmd yielding ThreadFollowSetMsg, or nil when the workspace is
+// not connected.
+type ThreadFollowFunc func(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd
 
 // ThreadReplySendFunc is called when the user sends a thread reply.
 // broadcast is Slack's "Also send to #channel" (reply_broadcast=true).

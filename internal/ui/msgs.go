@@ -21,6 +21,7 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 	emojiutil "github.com/gammons/slk/internal/emoji"
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/searchresults"
@@ -991,9 +992,11 @@ type ThreadMarkedLocalMsg struct {
 // unfollowing a thread. Err is nil when Slack accepted it, in which case
 // thread_subscriptions already agrees.
 type ThreadFollowSetMsg struct {
-	TeamID string
-	Follow bool
-	Err    error
+	TeamID    string
+	ChannelID ids.ChannelID
+	ThreadTS  ids.ThreadTS
+	Follow    bool
+	Err       error
 }
 
 // WSMessageDeletedMsg is dispatched by the RTM event handler when a

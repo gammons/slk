@@ -40,3 +40,43 @@ func TestSetThreadSubscriptionActive_NeverCreatesARow(t *testing.T) {
 		t.Error("a row was created for a thread the cache had never seen")
 	}
 }
+
+// A refresh lists what Slack had when it started. The user can follow or
+// unfollow a thread before that list is applied.
+func TestReconcileAsOf_KeepsFollowChangesMadeSince(t *testing.T) {
+	db := setupDBWithWorkspace(t)
+	defer db.Close()
+	const started = 2000
+	seed := func(ts string, active bool, updatedAt int64) {
+		t.Helper()
+		if err := db.UpsertThreadSubscription("T1", "C1", ts, "1.5", active); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		if _, err := db.conn.Exec(`UPDATE thread_subscriptions SET updated_at=? WHERE thread_ts=?`, updatedAt, ts); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	seed("unfollowed since", false, started+1)
+	seed("followed since", true, started+1)
+	seed("unfollowed before", false, started)
+	seed("followed before", true, started)
+	listed := []ThreadSubscription{
+		{ChannelID: "C1", ThreadTS: "unfollowed since", LastRead: "1.5"},
+		{ChannelID: "C1", ThreadTS: "unfollowed before", LastRead: "1.5"},
+	}
+
+	if err := db.ReconcileThreadSubscriptionsAsOf("T1", listed, started); err != nil {
+		t.Fatalf("ReconcileThreadSubscriptionsAsOf: %v", err)
+	}
+
+	for ts, want := range map[string]bool{
+		"unfollowed since":  false,
+		"followed since":    true,
+		"unfollowed before": true,
+		"followed before":   false,
+	} {
+		if got, _ := db.IsThreadSubscribed("T1", "C1", ts); got != want {
+			t.Errorf("%s: subscribed = %v, want %v", ts, got, want)
+		}
+	}
+}

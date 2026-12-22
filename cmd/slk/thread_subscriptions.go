@@ -91,7 +91,7 @@ func (s *threadSubscriptionSync) sync(ctx context.Context) error {
 			Active:      true,
 		})
 	}
-	if err := s.db.ReconcileThreadSubscriptions(s.workspaceID, fresh); err != nil {
+	if err := s.db.ReconcileThreadSubscriptionsAsOf(s.workspaceID, fresh, start.Unix()); err != nil {
 		debuglog.Backfill("team=%s subscription-sync reconcile err=%v", s.workspaceID, err)
 		return err
 	}

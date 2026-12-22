@@ -129,6 +129,12 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 
 	case ThreadFollowSetMsg:
+		k := threadKey{ids.TeamID(m.TeamID), m.ChannelID, m.ThreadTS}
+		if want, ok := a.threadFollows[k]; ok && want != m.Follow {
+			// The user changed their mind while this was in flight.
+			return a.sendThreadFollow(k, want), true
+		}
+		delete(a.threadFollows, k)
 		if m.Err != nil {
 			verb := "unfollow"
 			if m.Follow {

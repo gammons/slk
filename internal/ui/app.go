@@ -342,6 +342,11 @@ type App struct {
 	// call sites can dispatch without nil-checks.
 	activity core.ActivityService
 
+	// threadFollows holds what the user last chose for each thread with a
+	// follow or unfollow request under way. The second choice waits for
+	// the first answer: Slack could take two requests in either order.
+	threadFollows map[threadKey]bool
+
 	// activityReads holds the Activity items with a read-state request
 	// to Slack under way, keyed by activityReadKey. Update goroutine
 	// only.
