@@ -1473,6 +1473,7 @@ func run() error {
 			Fetch:   activityFetchFunc(router),
 			Hydrate: activityHydrateFunc(router),
 			SetRead: activitySetReadFunc(router),
+			Clear:   activityClearFunc(router),
 		}))
 
 		app.SetMarksPersistStore(ui.NewMarksPersistStore(ui.MarksPersistStoreFuncs{

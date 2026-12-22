@@ -21,6 +21,8 @@
 //	                            the newest state if the user changed it
 //	                            meanwhile; on error, undo to the state
 //	                            Slack holds and toast.
+//	ActivityClearedMsg        - Slack answered a clear: on error, restore
+//	                            the badge, reload the list and toast.
 //	ActivitySelectedMsg       - user pressed Enter on a row: open the
 //	                            underlying thread (ThreadTS set) or the
 //	                            channel message (jump to TS), reusing
@@ -136,6 +138,25 @@ func (a *App) sendActivityRead(r *activityRead) tea.Cmd {
 	activity := a.activity
 	team, it, read := r.team, r.item, r.want
 	return func() tea.Msg { return activity.SetRead(team, it, read) }
+}
+
+// clearSelectedActivity takes the selected item off the list and the
+// badge at once and asks Slack to clear it; the ActivityClearedMsg arm
+// undoes that if Slack refuses.
+func (a *App) clearSelectedActivity() tea.Cmd {
+	it, ok := a.activityView.SelectedItem()
+	if !ok || a.activeTeamID == "" {
+		return nil
+	}
+	cmd := teaCmd(a.activity.Clear(ids.TeamID(a.activeTeamID), it))
+	if cmd == nil {
+		return toastWithClear(a, "Clearing activity is not available here", 3*time.Second)
+	}
+	a.activityView.RemoveItem(it.Key)
+	if it.IsUnread {
+		a.adjustActivityBadge(a.activeTeamID, true)
+	}
+	return cmd
 }
 
 // activateUnopenableActivity is Enter on an item with no conversation (a
@@ -268,6 +289,25 @@ var reduceActivity reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			state = "read"
 		}
 		return toastWithClear(a, "Couldn't mark activity item "+state+": "+m.Err.Error(), 3*time.Second), true
+
+	case ActivityClearedMsg:
+		if m.Err != nil && m.Item.IsUnread {
+			// For any workspace, as in the ActivityReadSetMsg arm.
+			a.adjustActivityBadge(m.TeamID, false)
+		}
+		if m.TeamID != a.activeTeamID {
+			return nil, true
+		}
+		if m.Err == nil {
+			// A reload Slack answered before the clear brought it back.
+			a.activityView.RemoveItem(m.Item.Key)
+			return nil, true
+		}
+		activity, unreadOnly := a.activity, a.activityView.UnreadOnly()
+		return tea.Batch(
+			toastWithClear(a, "Couldn't clear activity item: "+m.Err.Error(), 3*time.Second),
+			func() tea.Msg { return activity.Fetch(ids.TeamID(m.TeamID), activityFeedPageLimit, unreadOnly) },
+		), true
 
 	case ActivitySelectedMsg:
 		// A switch landed between the selection and its delivery: the

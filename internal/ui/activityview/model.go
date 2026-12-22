@@ -504,6 +504,22 @@ func (m *Model) SetItemRead(key string, read bool) bool {
 	return false
 }
 
+// RemoveItem takes the item with the given key off the list, if it is
+// there. The selection stays where it was, on the item that followed.
+func (m *Model) RemoveItem(key string) {
+	i := slices.IndexFunc(m.items, func(it core.ActivityItem) bool { return it.Key == key })
+	if i < 0 {
+		return
+	}
+	// A new slice: the caller of SetItems still holds the old one.
+	m.items = slices.Concat(m.items[:i], m.items[i+1:])
+	if m.selected > i {
+		m.selected--
+	}
+	m.clampSelection()
+	m.dirty()
+}
+
 func (m *Model) clampSelection() {
 	if m.selected < 0 {
 		m.selected = 0

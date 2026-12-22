@@ -431,6 +431,9 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		}
 		return a.setActivityItemRead(it, it.IsUnread)
 
+	case a.view == ViewActivity && a.focusedPanel == PanelMessages && key.Matches(msg, a.keys.ActivityClear):
+		return a.clearSelectedActivity()
+
 	case key.Matches(msg, a.keys.MarkUnread):
 		return a.markUnreadOfSelected()
 

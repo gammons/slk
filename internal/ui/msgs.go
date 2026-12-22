@@ -361,6 +361,14 @@ type (
 		TeamID string
 		Total  int
 	}
+	// ActivityClearedMsg reports the result of asking Slack to clear
+	// Item, which the list has already dropped.
+	ActivityClearedMsg struct {
+		TeamID string
+		Item   core.ActivityItem
+		Err    error
+	}
+
 	// ActivityReadSetMsg reports the result of asking Slack to mark one
 	// Activity item read (Read=true) or unread. The App changed the
 	// item before asking; a non-nil Err makes it undo that change.

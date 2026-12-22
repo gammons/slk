@@ -195,6 +195,11 @@ type ActivityService interface {
 	// Activity feed. Returns a Msg (typically ActivityReadSetMsg,
 	// carrying any error so the caller can undo an optimistic change).
 	SetRead(teamID ids.TeamID, item ActivityItem, read bool) Msg
+
+	// Clear takes item off teamID's Activity feed. Returns a Cmd
+	// yielding ActivityClearedMsg, or nil when the backend cannot do it,
+	// so the caller knows before it takes the item off the screen.
+	Clear(teamID ids.TeamID, item ActivityItem) Cmd
 }
 
 // MessageService is the App's interface to Slack's per-message
