@@ -2512,7 +2512,7 @@ func (a *App) handleEnter() tea.Cmd {
 			return func() tea.Msg { return ActivityViewActivatedMsg{KeepFocus: keep} }
 		}
 		if a.sidebar.IsCatchUpSelected() {
-			return a.jumpToUnread(1)
+			return a.jumpToUnread(1, keep)
 		}
 		// A section header? Toggle its collapse state and stay in
 		// place. Section headers are also navigable via j/k so the

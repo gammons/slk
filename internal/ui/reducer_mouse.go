@@ -409,7 +409,7 @@ func reduceMouseClick(a *App, m tea.MouseClickMsg) tea.Cmd {
 			return func() tea.Msg { return ActivityViewActivatedMsg{} }
 		}
 		if a.sidebar.IsCatchUpSelected() {
-			return a.jumpToUnread(1)
+			return a.jumpToUnread(1, false)
 		}
 		// Section header: expand or collapse it in place, matching the
 		// Enter behaviour. Returns false when the selected row is not
