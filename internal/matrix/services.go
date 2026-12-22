@@ -783,7 +783,6 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 	if action == core.PresenceClearStatus {
 		status := ui.UserStatusChangeMsg{UserID: string(b.UserID())}
 		b.setSelfStatus(status)
-		go b.emit(status)
 		b.statusMu.Lock()
 		b.statusSeq++
 		seq := b.statusSeq
@@ -798,6 +797,7 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 			if seq != current {
 				return
 			}
+			b.emit(status)
 			if presence == "" {
 				presence = event.PresenceOnline
 			}
@@ -963,7 +963,6 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 		Expires: expires,
 	}
 	b.setSelfStatus(status)
-	go b.emit(status)
 
 	b.statusMu.Lock()
 	b.statusSeq++
@@ -983,6 +982,7 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 		if presence == "" {
 			presence = event.PresenceOnline
 		}
+		b.emit(status)
 		ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
 		defer cancel()
 		if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: msg}); err != nil {

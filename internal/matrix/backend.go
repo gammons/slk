@@ -67,8 +67,8 @@ type Backend struct {
 	invites map[id.RoomID]*database.InvitedRoom
 	// starred mirrors Matrix's m.favourite room tags; tags remain
 	// authoritative, this is only a local cache for the sidebar.
-	starred map[id.RoomID]bool
-	names   map[id.UserID]string
+	starred           map[id.RoomID]bool
+	names             map[id.UserID]string
 	statusMu          sync.Mutex
 	statusWriteMu     sync.Mutex
 	statusSeq         uint64
