@@ -134,7 +134,7 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			if m.Follow {
 				verb = "follow"
 			}
-			return toastWithClear(a, "Could not "+verb+" thread", 3*time.Second), true
+			return toastWithClear(a, "Couldn't "+verb+" thread: "+m.Err.Error(), 5*time.Second), true
 		}
 		text := "Unfollowed thread"
 		if m.Follow {
@@ -307,6 +307,12 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		// workspace the user is looking at.
 		a.notifyReadStateChanged()
 		if a.view != ViewThreads {
+			return nil, true
+		}
+		// The user is in the open thread. If it has left the list (it was
+		// unfollowed), the cursor is on another one now; opening that
+		// would swap the thread out from under them.
+		if a.focusedPanel == PanelThread && a.threadVisible {
 			return nil, true
 		}
 		// List reload is a single event; if the dedup short-circuits

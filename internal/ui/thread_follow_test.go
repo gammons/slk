@@ -6,7 +6,9 @@ package ui
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -97,6 +99,90 @@ func TestUnfollowKey_NamesTheThreadOnScreen(t *testing.T) {
 	}
 }
 
+// threadsBackend answers like Slack: a thread's replies, and a threads list
+// that holds only what is still followed.
+type threadsBackend struct {
+	followed []core.ThreadSummary
+	calls    []followCall
+}
+
+func (b *threadsBackend) service() core.ThreadService {
+	return core.NewThreadService(core.ThreadServiceFuncs{
+		Fetch: func(_ ids.ChannelID, ts ids.ThreadTS) core.Msg {
+			reply := messages.MessageItem{TS: string(ts) + "5", ThreadTS: string(ts), Text: "reply"}
+			return ThreadRepliesLoadedMsg{ThreadTS: string(ts), Replies: []messages.MessageItem{reply}}
+		},
+		ListFetch: func(team ids.TeamID) core.Msg {
+			return ThreadsListLoadedMsg{TeamID: string(team), Summaries: slices.Clone(b.followed), SubscriptionsAvailable: true}
+		},
+		SetFollowed: func(ch ids.ChannelID, ts ids.ThreadTS, follow bool) core.Cmd {
+			b.calls = append(b.calls, followCall{string(ch), string(ts), follow})
+			b.followed = slices.DeleteFunc(b.followed, func(s core.ThreadSummary) bool {
+				return s.ChannelID == string(ch) && s.ThreadTS == string(ts)
+			})
+			return func() core.Msg { return ThreadFollowSetMsg{TeamID: "T1", Follow: follow} }
+		},
+	})
+}
+
+// settle runs cmd and whatever its messages lead to.
+func settle(a *App, cmd tea.Cmd) {
+	for _, msg := range drainCmd(cmd) {
+		_, next := a.Update(msg)
+		settle(a, next)
+	}
+}
+
+// Threads opened the way a user opens them, from each view, with M pressed
+// inside. The thread stays on screen once it leaves the Threads list, so
+// pressing M again cannot reach the next one.
+func TestUnfollowKey_InsideAnOpenThread(t *testing.T) {
+	for name, enter := range map[string]func(*App){
+		"from a channel": func(a *App) { a.focusedPanel = PanelMessages },
+		"from the threads view": func(a *App) {
+			_, cmd := a.Update(ThreadsViewActivatedMsg{})
+			settle(a, cmd)
+		},
+		"from activity": func(a *App) {
+			a.Update(ActivityViewActivatedMsg{})
+			a.Update(ActivityListLoadedMsg{TeamID: "T1", Items: []core.ActivityItem{
+				{Key: "k", Type: "thread_v2", ChannelID: "C1", TS: "1.05", ThreadTS: "1.0"},
+			}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newTestApp(t, withWindowSize(160, 40), withActiveChannel("C1"), withActiveTeam("T1"),
+				withMessages(messages.MessageItem{TS: "1.0", ThreadTS: "1.0", ReplyCount: 1, Text: "parent"}))
+			a.threadsDirtyDebounce = time.Millisecond
+			backend := &threadsBackend{followed: []core.ThreadSummary{
+				{ChannelID: "C1", ThreadTS: "1.0", ParentTS: "1.0", ParentText: "parent", ReplyCount: 1},
+				{ChannelID: "C2", ThreadTS: "2.0", ParentTS: "2.0", ParentText: "next", ReplyCount: 1},
+			}}
+			a.SetThreadService(backend.service())
+			enter(a)
+			_, cmd := a.Update(keyCode(tea.KeyEnter))
+			settle(a, cmd)
+			if a.focusedPanel != PanelThread {
+				t.Fatalf("precondition: focus is on panel %v, want the thread", a.focusedPanel)
+			}
+
+			for range 2 {
+				_, cmd = a.Update(keyPress('M'))
+				settle(a, cmd)
+			}
+
+			want := followCall{"C1", "1.0", false}
+			if len(backend.calls) != 2 || backend.calls[0] != want || backend.calls[1] != want {
+				t.Errorf("follow changes = %+v, want %+v both times", backend.calls, want)
+			}
+			if got := a.threadPanel.ThreadTS(); got != "1.0" || !a.threadVisible {
+				t.Errorf("thread on screen = %q (visible %v), want it left on 1.0", got, a.threadVisible)
+			}
+		})
+	}
+}
+
 // Each of these has a channel message selected behind it, which the key
 // must not act on.
 func TestUnfollowKey_RefusesWithoutAThreadOnScreen(t *testing.T) {
@@ -171,8 +257,8 @@ func TestThreadFollowSet_RefusalIsShown(t *testing.T) {
 
 	a.Update(ThreadFollowSetMsg{TeamID: "T1", Err: errors.New("team_is_restricted")})
 
-	if got := statusbarText(a); !containsToast(got, "Could not unfollow thread") {
-		t.Errorf("statusbar = %q, want the failure toast", got)
+	if got := statusbarText(a); !containsToast(got, "Couldn't unfollow thread: team_is_restricted") {
+		t.Errorf("statusbar = %q, want the failure and Slack's reason", got)
 	}
 }
 
