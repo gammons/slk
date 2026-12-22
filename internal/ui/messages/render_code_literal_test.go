@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -43,6 +44,32 @@ func TestCode_InsideAStyledRun(t *testing.T) {
 		if !strings.Contains(got, opening+tc.code) {
 			t.Errorf("RenderSlackMarkdown(%q) = %q, want %q in the code style", tc.in, got, tc.code)
 		}
+	}
+}
+
+// The code's own styling ends in a reset, which must not end the run
+// around it.
+func TestCode_StyledRunContinuesAfterCode(t *testing.T) {
+	for in, style := range map[string]lipgloss.Style{
+		"*bold `x` word*":   boldStyle(),
+		"_italic `x` word_": italicStyle(),
+		"~struck `x` word~": strikethroughStyle(),
+	} {
+		got := RenderSlackMarkdown(in, nil, nil)
+		want := ReapplyBgAfterResets(style.Render(" word"), BgANSI()+FgANSI())
+		if !strings.Contains(got, want) {
+			t.Errorf("RenderSlackMarkdown(%q) = %q, want the words after the code styled as %q", in, got, want)
+		}
+	}
+}
+
+// A message may contain any character, including the ones that stand in
+// for code.
+func TestCode_StandInCharacterInTheMessage(t *testing.T) {
+	in := "a\U00100000b `x` c\U00100001d `y`"
+	want := "a\U00100000b x c\U00100001d y"
+	if got := readAs(RenderSlackMarkdown(in, nil, nil)); got != want {
+		t.Errorf("RenderSlackMarkdown(%q) reads %q, want %q", in, got, want)
 	}
 }
 
