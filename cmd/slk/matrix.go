@@ -17,10 +17,12 @@ import (
 	"github.com/rs/zerolog"
 	"golang.design/x/clipboard"
 
+	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/config"
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/editor"
 	"github.com/gammons/slk/internal/export"
+	"github.com/gammons/slk/internal/ids"
 	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/matrix"
 	"github.com/gammons/slk/internal/notify"
@@ -190,6 +192,16 @@ func runMatrix() error {
 		clipboardOK = false
 	}
 
+	dbPath := filepath.Join(xdgData(), "cache.db")
+	if err := os.MkdirAll(xdgData(), 0700); err != nil {
+		return fmt.Errorf("creating data dir: %w", err)
+	}
+	db, err := cache.New(dbPath)
+	if err != nil {
+		return fmt.Errorf("opening cache: %w", err)
+	}
+	defer db.Close()
+
 	app := ui.NewApp()
 	applyUISettings(app, uiSettingsFromConfig(cfg))
 	// A DM can start with any typed @user:server, known or not.
@@ -216,6 +228,46 @@ func runMatrix() error {
 	}
 	app.SetShowWorkspaceRail(cfg.Appearance.ShowWorkspaceRail)
 	app.SetShowJumpOverlay(cfg.EffectiveShowJumpOverlay())
+	app.SetMarksPersistStore(ui.NewMarksPersistStore(ui.MarksPersistStoreFuncs{
+		Upsert: func(teamID, letter string, m ui.Mark) error {
+			return db.UpsertMark(teamID, letter, cache.Mark{
+				ChannelID:   string(m.ChannelID),
+				MessageTS:   string(m.MessageTS),
+				ThreadTS:    string(m.ThreadTS),
+				ChannelName: m.ChannelName,
+				ChannelType: m.ChannelType,
+				AuthorName:  m.AuthorName,
+				Excerpt:     m.Excerpt,
+			})
+		},
+		List: func(teamID string) ([]ui.Mark, error) {
+			rows, err := db.ListMarks(teamID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]ui.Mark, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, ui.Mark{
+					Location: ui.Location{
+						TeamID:    ids.TeamID(r.WorkspaceID),
+						ChannelID: ids.ChannelID(r.ChannelID),
+						MessageTS: ids.MessageTS(r.MessageTS),
+						ThreadTS:  ids.ThreadTS(r.ThreadTS),
+					},
+					Letter:      r.Letter,
+					ChannelName: r.ChannelName,
+					ChannelType: r.ChannelType,
+					AuthorName:  r.AuthorName,
+					Excerpt:     r.Excerpt,
+				})
+			}
+			return out, nil
+		},
+		Delete: func(teamID, letter string) error {
+			return db.DeleteMark(teamID, letter)
+		},
+	}))
+	app.SetMarksPersistAll(cfg.Marks.PersistAll)
 	// Themes are not saved per space yet: a switch lasts the session.
 	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(int) {}))
 	avatars := setupMatrixAvatars(app, b, images.fetcher, images.proto)
