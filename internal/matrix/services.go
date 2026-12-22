@@ -783,7 +783,7 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 	if action == core.PresenceClearStatus {
 		status := ui.UserStatusChangeMsg{UserID: string(b.UserID())}
 		b.setSelfStatus(status)
-		b.emit(status)
+		go b.emit(status)
 		b.statusMu.Lock()
 		b.statusSeq++
 		seq := b.statusSeq
@@ -963,7 +963,7 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 		Expires: expires,
 	}
 	b.setSelfStatus(status)
-	b.emit(status)
+	go b.emit(status)
 
 	b.statusMu.Lock()
 	b.statusSeq++

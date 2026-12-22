@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"maunium.net/go/mautrix"
 
 	"github.com/gammons/slk/internal/core"
@@ -123,12 +124,24 @@ func TestMatrixStatusComposition(t *testing.T) {
 	}
 }
 
+func awaitMsgs(t *testing.T, f *deliveryFixture, n int) []tea.Msg {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if msgs := f.msgs(); len(msgs) >= n {
+			return msgs
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return f.msgs()
+}
+
 func TestSetCustomStatusPublishesMatrixStatusAndEcho(t *testing.T) {
 	f, reqs := newPresenceFixture(t, nil)
 	expires := time.Now().Add(time.Hour).Unix()
 	f.b.setCustomStatus("On a break", ":coffee:", expires)
 
-	sent := f.msgs()
+	sent := awaitMsgs(t, f, 1)
 	if len(sent) != 1 {
 		t.Fatalf("emitted %d messages, want 1", len(sent))
 	}
@@ -203,7 +216,7 @@ func TestSetPresenceWFHUsesExistingPreset(t *testing.T) {
 	f, _ := newPresenceFixture(t, nil)
 	f.b.setPresence(core.PresenceSetWFH, 0)
 
-	sent := f.msgs()
+	sent := awaitMsgs(t, f, 1)
 	if len(sent) != 1 {
 		t.Fatalf("emitted %d messages, want 1", len(sent))
 	}
