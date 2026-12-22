@@ -61,12 +61,12 @@ func TestMatrixLoginFallsBackToPassword(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer out.Close()
-			stdout := os.Stdout
-			os.Stdout = out
-			// Both cases fail: stdin is no terminal, so reading the password
-			// errors.
+			// A file as stdin makes reading the password fail even when the test
+			// runs in a terminal, so both cases return an error.
+			stdin, stdout := os.Stdin, os.Stdout
+			os.Stdin, os.Stdout = out, out
 			_, err = matrixLogin(t.Context(), b, p)
-			os.Stdout = stdout
+			os.Stdin, os.Stdout = stdin, stdout
 			if err == nil {
 				t.Fatal("login succeeded without a password")
 			}
