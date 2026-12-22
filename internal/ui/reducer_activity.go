@@ -341,15 +341,21 @@ var reduceActivity reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return toastWithClear(a, "Couldn't mark activity item "+state+": "+m.Err.Error(), 3*time.Second), true
 
 	case ActivityClearedMsg:
+		// A newer clear of the same key, after new activity brought it
+		// back, waits for its own answer.
 		k := activityReadKey(m.TeamID, m.Item.Key)
+		c, ok := a.activityCleared[k]
+		current := ok && c.feedTS == m.Item.FeedTS
 		if m.Err == nil {
-			if c, ok := a.activityCleared[k]; ok {
+			if current {
 				c.confirmed, c.lastRequest = true, a.activityRequests
 				a.activityCleared[k] = c
 			}
 			return nil, true
 		}
-		delete(a.activityCleared, k)
+		if current {
+			delete(a.activityCleared, k)
+		}
 		if m.Item.IsUnread {
 			// For any workspace, as in the ActivityReadSetMsg arm.
 			a.adjustActivityBadge(m.TeamID, false)

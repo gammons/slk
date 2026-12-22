@@ -187,6 +187,30 @@ func TestActivityC_UnreadOnlyListDoesNotForgetTheClear(t *testing.T) {
 	}
 }
 
+// New activity can bring an item back while its clear is still pending, and
+// the user can clear that too. The first answer says nothing about the
+// second clear.
+func TestActivityC_FirstAnswerDoesNotConfirmASecondClear(t *testing.T) {
+	first := unreadMention("k1")
+	again := first
+	again.FeedTS = "9.9"
+	a, feed := feedApp(t, first, unreadMention("k2"))
+	_, clearFirst := a.Update(keyPress('c'))
+	*feed = []core.ActivityItem{again, unreadMention("k2")}
+	a.Update(answer(t, a, ActivityViewActivatedMsg{}))
+	for selectedActivity(t, a).Key != "k1" {
+		a.Update(keyPress('k'))
+	}
+	a.Update(keyPress('c'))
+
+	a.Update(deliveredMsgs[ActivityClearedMsg](t, clearFirst)[0])
+	a.Update(answer(t, a, ActivityViewActivatedMsg{})) // Slack still has it
+
+	if got := activityKeys(a); got != "k2" {
+		t.Errorf("list = %q, want k2: the second clear is still pending", got)
+	}
+}
+
 // Slack may answer two requests in either order; the later one stands.
 func TestActivityList_OlderAnswerDoesNotReplaceANewerOne(t *testing.T) {
 	a, feed := feedApp(t, unreadMention("k1"))
