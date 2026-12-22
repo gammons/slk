@@ -15,15 +15,12 @@ import (
 
 // activityClearApp returns an App showing items in the Activity view. It
 // records the keys of the items it asks Slack to clear and answers each
-// with err; a refetch returns the items again.
+// with err.
 func activityClearApp(t *testing.T, err error, items ...core.ActivityItem) (*App, *[]string) {
 	t.Helper()
 	a, _ := activityReadApp(t, nil, items...)
 	cleared := &[]string{}
 	a.SetActivityService(core.NewActivityService(core.ActivityServiceFuncs{
-		Fetch: func(team ids.TeamID, _ int, _ bool) core.Msg {
-			return ActivityListLoadedMsg{TeamID: string(team), Items: items}
-		},
 		Clear: func(team ids.TeamID, it core.ActivityItem) core.Cmd {
 			*cleared = append(*cleared, it.Key)
 			return func() core.Msg { return ActivityClearedMsg{TeamID: string(team), Item: it, Err: err} }
@@ -74,35 +71,93 @@ func TestActivityC_ReadItemLeavesTheBadge(t *testing.T) {
 	}
 }
 
+// Nothing is fetched to bring it back: when the clear failed because the
+// connection is down, a reload would fail too.
 func TestActivityC_RefusalBringsTheItemBack(t *testing.T) {
-	a, _ := activityClearApp(t, errors.New("invalid_arguments"), unreadMention("k1"), unreadMention("k2"))
+	newest, middle, oldest := unreadMention("k3"), unreadMention("k2"), unreadMention("k1")
+	newest.FeedTS, middle.FeedTS, oldest.FeedTS = "3.0", "2.0", "1.0"
+	a, _ := activityClearApp(t, errors.New("invalid_arguments"), newest, middle, oldest)
+	a.Update(keyPress('j'))
 	_, cmd := a.Update(keyPress('c'))
 
-	_, cmd = a.Update(deliveredMsgs[ActivityClearedMsg](t, cmd)[0])
+	a.Update(deliveredMsgs[ActivityClearedMsg](t, cmd)[0])
 
-	if n := a.sidebar.ActivityUnreadCount(); n != 2 {
-		t.Errorf("badge = %d after a refused clear, want 2", n)
+	if got := activityKeys(a); got != "k3 k2 k1" {
+		t.Errorf("list = %q after a refused clear, want k3 k2 k1", got)
+	}
+	if it := selectedActivity(t, a); it.Key != "k1" {
+		t.Errorf("selected = %q, want the cursor left on k1", it.Key)
+	}
+	if n := a.sidebar.ActivityUnreadCount(); n != 3 {
+		t.Errorf("badge = %d after a refused clear, want 3", n)
 	}
 	if got := statusbarText(a); !strings.Contains(got, "Couldn't clear activity item: invalid_arguments") {
 		t.Errorf("status bar = %q, want the failure toast", got)
 	}
-	a.Update(deliveredMsgs[ActivityListLoadedMsg](t, cmd)[0])
-	if got := activityKeys(a); got != "k1 k2" {
-		t.Errorf("list = %q after a refused clear, want k1 k2", got)
+}
+
+// Slack can answer a reload from before the clear, and that answer can
+// arrive before or after the clear's own.
+func TestActivityC_OlderListDoesNotBringTheItemBack(t *testing.T) {
+	older := ActivityListLoadedMsg{TeamID: "T1", Items: []core.ActivityItem{unreadMention("k1"), unreadMention("k2")}}
+	for _, listFirst := range []bool{true, false} {
+		a, _ := activityClearApp(t, nil, older.Items...)
+		_, cmd := a.Update(keyPress('c'))
+		cleared := deliveredMsgs[ActivityClearedMsg](t, cmd)[0]
+
+		if listFirst {
+			a.Update(older)
+			a.Update(cleared)
+		} else {
+			a.Update(cleared)
+			a.Update(older)
+		}
+
+		if got := activityKeys(a); got != "k2" {
+			t.Errorf("list first = %v: list = %q, want k2", listFirst, got)
+		}
 	}
 }
 
-// A reload Slack answered before it processed the clear still lists the
-// item.
-func TestActivityC_ReloadDuringTheClearDoesNotKeepTheItem(t *testing.T) {
-	a, _ := activityClearApp(t, nil, unreadMention("k1"), unreadMention("k2"))
-	_, cmd := a.Update(keyPress('c'))
-	a.Update(ActivityListLoadedMsg{TeamID: "T1", Items: []core.ActivityItem{unreadMention("k1"), unreadMention("k2")}})
+// A new reply puts a cleared thread back in the feed under the same key,
+// and so does undoing the clear in another client.
+func TestActivityC_ItemSlackBringsBackIsShown(t *testing.T) {
+	newer := unreadMention("k1")
+	newer.FeedTS = "9.9"
+	for name, lists := range map[string][][]core.ActivityItem{
+		"new activity":    {{newer, unreadMention("k2")}},
+		"uncleared later": {{unreadMention("k2")}, {unreadMention("k1"), unreadMention("k2")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, _ := activityClearApp(t, nil, unreadMention("k1"), unreadMention("k2"))
+			_, cmd := a.Update(keyPress('c'))
+			a.Update(deliveredMsgs[ActivityClearedMsg](t, cmd)[0])
 
+			for _, items := range lists {
+				a.Update(ActivityListLoadedMsg{TeamID: "T1", Items: items})
+			}
+
+			if got := activityKeys(a); got != "k1 k2" {
+				t.Errorf("list = %q, want k1 k2", got)
+			}
+		})
+	}
+}
+
+// The mark-unread that is still in flight belongs to an item that is
+// gone, so its failure has no badge change left to undo.
+func TestActivityC_FailedReadChangeAfterwardsLeavesTheBadge(t *testing.T) {
+	read := unreadMention("k1")
+	read.IsUnread = false
+	a, _ := activityClearApp(t, nil, read, unreadMention("k2"))
+	a.Update(keyPress('U'))
+	_, cmd := a.Update(keyPress('c'))
 	a.Update(deliveredMsgs[ActivityClearedMsg](t, cmd)[0])
 
-	if got := activityKeys(a); got != "k2" {
-		t.Errorf("list = %q, want k2", got)
+	a.Update(ActivityReadSetMsg{TeamID: "T1", Key: "k1", Read: false, Err: errors.New("ratelimited")})
+
+	if n := a.sidebar.ActivityUnreadCount(); n != 1 {
+		t.Errorf("badge = %d, want 1 for k2", n)
 	}
 }
 

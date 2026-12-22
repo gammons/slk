@@ -347,6 +347,12 @@ type App struct {
 	// only.
 	activityReads map[string]*activityRead
 
+	// activityCleared holds the feed_ts of each Activity item the user
+	// cleared, keyed by activityReadKey, until a list arrives without it:
+	// a list Slack answered before the clear still has it. See
+	// dropClearedActivity.
+	activityCleared map[string]string
+
 	// starSnapshots holds the sidebar row state (starred flag and
 	// section) from BEFORE a star request's optimistic move, keyed by
 	// channel; starSeqs is the per-channel request number the reply

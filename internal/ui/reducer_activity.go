@@ -21,8 +21,8 @@
 //	                            the newest state if the user changed it
 //	                            meanwhile; on error, undo to the state
 //	                            Slack holds and toast.
-//	ActivityClearedMsg        - Slack answered a clear: on error, restore
-//	                            the badge, reload the list and toast.
+//	ActivityClearedMsg        - Slack answered a clear: on error, put the
+//	                            item and the badge back and toast.
 //	ActivitySelectedMsg       - user pressed Enter on a row: open the
 //	                            underlying thread (ThreadTS set) or the
 //	                            channel message (jump to TS), reusing
@@ -32,6 +32,7 @@
 package ui
 
 import (
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -152,11 +153,44 @@ func (a *App) clearSelectedActivity() tea.Cmd {
 	if cmd == nil {
 		return toastWithClear(a, "Clearing activity is not available here", 3*time.Second)
 	}
+	k := activityReadKey(a.activeTeamID, it.Key)
+	if a.activityCleared == nil {
+		a.activityCleared = map[string]string{}
+	}
+	a.activityCleared[k] = it.FeedTS
+	// Clearing also marks the item read, so a read change still under way
+	// has nothing left to undo if it fails.
+	delete(a.activityReads, k)
 	a.activityView.RemoveItem(it.Key)
 	if it.IsUnread {
 		a.adjustActivityBadge(a.activeTeamID, true)
 	}
 	return cmd
+}
+
+// dropClearedActivity returns items without the ones the user has
+// cleared, and forgets those teamID's list no longer has. The feed_ts must
+// match: new activity brings a cleared item back under the same key.
+func (a *App) dropClearedActivity(teamID string, items []core.ActivityItem) []core.ActivityItem {
+	if len(a.activityCleared) == 0 {
+		return items
+	}
+	stale := map[string]bool{}
+	kept := make([]core.ActivityItem, 0, len(items))
+	for _, it := range items {
+		k := activityReadKey(teamID, it.Key)
+		if ts, ok := a.activityCleared[k]; ok && ts == it.FeedTS {
+			stale[k] = true
+			continue
+		}
+		kept = append(kept, it)
+	}
+	for k := range a.activityCleared {
+		if strings.HasPrefix(k, activityReadKey(teamID, "")) && !stale[k] {
+			delete(a.activityCleared, k)
+		}
+	}
+	return kept
 }
 
 // activateUnopenableActivity is Enter on an item with no conversation (a
@@ -215,7 +249,7 @@ var reduceActivity reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if m.TeamID != a.activeTeamID {
 			return nil, true
 		}
-		a.activityView.SetItems(m.Items)
+		a.activityView.SetItems(a.dropClearedActivity(m.TeamID, m.Items))
 		// No badge write here: the badge is the workspace's total
 		// unread activity (ActivityBadgeUpdatedMsg), not the loaded
 		// page's unread count - the page holds only the newest items,
@@ -291,23 +325,19 @@ var reduceActivity reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return toastWithClear(a, "Couldn't mark activity item "+state+": "+m.Err.Error(), 3*time.Second), true
 
 	case ActivityClearedMsg:
-		if m.Err != nil && m.Item.IsUnread {
+		if m.Err == nil {
+			return nil, true
+		}
+		delete(a.activityCleared, activityReadKey(m.TeamID, m.Item.Key))
+		if m.Item.IsUnread {
 			// For any workspace, as in the ActivityReadSetMsg arm.
 			a.adjustActivityBadge(m.TeamID, false)
 		}
 		if m.TeamID != a.activeTeamID {
 			return nil, true
 		}
-		if m.Err == nil {
-			// A reload Slack answered before the clear brought it back.
-			a.activityView.RemoveItem(m.Item.Key)
-			return nil, true
-		}
-		activity, unreadOnly := a.activity, a.activityView.UnreadOnly()
-		return tea.Batch(
-			toastWithClear(a, "Couldn't clear activity item: "+m.Err.Error(), 3*time.Second),
-			func() tea.Msg { return activity.Fetch(ids.TeamID(m.TeamID), activityFeedPageLimit, unreadOnly) },
-		), true
+		a.activityView.RestoreItem(m.Item)
+		return toastWithClear(a, "Couldn't clear activity item: "+m.Err.Error(), 3*time.Second), true
 
 	case ActivitySelectedMsg:
 		// A switch landed between the selection and its delivery: the

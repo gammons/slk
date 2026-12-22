@@ -520,6 +520,24 @@ func (m *Model) RemoveItem(key string) {
 	m.dirty()
 }
 
+// RestoreItem puts back an item RemoveItem took, at its place in the
+// newest-first order, unless a reload already has. The cursor stays on the
+// item it is on.
+func (m *Model) RestoreItem(it core.ActivityItem) {
+	if slices.ContainsFunc(m.items, func(have core.ActivityItem) bool { return have.Key == it.Key }) {
+		return
+	}
+	i := slices.IndexFunc(m.items, func(have core.ActivityItem) bool { return have.FeedTS < it.FeedTS })
+	if i < 0 {
+		i = len(m.items)
+	}
+	if i <= m.selected && len(m.items) > 0 {
+		m.selected++
+	}
+	m.items = slices.Concat(m.items[:i], []core.ActivityItem{it}, m.items[i:])
+	m.dirty()
+}
+
 func (m *Model) clampSelection() {
 	if m.selected < 0 {
 		m.selected = 0
