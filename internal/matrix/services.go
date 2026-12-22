@@ -802,11 +802,15 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 				presence = event.PresenceOnline
 			}
 			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
-			defer cancel()
-			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: ""}); err != nil {
+			err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: ""})
+			cancel()
+			if err != nil {
 				b.log.Warn().Err(err).Msg("clearing Matrix status message")
 			}
-			if err := b.cli.Client.DeleteProfileField(ctx, "m.status"); err != nil {
+			ctx, cancel = context.WithTimeout(b.ctx(), 10*time.Second)
+			err = b.cli.Client.DeleteProfileField(ctx, "m.status")
+			cancel()
+			if err != nil {
 				b.log.Warn().Err(err).Msg("clearing Matrix profile status")
 			}
 		}()
@@ -825,6 +829,9 @@ func (b *Backend) setPresence(action core.PresenceAction, snoozeMinutes int) {
 			b.snoozing = true
 		}
 	} else {
+		if b.snoozing && action == core.PresenceEndDND && b.preSnoozePresence != "" {
+			presence = b.preSnoozePresence
+		}
 		b.snoozing = false
 		b.preSnoozePresence = ""
 	}
@@ -984,16 +991,18 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 		}
 		b.emit(status)
 		ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
-		defer cancel()
-		if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: msg}); err != nil {
+		err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: msg})
+		cancel()
+		if err != nil {
 			b.log.Warn().Err(err).Msg("setting Matrix status message")
 		}
-		var err error
+		ctx, cancel = context.WithTimeout(b.ctx(), 10*time.Second)
 		if fields == nil {
 			err = b.cli.Client.DeleteProfileField(ctx, "m.status")
 		} else {
 			err = b.cli.Client.SetProfileField(ctx, "m.status", fields)
 		}
+		cancel()
 		if err != nil {
 			b.log.Warn().Err(err).Msg("setting Matrix profile status")
 		}
@@ -1037,11 +1046,15 @@ func (b *Backend) setCustomStatus(text, shortcode string, expiration int64) {
 				presence = event.PresenceOnline
 			}
 			ctx, cancel := context.WithTimeout(b.ctx(), 10*time.Second)
-			defer cancel()
-			if err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: ""}); err != nil {
+			err := b.cli.Client.SetPresence(ctx, mautrix.ReqPresence{Presence: presence, StatusMsg: ""})
+			cancel()
+			if err != nil {
 				b.log.Warn().Err(err).Msg("clearing expired Matrix status message")
 			}
-			if err := b.cli.Client.DeleteProfileField(ctx, "m.status"); err != nil {
+			ctx, cancel = context.WithTimeout(b.ctx(), 10*time.Second)
+			err = b.cli.Client.DeleteProfileField(ctx, "m.status")
+			cancel()
+			if err != nil {
 				b.log.Warn().Err(err).Msg("clearing expired Matrix profile status")
 			}
 		}()
