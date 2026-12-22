@@ -129,10 +129,15 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 
 	case ThreadFollowSetMsg:
+		var refresh tea.Cmd
+		if m.Err == nil {
+			team := m.TeamID
+			refresh = func() tea.Msg { return ThreadsListDirtyMsg{TeamID: team} }
+		}
 		k := threadKey{ids.TeamID(m.TeamID), m.ChannelID, m.ThreadTS}
 		if want, ok := a.threadFollows[k]; ok && want != m.Follow {
 			// The user changed their mind while this was in flight.
-			return a.sendThreadFollow(k, want), true
+			return tea.Batch(a.sendThreadFollow(k, want), refresh), true
 		}
 		delete(a.threadFollows, k)
 		if m.Err != nil {
@@ -146,11 +151,7 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if m.Follow {
 			text = "Following thread"
 		}
-		team := m.TeamID
-		return tea.Batch(
-			toastWithClear(a, text, 2*time.Second),
-			func() tea.Msg { return ThreadsListDirtyMsg{TeamID: team} },
-		), true
+		return tea.Batch(toastWithClear(a, text, 2*time.Second), refresh), true
 
 	case threadFetchDebounceMsg:
 		// Drop stale debounce ticks: a later j/k has scheduled a

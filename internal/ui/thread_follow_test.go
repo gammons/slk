@@ -276,6 +276,21 @@ func TestFollow_LastChoiceIsSentAfterTheFirstAnswer(t *testing.T) {
 	}
 }
 
+// The queued choice may still fail, so the list has to show the accepted
+// one already.
+func TestFollow_AcceptedChoiceRefreshesTheListWhileAnotherWaits(t *testing.T) {
+	a, _ := followApp(t, nil, withMessages(messages.MessageItem{TS: "1.0"}))
+	focusMessages(t, a)
+	_, first := a.Update(keyPress('M'))
+	executeCommand(a, "follow")
+
+	_, cmd := a.Update(deliveredMsgs[ThreadFollowSetMsg](t, first)[0])
+
+	if dirty := deliveredMsgs[ThreadsListDirtyMsg](t, cmd); len(dirty) != 1 || dirty[0].TeamID != "T1" {
+		t.Errorf("list refreshes = %+v, want one for T1", dirty)
+	}
+}
+
 func TestThreadFollowSet_ReportsAndRefreshesTheThreadsList(t *testing.T) {
 	for _, tc := range []struct {
 		follow bool
