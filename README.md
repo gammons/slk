@@ -86,7 +86,9 @@ slk --matrix
 The first run asks for your Matrix ID and logs in, through the browser where
 the homeserver supports it (next-gen auth), otherwise with a password. Then
 it verifies this device with your recovery key, or sets up cross-signing and
-key backup for a new account. Spaces appear in the workspace rail, Home holds
+key backup for a new account. If another client set up cross-signing without
+a recovery key, slk warns before replacing it.
+Spaces appear in the workspace rail, Home holds
 rooms outside any space, and bridged chats (Signal, Google Messages) show
 delivery and read ticks on your own messages. `slk --matrix-logout` ends the
 session and deletes its local data in `~/.local/share/slk/matrix/`. The Matrix
