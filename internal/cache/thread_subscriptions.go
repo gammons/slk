@@ -44,31 +44,46 @@ func (db *DB) UpsertThreadSubscription(workspaceID, channelID, threadTS, lastRea
 	}
 	const q = `
 INSERT INTO thread_subscriptions
-    (workspace_id, channel_id, thread_ts, last_read, active, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)
+    (workspace_id, channel_id, thread_ts, last_read, active, updated_at, active_set_us)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(workspace_id, channel_id, thread_ts) DO UPDATE SET
-    last_read  = excluded.last_read,
-    active     = excluded.active,
-    updated_at = excluded.updated_at
+    last_read     = excluded.last_read,
+    active        = excluded.active,
+    updated_at    = excluded.updated_at,
+    active_set_us = CASE WHEN thread_subscriptions.active = excluded.active
+                         THEN thread_subscriptions.active_set_us ELSE excluded.active_set_us END
 `
-	_, err := db.conn.Exec(q, workspaceID, channelID, threadTS, lastRead, activeInt, time.Now().Unix())
+	now := time.Now()
+	_, err := db.conn.Exec(q, workspaceID, channelID, threadTS, lastRead, activeInt, now.Unix(), now.UnixMicro())
 	if err != nil {
 		return fmt.Errorf("upserting thread_subscriptions: %w", err)
 	}
 	return nil
 }
 
-// SetThreadSubscriptionActive follows or unfollows a thread the cache
-// already has a row for, keeping its read cursor. It never creates a row:
-// one without a cursor would show the whole thread as unread, and Slack's
+// SetThreadSubscriptionActive records that the user followed or unfollowed
+// a thread, keeping its read cursor. Following a thread the cache has no
+// cursor for writes nothing: it would show as all unread, and Slack's
 // thread_subscribed event brings the row with its cursor.
 func (db *DB) SetThreadSubscriptionActive(workspaceID, channelID, threadTS string, active bool) error {
-	const q = `
-UPDATE thread_subscriptions
-SET active = ?, updated_at = ?
-WHERE workspace_id=? AND channel_id=? AND thread_ts=?
+	now := time.Now()
+	q := `
+INSERT INTO thread_subscriptions
+    (active, updated_at, active_set_us, workspace_id, channel_id, thread_ts)
+VALUES (0, ?, ?, ?, ?, ?)
+ON CONFLICT(workspace_id, channel_id, thread_ts) DO UPDATE SET
+    active        = 0,
+    updated_at    = excluded.updated_at,
+    active_set_us = excluded.active_set_us
 `
-	if _, err := db.conn.Exec(q, active, time.Now().Unix(), workspaceID, channelID, threadTS); err != nil {
+	if active {
+		q = `
+UPDATE thread_subscriptions
+SET active = 1, updated_at = ?, active_set_us = ?
+WHERE workspace_id=? AND channel_id=? AND thread_ts=? AND last_read != ''
+`
+	}
+	if _, err := db.conn.Exec(q, now.Unix(), now.UnixMicro(), workspaceID, channelID, threadTS); err != nil {
 		return fmt.Errorf("updating thread subscription: %w", err)
 	}
 	return nil
@@ -228,15 +243,18 @@ ORDER BY channel_id, thread_ts
 // happened while the WS was disconnected. Tombstoning preserves the
 // row's LastRead so a later re-subscribe doesn't lose history.
 func (db *DB) ReconcileThreadSubscriptions(workspaceID string, fresh []ThreadSubscription) error {
-	return db.ReconcileThreadSubscriptionsAsOf(workspaceID, fresh, math.MaxInt64)
+	return db.reconcileThreadSubscriptions(workspaceID, fresh, math.MaxInt64)
 }
 
 // ReconcileThreadSubscriptionsAsOf is ReconcileThreadSubscriptions for a
-// list requested at asOf: a row written in a later second keeps its
-// `active`, because the user may have followed or unfollowed the thread
-// after Slack put the list together. Other writes count too; the next
-// sync settles those.
-func (db *DB) ReconcileThreadSubscriptionsAsOf(workspaceID string, fresh []ThreadSubscription, asOf int64) error {
+// list requested at asOf: a thread followed or unfollowed since then stays
+// that way, because Slack may have put the list together before the
+// change.
+func (db *DB) ReconcileThreadSubscriptionsAsOf(workspaceID string, fresh []ThreadSubscription, asOf time.Time) error {
+	return db.reconcileThreadSubscriptions(workspaceID, fresh, asOf.UnixMicro())
+}
+
+func (db *DB) reconcileThreadSubscriptions(workspaceID string, fresh []ThreadSubscription, asOfUS int64) error {
 	if workspaceID == "" {
 		return fmt.Errorf("ReconcileThreadSubscriptions: workspaceID required")
 	}
@@ -266,11 +284,11 @@ VALUES (?, ?, ?, ?, ?, 1, ?)
 ON CONFLICT(workspace_id, channel_id, thread_ts) DO UPDATE SET
     last_read    = excluded.last_read,
     latest_reply = excluded.latest_reply,
-    active       = CASE WHEN thread_subscriptions.updated_at > ? THEN thread_subscriptions.active ELSE 1 END,
+    active       = CASE WHEN thread_subscriptions.active_set_us >= ? THEN thread_subscriptions.active ELSE 1 END,
     updated_at   = excluded.updated_at
 `
 	for _, s := range fresh {
-		if _, err := tx.Exec(upsertQ, workspaceID, s.ChannelID, s.ThreadTS, s.LastRead, s.LatestReply, now, asOf); err != nil {
+		if _, err := tx.Exec(upsertQ, workspaceID, s.ChannelID, s.ThreadTS, s.LastRead, s.LatestReply, now, asOfUS); err != nil {
 			return fmt.Errorf("upserting fresh subscription (%s/%s): %w", s.ChannelID, s.ThreadTS, err)
 		}
 	}
@@ -279,8 +297,8 @@ ON CONFLICT(workspace_id, channel_id, thread_ts) DO UPDATE SET
 	// tombstone them. Walk the existing active rows once; tombstone in
 	// a second pass to avoid mutating during iteration.
 	rows, err := tx.Query(
-		`SELECT channel_id, thread_ts FROM thread_subscriptions WHERE workspace_id=? AND active=1 AND updated_at <= ?`,
-		workspaceID, asOf,
+		`SELECT channel_id, thread_ts FROM thread_subscriptions WHERE workspace_id=? AND active=1 AND active_set_us < ?`,
+		workspaceID, asOfUS,
 	)
 	if err != nil {
 		return fmt.Errorf("listing active for reconcile: %w", err)
