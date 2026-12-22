@@ -130,13 +130,14 @@ func (db *DB) UpdateThreadLastRead(workspaceID, channelID, threadTS, lastRead st
 	}
 	const q = `
 INSERT INTO thread_subscriptions
-    (workspace_id, channel_id, thread_ts, last_read, active, updated_at)
-VALUES (?, ?, ?, ?, 1, ?)
+    (workspace_id, channel_id, thread_ts, last_read, active, updated_at, active_set_us)
+VALUES (?, ?, ?, ?, 1, ?, ?)
 ON CONFLICT(workspace_id, channel_id, thread_ts) DO UPDATE SET
     last_read  = excluded.last_read,
     updated_at = excluded.updated_at
 `
-	if _, err := db.conn.Exec(q, workspaceID, channelID, threadTS, lastRead, time.Now().Unix()); err != nil {
+	now := time.Now()
+	if _, err := db.conn.Exec(q, workspaceID, channelID, threadTS, lastRead, now.Unix(), now.UnixMicro()); err != nil {
 		return fmt.Errorf("updating thread last_read: %w", err)
 	}
 	return nil

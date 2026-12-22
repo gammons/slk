@@ -71,6 +71,7 @@ func TestReconcileAsOf_KeepsFollowChangesMadeSince(t *testing.T) {
 	must(db.SetThreadSubscriptionActive("T1", "C1", "unfollowed since, new to the cache", false))
 	must(db.UpdateThreadLastRead("T1", "C1", "only read since, listed", "1.6"))
 	must(db.UpsertThreadSubscription("T1", "C1", "unsubscribed event", "1.5", false))
+	must(db.UpdateThreadLastRead("T1", "C1", "first seen in a marked event", "1.5"))
 	var listed []ThreadSubscription
 	for _, ts := range []string{"unfollowed since", "unfollowed since, new to the cache", "unfollowed before", "only read since, listed", "unsubscribed event"} {
 		listed = append(listed, ThreadSubscription{ChannelID: "C1", ThreadTS: ts, LastRead: "1.5"})
@@ -86,6 +87,7 @@ func TestReconcileAsOf_KeepsFollowChangesMadeSince(t *testing.T) {
 		"followed before":                    false,
 		"only read since, listed":            true,
 		"unsubscribed event":                 false,
+		"first seen in a marked event":       true,
 	} {
 		if got, _ := db.IsThreadSubscribed("T1", "C1", ts); got != want {
 			t.Errorf("%s: subscribed = %v, want %v", ts, got, want)
