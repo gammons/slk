@@ -336,7 +336,9 @@ var reduceActivity reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if m.TeamID != a.activeTeamID {
 			return nil, true
 		}
-		a.activityView.RestoreItem(m.Item)
+		if m.Item.IsUnread || !a.activityView.UnreadOnly() {
+			a.activityView.RestoreItem(m.Item)
+		}
 		return toastWithClear(a, "Couldn't clear activity item: "+m.Err.Error(), 3*time.Second), true
 
 	case ActivitySelectedMsg:

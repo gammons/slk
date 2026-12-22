@@ -96,6 +96,23 @@ func TestActivityC_RefusalBringsTheItemBack(t *testing.T) {
 	}
 }
 
+// Slack filters the unread-only list, so nothing would take a read item
+// off it again.
+func TestActivityC_RefusalKeepsAReadItemOffTheUnreadList(t *testing.T) {
+	read := unreadMention("k1")
+	read.IsUnread = false
+	a, _ := activityClearApp(t, errors.New("invalid_arguments"), read, unreadMention("k2"))
+	_, cmd := a.Update(keyPress('c'))
+	a.Update(ActivityToggleUnreadMsg{})
+	a.Update(ActivityListLoadedMsg{TeamID: "T1", Items: []core.ActivityItem{unreadMention("k2")}})
+
+	a.Update(deliveredMsgs[ActivityClearedMsg](t, cmd)[0])
+
+	if got := activityKeys(a); got != "k2" {
+		t.Errorf("unread-only list = %q after a refused clear, want k2", got)
+	}
+}
+
 // Slack can answer a reload from before the clear, and that answer can
 // arrive before or after the clear's own.
 func TestActivityC_OlderListDoesNotBringTheItemBack(t *testing.T) {
