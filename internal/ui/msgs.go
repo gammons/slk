@@ -269,6 +269,9 @@ type (
 	ActivityListLoadedMsg struct {
 		TeamID string
 		Items  []core.ActivityItem
+		// request numbers the list requests in the order they were made
+		// (App.fetchActivity).
+		request int
 	}
 	// ActivitySelectedMsg is dispatched when the user presses Enter on
 	// (or clicks) an Activity row. The App opens the underlying thread

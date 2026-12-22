@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ids"
 )
@@ -136,23 +138,81 @@ func TestActivityC_OlderListDoesNotBringTheItemBack(t *testing.T) {
 	}
 }
 
+// feedApp is activityClearApp with a feed Slack answers from: whatever
+// *feed holds when a request runs.
+func feedApp(t *testing.T, items ...core.ActivityItem) (a *App, feed *[]core.ActivityItem) {
+	t.Helper()
+	a, _ = activityClearApp(t, nil, items...)
+	feed = &items
+	a.SetActivityService(core.NewActivityService(core.ActivityServiceFuncs{
+		Fetch: func(team ids.TeamID, _ int, _ bool) core.Msg {
+			return ActivityListLoadedMsg{TeamID: string(team), Items: *feed}
+		},
+		Clear: func(team ids.TeamID, it core.ActivityItem) core.Cmd {
+			return func() core.Msg { return ActivityClearedMsg{TeamID: string(team), Item: it} }
+		},
+	}))
+	return a, feed
+}
+
+// answer runs the list request msg makes and returns Slack's answer,
+// which the test delivers when it likes.
+func answer(t *testing.T, a *App, msg tea.Msg) ActivityListLoadedMsg {
+	t.Helper()
+	_, cmd := a.Update(msg)
+	return deliveredMsgs[ActivityListLoadedMsg](t, cmd)[0]
+}
+
+func clearSelected(t *testing.T, a *App) {
+	t.Helper()
+	_, cmd := a.Update(keyPress('c'))
+	a.Update(deliveredMsgs[ActivityClearedMsg](t, cmd)[0])
+}
+
+// The unread-only list never has a read item, so its absence there says
+// nothing about whether an answer from before the clear is still to come.
+func TestActivityC_UnreadOnlyListDoesNotForgetTheClear(t *testing.T) {
+	read := unreadMention("k1")
+	read.IsUnread = false
+	a, feed := feedApp(t, read, unreadMention("k2"))
+	beforeClear := answer(t, a, ActivityViewActivatedMsg{})
+	clearSelected(t, a)
+	*feed = []core.ActivityItem{unreadMention("k2")}
+
+	a.Update(answer(t, a, ActivityToggleUnreadMsg{}))
+	a.Update(beforeClear)
+
+	if got := activityKeys(a); got != "k2" {
+		t.Errorf("list = %q, want k2", got)
+	}
+}
+
+// Slack may answer two requests in either order; the later one stands.
+func TestActivityList_OlderAnswerDoesNotReplaceANewerOne(t *testing.T) {
+	a, feed := feedApp(t, unreadMention("k1"))
+	older := answer(t, a, ActivityViewActivatedMsg{})
+	*feed = []core.ActivityItem{unreadMention("k2"), unreadMention("k1")}
+
+	a.Update(answer(t, a, ActivityViewActivatedMsg{}))
+	a.Update(older)
+
+	if got := activityKeys(a); got != "k2 k1" {
+		t.Errorf("list = %q, want the newer k2 k1", got)
+	}
+}
+
 // A new reply puts a cleared thread back in the feed under the same key,
 // and so does undoing the clear in another client.
 func TestActivityC_ItemSlackBringsBackIsShown(t *testing.T) {
 	newer := unreadMention("k1")
 	newer.FeedTS = "9.9"
-	for name, lists := range map[string][][]core.ActivityItem{
-		"new activity":    {{newer, unreadMention("k2")}},
-		"uncleared later": {{unreadMention("k2")}, {unreadMention("k1"), unreadMention("k2")}},
-	} {
+	for name, back := range map[string]core.ActivityItem{"new activity": newer, "uncleared elsewhere": unreadMention("k1")} {
 		t.Run(name, func(t *testing.T) {
-			a, _ := activityClearApp(t, nil, unreadMention("k1"), unreadMention("k2"))
-			_, cmd := a.Update(keyPress('c'))
-			a.Update(deliveredMsgs[ActivityClearedMsg](t, cmd)[0])
+			a, feed := feedApp(t, unreadMention("k1"), unreadMention("k2"))
+			clearSelected(t, a)
+			*feed = []core.ActivityItem{back, unreadMention("k2")}
 
-			for _, items := range lists {
-				a.Update(ActivityListLoadedMsg{TeamID: "T1", Items: items})
-			}
+			a.Update(answer(t, a, ActivityViewActivatedMsg{}))
 
 			if got := activityKeys(a); got != "k1 k2" {
 				t.Errorf("list = %q, want k1 k2", got)

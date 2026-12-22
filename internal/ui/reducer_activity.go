@@ -32,7 +32,7 @@
 package ui
 
 import (
-	"strings"
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -66,6 +66,32 @@ func activityRefs(items []core.ActivityItem) map[string][]string {
 // activityFeedPageLimit is the number of items requested per
 // activity.feed page. Matches the desktop client's default page size.
 const activityFeedPageLimit = 50
+
+// fetchActivity requests teamID's Activity list under the view's current
+// filter. Requests are numbered because Slack may answer them in any
+// order.
+func (a *App) fetchActivity(teamID string) tea.Cmd {
+	a.activityRequests++
+	activity, unreadOnly, request := a.activity, a.activityView.UnreadOnly(), a.activityRequests
+	return func() tea.Msg {
+		msg := activity.Fetch(ids.TeamID(teamID), activityFeedPageLimit, unreadOnly)
+		if list, ok := msg.(ActivityListLoadedMsg); ok {
+			list.request = request
+			return list
+		}
+		return msg
+	}
+}
+
+// clearedActivity is an Activity item the user cleared.
+type clearedActivity struct {
+	feedTS string
+	// confirmed is set once Slack accepted the clear, and lastRequest is
+	// the newest list request made by then: only the answers up to it can
+	// be from before the clear.
+	confirmed   bool
+	lastRequest int
+}
 
 // activityRead tracks one Activity item's read-state requests to Slack.
 // At most one is in flight per item: two concurrent requests could reach
@@ -155,9 +181,9 @@ func (a *App) clearSelectedActivity() tea.Cmd {
 	}
 	k := activityReadKey(a.activeTeamID, it.Key)
 	if a.activityCleared == nil {
-		a.activityCleared = map[string]string{}
+		a.activityCleared = map[string]clearedActivity{}
 	}
-	a.activityCleared[k] = it.FeedTS
+	a.activityCleared[k] = clearedActivity{feedTS: it.FeedTS}
 	// Clearing also marks the item read, so a read change still under way
 	// has nothing left to undo if it fails.
 	delete(a.activityReads, k)
@@ -168,29 +194,24 @@ func (a *App) clearSelectedActivity() tea.Cmd {
 	return cmd
 }
 
-// dropClearedActivity returns items without the ones the user has
-// cleared, and forgets those teamID's list no longer has. The feed_ts must
-// match: new activity brings a cleared item back under the same key.
-func (a *App) dropClearedActivity(teamID string, items []core.ActivityItem) []core.ActivityItem {
-	if len(a.activityCleared) == 0 {
-		return items
-	}
-	stale := map[string]bool{}
-	kept := make([]core.ActivityItem, 0, len(items))
-	for _, it := range items {
-		k := activityReadKey(teamID, it.Key)
-		if ts, ok := a.activityCleared[k]; ok && ts == it.FeedTS {
-			stale[k] = true
-			continue
-		}
-		kept = append(kept, it)
-	}
-	for k := range a.activityCleared {
-		if strings.HasPrefix(k, activityReadKey(teamID, "")) && !stale[k] {
+// dropClearedActivity returns list's items without the ones the user has
+// cleared since Slack may have put it together. The feed_ts must match: new
+// activity brings a cleared item back under the same key. A list requested
+// after Slack confirmed a clear is right about that item, so the clear is
+// forgotten.
+func (a *App) dropClearedActivity(list ActivityListLoadedMsg) []core.ActivityItem {
+	for k, c := range a.activityCleared {
+		if c.confirmed && list.request > c.lastRequest {
 			delete(a.activityCleared, k)
 		}
 	}
-	return kept
+	if len(a.activityCleared) == 0 {
+		return list.Items
+	}
+	return slices.DeleteFunc(slices.Clone(list.Items), func(it core.ActivityItem) bool {
+		c, ok := a.activityCleared[activityReadKey(list.TeamID, it.Key)]
+		return ok && c.feedTS == it.FeedTS
+	})
 }
 
 // activateUnopenableActivity is Enter on an item with no conversation (a
@@ -223,33 +244,28 @@ var reduceActivity reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		// Activation is a single event -- fire the fetch immediately so
 		// the feed populates without artificial delay. The unread-only
 		// flag lives on the view; the server does the filtering.
-		activity := a.activity
-		team := ids.TeamID(a.activeTeamID)
-		unreadOnly := a.activityView.UnreadOnly()
-		return func() tea.Msg {
-			return activity.Fetch(team, activityFeedPageLimit, unreadOnly)
-		}, true
+		return a.fetchActivity(a.activeTeamID), true
 
 	case ActivityToggleUnreadMsg:
 		_ = m
 		// Flip the unread-only filter and re-fetch so the server
 		// re-filters. The view only tracks the flag; it does no
 		// client-side filtering.
-		unreadOnly := a.activityView.ToggleUnreadOnly()
+		a.activityView.ToggleUnreadOnly()
 		if a.activeTeamID == "" {
 			return nil, true
 		}
-		activity := a.activity
-		team := ids.TeamID(a.activeTeamID)
-		return func() tea.Msg {
-			return activity.Fetch(team, activityFeedPageLimit, unreadOnly)
-		}, true
+		return a.fetchActivity(a.activeTeamID), true
 
 	case ActivityListLoadedMsg:
 		if m.TeamID != a.activeTeamID {
 			return nil, true
 		}
-		a.activityView.SetItems(a.dropClearedActivity(m.TeamID, m.Items))
+		if m.request < a.activityShown {
+			return nil, true
+		}
+		a.activityShown = m.request
+		a.activityView.SetItems(a.dropClearedActivity(m))
 		// No badge write here: the badge is the workspace's total
 		// unread activity (ActivityBadgeUpdatedMsg), not the loaded
 		// page's unread count - the page holds only the newest items,
@@ -325,10 +341,15 @@ var reduceActivity reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return toastWithClear(a, "Couldn't mark activity item "+state+": "+m.Err.Error(), 3*time.Second), true
 
 	case ActivityClearedMsg:
+		k := activityReadKey(m.TeamID, m.Item.Key)
 		if m.Err == nil {
+			if c, ok := a.activityCleared[k]; ok {
+				c.confirmed, c.lastRequest = true, a.activityRequests
+				a.activityCleared[k] = c
+			}
 			return nil, true
 		}
-		delete(a.activityCleared, activityReadKey(m.TeamID, m.Item.Key))
+		delete(a.activityCleared, k)
 		if m.Item.IsUnread {
 			// For any workspace, as in the ActivityReadSetMsg arm.
 			a.adjustActivityBadge(m.TeamID, false)
