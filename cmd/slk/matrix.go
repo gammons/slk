@@ -120,7 +120,7 @@ func matrixLogout() error {
 		return fmt.Errorf("server logout failed: %w\nLocal data kept in %s; run slk --matrix-logout again, or %s and delete that directory", err, dataDir, hint)
 	}
 	b.Stop()
-	for _, name := range append(matrixDBFiles, "pickle.key") {
+	for _, name := range append(append([]string{}, matrixDBFiles...), "pickle.key", "marks.db", "marks.db-wal", "marks.db-shm") {
 		_ = os.Remove(filepath.Join(dataDir, name))
 	}
 	_ = os.RemoveAll(matrixImageCacheDir())
@@ -192,15 +192,15 @@ func runMatrix() error {
 		clipboardOK = false
 	}
 
-	dbPath := filepath.Join(xdgData(), "cache.db")
-	if err := os.MkdirAll(xdgData(), 0700); err != nil {
+	dataDir := matrixDataDir()
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return fmt.Errorf("creating data dir: %w", err)
 	}
-	db, err := cache.New(dbPath)
+	marksDB, err := cache.New(filepath.Join(dataDir, "marks.db"))
 	if err != nil {
-		return fmt.Errorf("opening cache: %w", err)
+		return fmt.Errorf("opening marks cache: %w", err)
 	}
-	defer db.Close()
+	defer marksDB.Close()
 
 	app := ui.NewApp()
 	applyUISettings(app, uiSettingsFromConfig(cfg))
@@ -230,7 +230,7 @@ func runMatrix() error {
 	app.SetShowJumpOverlay(cfg.EffectiveShowJumpOverlay())
 	app.SetMarksPersistStore(ui.NewMarksPersistStore(ui.MarksPersistStoreFuncs{
 		Upsert: func(teamID, letter string, m ui.Mark) error {
-			return db.UpsertMark(teamID, letter, cache.Mark{
+			return marksDB.UpsertMark(teamID, letter, cache.Mark{
 				ChannelID:   string(m.ChannelID),
 				MessageTS:   string(m.MessageTS),
 				ThreadTS:    string(m.ThreadTS),
@@ -241,7 +241,7 @@ func runMatrix() error {
 			})
 		},
 		List: func(teamID string) ([]ui.Mark, error) {
-			rows, err := db.ListMarks(teamID)
+			rows, err := marksDB.ListMarks(teamID)
 			if err != nil {
 				return nil, err
 			}
@@ -264,7 +264,7 @@ func runMatrix() error {
 			return out, nil
 		},
 		Delete: func(teamID, letter string) error {
-			return db.DeleteMark(teamID, letter)
+			return marksDB.DeleteMark(teamID, letter)
 		},
 	}))
 	app.SetMarksPersistAll(cfg.Marks.PersistAll)
