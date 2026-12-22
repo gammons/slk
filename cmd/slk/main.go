@@ -565,7 +565,9 @@ func run() error {
 		railTeamIDs = append(railTeamIDs, it.ID)
 	}
 	applyUISettings(app, uiSettingsFromConfig(cfg))
-	app.SetFoldedSections(foldedSections(db, cfg.Sidebar.StartCollapsed))
+	folded := newFoldedSections(db, cfg.Sidebar.StartCollapsed)
+	defer folded.flush()
+	app.SetFoldedSections(folded.load(), folded.save)
 	app.SetEditorService(core.NewEditorService(editor.WriteDraft, editor.Edit, editor.TakeDraft))
 	if editor, ok := ui.ResolveEditor(cfg.Compose.Editor); ok {
 		app.SetComposeEditor(editor)
