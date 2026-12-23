@@ -49,6 +49,8 @@
 | `Ctrl+b` | Any | Toggle sidebar |
 | `Ctrl+g` | Normal | Toggle the workspace rail (with it hidden, the status bar shows the active workspace's initials) |
 | `Ctrl+]` | Any | Toggle thread panel |
+| `[` / `]` | Normal | Narrow / widen the sidebar (saved per workspace) |
+| `{` / `}` | Normal | Narrow / widen the thread panel when it is beside the messages (saved per workspace) |
 | `f` | Normal | Toggle fullscreen for the focused pane (channel list, messages or thread); while fullscreen, moving focus (`Tab`, `h`/`l`, `Enter`) shows the newly focused pane fullscreen, and closing a fullscreen thread yourself (`Esc`, `q`, `Ctrl+]`) returns to the panes |
 | `Enter` | Normal (drafts) | Open the highlighted draft's channel or thread, with the draft in the composer |
 | `d` | Normal (drafts) | Delete the highlighted draft (asks first) |

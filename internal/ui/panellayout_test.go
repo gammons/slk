@@ -40,7 +40,7 @@ func TestPanelLayoutCompute(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			l := newPanelLayout()
-			f := l.Compute(tt.width, 30, testRailW, testSidebarW, tt.sidebar, tt.thread, tt.threadFront, false)
+			f := l.Compute(tt.width, 30, testRailW, testSidebarW, 0, tt.sidebar, tt.thread, tt.threadFront, false)
 			got := want{f.MsgWidth, f.MsgBorder, f.ThreadWidth, f.ThreadBorder}
 			if got != tt.want {
 				t.Fatalf("widths = %+v, want %+v", got, tt.want)
@@ -55,6 +55,40 @@ func TestPanelLayoutCompute(t *testing.T) {
 			}
 			if f.ContentHeight != 29 {
 				t.Errorf("ContentHeight = %d, want 29", f.ContentHeight)
+			}
+		})
+	}
+}
+
+// TestPanelLayoutCompute_ChosenThreadWidth: a chosen thread width replaces
+// the automatic one and its 80-column minimum, so a narrower thread also
+// fits beside the messages on a narrower terminal.
+func TestPanelLayoutCompute_ChosenThreadWidth(t *testing.T) {
+	type want struct{ msgW, thrW int }
+	tests := []struct {
+		name  string
+		width int
+		pref  int
+		want  want
+	}{
+		{"narrower than automatic", 200, 60, want{98, 60}},
+		{"wider than automatic", 200, 100, want{58, 100}},
+		{"capped so messages keep 40", 200, 150, want{40, 118}},
+		{"raised to the 40 minimum", 200, 5, want{118, 40}},
+		{"60 fits beside messages at 142", 142, 60, want{40, 60}},
+		{"60 stacks at 141", 141, 60, want{101, 0}},
+		{"a wide choice stacks where automatic does", 161, 150, want{121, 0}},
+		{"a wide choice is capped at the threshold", 162, 150, want{40, 80}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := newPanelLayout()
+			f := l.Compute(tt.width, 30, testRailW, testSidebarW, tt.pref, true, true, false, false)
+			if got := (want{f.MsgWidth, f.ThreadWidth}); got != tt.want {
+				t.Fatalf("widths = %+v, want %+v", got, tt.want)
+			}
+			if l.threadEnd != tt.width {
+				t.Errorf("bands end at %d, want %d", l.threadEnd, tt.width)
 			}
 		})
 	}
@@ -103,7 +137,7 @@ func TestPanelLayoutCompute_Sweep(t *testing.T) {
 			for _, thread := range []bool{true, false} {
 				for _, front := range []bool{true, false} {
 					l := newPanelLayout()
-					f := l.Compute(width, 30, testRailW, testSidebarW, sidebar, thread, front, false)
+					f := l.Compute(width, 30, testRailW, testSidebarW, 0, sidebar, thread, front, false)
 					area := width - testRailW
 					if sidebar {
 						area -= testSidebarW + 2

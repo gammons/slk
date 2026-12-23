@@ -217,7 +217,7 @@ func runMatrix() error {
 	app.SetShowWorkspaceRail(cfg.Appearance.ShowWorkspaceRail)
 	app.SetShowJumpOverlay(cfg.EffectiveShowJumpOverlay())
 	// Themes are not saved per space yet: a switch lasts the session.
-	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(int) {}))
+	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(int) {}, func(int) {}))
 	avatars := setupMatrixAvatars(app, b, images.fetcher, images.proto)
 	installServices(app, b.Services())
 

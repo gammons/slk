@@ -9,9 +9,15 @@ import (
 	"strings"
 )
 
-// saveWorkspaceWidth rewrites or appends a sidebar_width entry in
+// The [workspaces.<slug>] keys saveWorkspaceWidth writes.
+const (
+	sidebarWidthKey = "sidebar_width"
+	threadWidthKey  = "thread_width"
+)
+
+// saveWorkspaceWidth rewrites or appends a widthKey entry in
 // [workspaces.<tomlKey>]. Mirrors saveWorkspaceTheme.
-func saveWorkspaceWidth(configPath, tomlKey, teamID, teamName string, width int) error {
+func saveWorkspaceWidth(configPath, tomlKey, teamID, teamName, widthKey string, width int) error {
 	configWriteMu.Lock()
 	defer configWriteMu.Unlock()
 
@@ -48,8 +54,8 @@ func saveWorkspaceWidth(configPath, tomlKey, teamID, teamName string, width int)
 		updated := false
 		for j := sectionStart + 1; j < end; j++ {
 			t := strings.TrimSpace(lines[j])
-			if strings.HasPrefix(t, "sidebar_width") && strings.Contains(t, "=") {
-				lines[j] = "sidebar_width = " + strconv.Itoa(width)
+			if strings.HasPrefix(t, widthKey) && strings.Contains(t, "=") {
+				lines[j] = widthKey + " = " + strconv.Itoa(width)
 				updated = true
 				break
 			}
@@ -57,7 +63,7 @@ func saveWorkspaceWidth(configPath, tomlKey, teamID, teamName string, width int)
 		if !updated {
 			newLines := make([]string, 0, len(lines)+1)
 			newLines = append(newLines, lines[:sectionStart+1]...)
-			newLines = append(newLines, "sidebar_width = "+strconv.Itoa(width))
+			newLines = append(newLines, widthKey+" = "+strconv.Itoa(width))
 			newLines = append(newLines, lines[sectionStart+1:]...)
 			lines = newLines
 		}
@@ -74,6 +80,6 @@ func saveWorkspaceWidth(configPath, tomlKey, teamID, teamName string, width int)
 	}
 	commentLine := "# " + safeName
 	legacyHeader := fmt.Sprintf("[workspaces.%s]", teamID)
-	lines = append(lines, commentLine, legacyHeader, "sidebar_width = "+strconv.Itoa(width))
+	lines = append(lines, commentLine, legacyHeader, widthKey+" = "+strconv.Itoa(width))
 	return writeConfigAtomic(configPath, []byte(strings.Join(lines, "\n")))
 }

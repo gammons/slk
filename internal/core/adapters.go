@@ -727,13 +727,15 @@ func (p presenceAdapter) SendTyping(channelID string) {
 func NewSettingsService(
 	saveTheme func(teamID, name string, scope ThemeScope),
 	saveSidebarWidth func(width int),
+	saveThreadWidth func(width int),
 ) SettingsService {
-	return settingsAdapter{saveTheme: saveTheme, saveSidebarWidth: saveSidebarWidth}
+	return settingsAdapter{saveTheme: saveTheme, saveSidebarWidth: saveSidebarWidth, saveThreadWidth: saveThreadWidth}
 }
 
 type settingsAdapter struct {
 	saveTheme        func(teamID, name string, scope ThemeScope)
 	saveSidebarWidth func(width int)
+	saveThreadWidth  func(width int)
 }
 
 func (s settingsAdapter) SaveTheme(teamID, name string, scope ThemeScope) {
@@ -745,6 +747,12 @@ func (s settingsAdapter) SaveTheme(teamID, name string, scope ThemeScope) {
 func (s settingsAdapter) SaveSidebarWidth(width int) {
 	if s.saveSidebarWidth != nil {
 		s.saveSidebarWidth(width)
+	}
+}
+
+func (s settingsAdapter) SaveThreadWidth(width int) {
+	if s.saveThreadWidth != nil {
+		s.saveThreadWidth(width)
 	}
 }
 

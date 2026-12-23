@@ -224,6 +224,12 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 			a.settings.SaveSidebarWidth(a.sidebar.Width())
 		}
 
+	case key.Matches(msg, a.keys.ThreadGrow):
+		a.stepThreadWidth(threadWidthStep)
+
+	case key.Matches(msg, a.keys.ThreadShrink):
+		a.stepThreadWidth(-threadWidthStep)
+
 	case key.Matches(msg, a.keys.ToggleThread):
 		a.ToggleThread()
 

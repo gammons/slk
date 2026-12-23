@@ -797,10 +797,13 @@ type App struct {
 	// stacks are session-only by design.
 	navHistory *navHistoryStore
 
-	// sidebarMouseResize enables dragging the sidebar's right border;
-	// sidebarResizeFrom is the width a drag started at, 0 when none is on.
-	sidebarMouseResize bool
-	sidebarResizeFrom  int
+	// threadWidth is the active workspace's chosen thread pane width in
+	// columns, 0 for the automatic width (panelLayout.Compute).
+	threadWidth int
+	// mouseResize enables dragging pane borders; resize is the drag in
+	// progress (pane_resize.go).
+	mouseResize bool
+	resize      paneResize
 	// sortChannels is [sidebar] sort_channels, and slackChannelSort and
 	// slackBoostUnreads the active workspace's Slack prefs it follows
 	// when "auto" (see applyChannelSort).
@@ -1329,7 +1332,7 @@ func (a *App) threadDrawnAlone() bool {
 		return false
 	}
 	var scratch panelLayout
-	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(),
+	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(), a.threadWidth,
 		a.sidebarVisible, a.threadVisible, a.threadInFront(), a.compact)
 	return frame.MsgWidth == 0
 }
@@ -1342,7 +1345,7 @@ func (a *App) threadBesideMessages() bool {
 		return false
 	}
 	var scratch panelLayout
-	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(),
+	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(), a.threadWidth,
 		a.sidebarVisible, true, false, a.compact)
 	return frame.MsgWidth > 0 && frame.ThreadWidth > 0
 }
@@ -1385,7 +1388,7 @@ func (a *App) frameInto(l *panelLayout) panelLayoutFrame {
 	if a.fullscreen {
 		return l.ComputeFullscreen(a.width, a.height, a.fullscreenPanel(), a.compact)
 	}
-	return l.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(),
+	return l.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(), a.threadWidth,
 		a.sidebarVisible, a.threadVisible, a.threadInFront(), a.compact)
 }
 
@@ -1418,7 +1421,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, handled := dispatchReducers(a, msg,
 		a.presence,
 		a.preview,
-		reduceSidebarResize,
+		reducePaneResize,
 		a.drag,
 		a.typing,
 		a.bootstrap,
@@ -4494,7 +4497,7 @@ func (a *App) SetSidebarStyle(s SidebarStyle) {
 	a.sidebar.SetSortDMsByRecency(s.SortDMsByRecency)
 	a.sortChannels = s.SortChannels
 	a.applyChannelSort()
-	a.sidebarMouseResize = s.MouseResize
+	a.mouseResize = s.MouseResize
 }
 
 // setSlackChannelSort records the active workspace's Slack sidebar sort

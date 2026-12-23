@@ -648,8 +648,8 @@ func run() error {
 		}
 	}
 
-	// Wire sidebar width saver: always persist to the active workspace.
-	saveSidebarWidth := func(width int) {
+	// Wire the pane width savers: always persist to the active workspace.
+	saveWidth := func(widthKey string, width int, remember func(teamID string, width int) string) {
 		active := router.Active()
 		if active == nil {
 			return
@@ -659,12 +659,14 @@ func run() error {
 		if wctx := router.ByID(teamID); wctx != nil && wctx.TeamName != "" {
 			teamName = wctx.TeamName
 		}
-		tomlKey := workspacesStore.SaveSidebarWidth(teamID, width)
-		if err := saveWorkspaceWidth(configPath, tomlKey, teamID, teamName, width); err != nil {
-			log.Printf("save workspace sidebar width: %v", err)
+		tomlKey := remember(teamID, width)
+		if err := saveWorkspaceWidth(configPath, tomlKey, teamID, teamName, widthKey, width); err != nil {
+			log.Printf("save workspace %s: %v", widthKey, err)
 		}
 	}
-	app.SetSettingsService(core.NewSettingsService(saveTheme, saveSidebarWidth))
+	app.SetSettingsService(core.NewSettingsService(saveTheme,
+		func(width int) { saveWidth(sidebarWidthKey, width, workspacesStore.SaveSidebarWidth) },
+		func(width int) { saveWidth(threadWidthKey, width, workspacesStore.SaveThreadWidth) }))
 
 	// Suppression rules (:suppress, [[workspaces.<key>.suppress]]):
 	// the store is the one copy, read by every workspace's event
@@ -1723,6 +1725,7 @@ func run() error {
 			UserHandles:      userIDHandles(db),
 			Theme:            snap.ResolveTheme(teamID),
 			SidebarWidth:     snap.ResolveWidth(teamID),
+			ThreadWidth:      snap.ThreadWidth(teamID),
 			Channels:         channels,
 			FinderItems:      wctx.FinderItems,
 			// A private copy: the UI must never share a map with the
@@ -2033,6 +2036,7 @@ func run() error {
 				UserHandles:      userIDHandles(db),
 				Theme:            cfgSnap.ResolveTheme(wctx.TeamID),
 				SidebarWidth:     cfgSnap.ResolveWidth(wctx.TeamID),
+				ThreadWidth:      cfgSnap.ThreadWidth(wctx.TeamID),
 				// Detach both UI snapshots before the event owner starts.
 				Channels:    slices.Clone(wctx.Channels),
 				FinderItems: slices.Clone(wctx.FinderItems),

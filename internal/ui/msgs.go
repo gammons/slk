@@ -481,6 +481,7 @@ type (
 		UserHandles  map[string]string
 		Theme        string // resolved theme name (per-workspace or global default)
 		SidebarWidth int    // resolved sidebar width (per-workspace or global default)
+		ThreadWidth  int    // the workspace's thread pane width, 0 for automatic
 		Channels     []sidebar.ChannelItem
 		// ChannelNames includes known non-member channels for mention rendering.
 		ChannelNames map[string]string
@@ -607,6 +608,7 @@ type (
 		UserHandles  map[string]string
 		Theme        string // resolved theme name (per-workspace or global default)
 		SidebarWidth int    // resolved sidebar width (per-workspace or global default)
+		ThreadWidth  int    // the workspace's thread pane width, 0 for automatic
 		Channels     []sidebar.ChannelItem
 		// ChannelNames includes known non-member channels for mention rendering.
 		ChannelNames map[string]string
