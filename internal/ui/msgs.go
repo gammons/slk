@@ -21,6 +21,7 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 	emojiutil "github.com/gammons/slk/internal/emoji"
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/searchresults"
@@ -995,6 +996,17 @@ type ThreadMarkedLocalMsg struct {
 	ChannelID string
 	ThreadTS  string
 	TS        string
+	Err       error
+}
+
+// ThreadFollowSetMsg reports the outcome of following (Follow) or
+// unfollowing a thread. Err is nil when Slack accepted it, in which case
+// thread_subscriptions already agrees.
+type ThreadFollowSetMsg struct {
+	TeamID    string
+	ChannelID ids.ChannelID
+	ThreadTS  ids.ThreadTS
+	Follow    bool
 	Err       error
 }
 

@@ -1688,6 +1688,26 @@ func (c *Client) MarkThread(ctx context.Context, channelID, threadTS, ts string)
 	return c.markThread(ctx, channelID, threadTS, ts, true)
 }
 
+// SetThreadFollowed follows or unfollows a thread through Slack's
+// undocumented subscriptions.thread.add / subscriptions.thread.remove,
+// the calls behind the official clients' "Get notified about new
+// replies" and "Turn off notifications for replies". The setting lives on
+// Slack's side, so it applies to every client the user has.
+func (c *Client) SetThreadFollowed(ctx context.Context, channelID, threadTS string, follow bool) error {
+	method := "subscriptions.thread.remove"
+	if follow {
+		method = "subscriptions.thread.add"
+	}
+	raw, err := c.postForm(ctx, method, url.Values{
+		"channel":   {channelID},
+		"thread_ts": {threadTS},
+	})
+	if err != nil {
+		return err
+	}
+	return parseOKResponse(method, raw)
+}
+
 // MarkChannelUnread rolls the channel's read watermark backward to ts,
 // effectively making the message at ts and every newer message in the
 // channel unread again. Pass ts == "" to mark the entire channel unread

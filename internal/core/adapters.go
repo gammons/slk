@@ -205,6 +205,7 @@ type ThreadServiceFuncs struct {
 	Fetch               ThreadFetchFunc
 	CacheRead           ThreadCacheReadFunc
 	Mark                ThreadMarkFunc
+	SetFollowed         ThreadFollowFunc
 	SendReply           ThreadReplySendFunc
 	ListFetch           ThreadsListFetchFunc
 	EnsureSubscriptions func(teamID ids.TeamID)
@@ -241,6 +242,13 @@ func (t threadAdapter) Mark(channelID ids.ChannelID, threadTS ids.ThreadTS, ts i
 		return nil
 	}
 	return t.fns.Mark(channelID, threadTS, ts)
+}
+
+func (t threadAdapter) SetFollowed(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd {
+	if t.fns.SetFollowed == nil {
+		return nil
+	}
+	return t.fns.SetFollowed(teamID, channelID, threadTS, follow)
 }
 
 func (t threadAdapter) SendReply(channelID ids.ChannelID, threadTS ids.ThreadTS, text string, broadcast bool) Msg {
@@ -972,6 +980,12 @@ type ThreadCacheReadFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS) []
 // thread_subscriptions cursor. Returns a Cmd yielding
 // ThreadMarkedLocalMsg, or nil when no workspace is active.
 type ThreadMarkFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS, ts ids.MessageTS) Cmd
+
+// ThreadFollowFunc is called to follow or unfollow a thread on Slack's
+// servers and, on success, in the local thread_subscriptions table.
+// Returns a Cmd yielding ThreadFollowSetMsg, or nil when the workspace is
+// not connected.
+type ThreadFollowFunc func(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd
 
 // ThreadReplySendFunc is called when the user sends a thread reply.
 // broadcast is Slack's "Also send to #channel" (reply_broadcast=true).

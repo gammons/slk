@@ -76,6 +76,8 @@
 | `x` | Normal (message) | Remove a link preview from your own message (with confirmation; a choice of previews when there are several) |
 | `U` | Normal (message) | Mark selected message and everything newer as unread |
 | `S` | Normal (thread) | Save thread to markdown file (`~/.local/share/slk/exports/` or `$XDG_DATA_HOME/slk/exports/`) |
+| `M` / `:unfollow` | Normal | Turn off reply notifications for the thread on screen, in every Slack client: the focused thread pane, the highlighted Threads/Activity row, or the selected message's thread. @-mentions still notify |
+| `:follow` | Normal | Turn them back on |
 | `y` | Normal (message) | Copy message text |
 | `Y` / `C` | Normal (message) | Copy message permalink |
 | `H` / `:huddle` | Normal | Copy the huddle link of the conversation on screen (channels, DMs, group DMs; the focused thread pane, or the highlighted Threads/Activity row, names the channel) |

@@ -60,6 +60,8 @@ type KeyMap struct {
 	DraftsList          key.Binding
 	ScheduleDraft       key.Binding
 	TodoAdd             key.Binding
+	UnfollowThread      key.Binding
+	FollowThread        key.Binding
 	TodosList           key.Binding
 	NextUnread          key.Binding
 	PrevUnread          key.Binding
@@ -163,6 +165,8 @@ func DefaultKeyMap() KeyMap {
 		DraftsList:     key.NewBinding(key.WithHelp(":drafts", "list Slack drafts")),
 		ScheduleDraft:  key.NewBinding(key.WithHelp(":schedule [RFC3339]", "send time picker")),
 		TodoAdd:        key.NewBinding(key.WithHelp(":todo", "add selected message to Slack to-dos")),
+		UnfollowThread: key.NewBinding(key.WithKeys("M"), key.WithHelp("M / :unfollow", "turn off notifications for thread")),
+		FollowThread:   key.NewBinding(key.WithHelp(":follow", "turn on notifications for thread")),
 		TodosList:      key.NewBinding(key.WithHelp(":todos", "open Slack to-dos")),
 		NextUnread:     key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "next unread channel")),
 		PrevUnread:     key.NewBinding(key.WithKeys("A"), key.WithHelp("A", "prev unread channel")),
