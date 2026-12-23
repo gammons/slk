@@ -142,7 +142,8 @@ func matrixDeviceLogin(ctx context.Context, b *matrix.Backend, d *matrix.DeviceL
 }
 
 // matrixVerify makes this device trusted: it unlocks secret storage with the
-// recovery key, or sets up encryption for an account that has none.
+// recovery key, or sets up encryption for an account that has none. An
+// identity without a recovery key is replaced only if the user says so.
 // password is empty when the session was restored rather than logged in.
 func matrixVerify(ctx context.Context, b *matrix.Backend, p *matrixPrompter, password string) error {
 	state := b.Verification()
@@ -151,8 +152,22 @@ func matrixVerify(ctx context.Context, b *matrix.Backend, p *matrixPrompter, pas
 	}
 	if !state.HasSSSS {
 		fmt.Println()
-		fmt.Println("This account has no encryption backup (secret storage) set up yet.")
-		ok, err := p.yes("Set up cross-signing and key backup now", true)
+		question := "Set up cross-signing and key backup now"
+		if state.HasCrossSigning {
+			fmt.Println("This account already has an encryption identity (cross-signing), set up by")
+			fmt.Println("another client, but no recovery key that slk could verify this device with.")
+			fmt.Println()
+			fmt.Println("To keep it, answer no, set up recovery in that client (in Element: Settings →")
+			fmt.Println("Encryption), then start slk again and enter the recovery key.")
+			fmt.Println()
+			fmt.Println("Replacing it creates a new identity and an empty key backup. You will have to")
+			fmt.Println("verify your other devices again, and older encrypted messages stay unreadable")
+			fmt.Println("here until one of those devices shares their keys.")
+			question = "Replace the existing encryption identity"
+		} else {
+			fmt.Println("This account has no encryption backup (secret storage) set up yet.")
+		}
+		ok, err := p.yes(question, !state.HasCrossSigning)
 		if err != nil {
 			return err
 		}
