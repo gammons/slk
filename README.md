@@ -57,6 +57,8 @@ For tarballs, `.deb` / `.rpm` / `.apk` packages, Windows, build-from-source, and
 
 ## Setup
 
+### Slack desktop app
+
 slk reads your session directly from the **Slack desktop app** — no DevTools,
 no tokens to copy. Make sure you're signed in to the desktop app, then:
 
@@ -67,10 +69,97 @@ slk --add-workspace
 slk lists the workspaces you're signed in to; pick the ones you want and
 you're done.
 
-No desktop app (a server, a container, an SSH session)? `slk --add-workspace
---browser` signs in from your browser session instead: in DevTools > Network,
-Copy as cURL any request to `/api/` on app.slack.com, and paste it. slk also
-offers this when it cannot read the desktop app's session.
+### Browser sign-in (automated, no desktop app)
+
+If you don't use the desktop app — a server, a container, an SSH session, or a
+browser-only setup — slk can sign in through your normal browser's Slack
+session using a small self-built extension. No DevTools copy/paste, no
+separate browser window, and no browser automation.
+
+1. Generate the local extension and pairing code (once):
+
+   ```bash
+   slk --browser-extension
+   ```
+
+   This writes the unpacked extension for Chrome/Chromium and Firefox under
+   `~/.local/share/slk/browser-extension/` and prints a pairing code. The
+   extension is loaded locally; it is not published to a browser store.
+
+2. Load the extension:
+
+   - **Chrome/Chromium:** open `chrome://extensions`, enable **Developer
+     mode**, click **Load unpacked**, and choose
+     `~/.local/share/slk/browser-extension/chrome`.
+   - **Firefox:** open `about:debugging#/runtime/this-firefox`, click **Load
+     Temporary Add-on**, and choose
+     `~/.local/share/slk/browser-extension/firefox/manifest.json`. Firefox
+     does not keep temporary add-ons across restarts; reload it after
+     restarting Firefox.
+
+3. Open the **slk Browser Bridge** extension popup, paste the pairing code,
+   and click **Save**.
+
+4. Add your workspace:
+
+   ```bash
+   slk --add-workspace --login
+   ```
+
+   slk opens `app.slack.com` in your default browser. Sign in as usual; SSO
+   and 2FA stay in your browser. The extension hands slk the `d` cookie and
+   the workspace tokens Slack's web client keeps in localStorage
+   (`localConfig_v2`), and you pick the workspaces to add.
+
+   If the browser focuses an existing Slack tab and nothing happens, or slk
+   says it is waiting for a workspace token, open a workspace in Slack, then
+   click the extension icon and choose **Send Slack session now**.
+
+#### Remote or container setup
+
+The bridge listens only on `127.0.0.1:38917` on the machine running `slk`, and
+the extension always connects to `127.0.0.1:38917` on the browser's machine.
+When those differ (an SSH server, or a container), set up both ends:
+
+1. Run `slk --browser-extension` on the slk host, copy the printed
+   `~/.local/share/slk/browser-extension/` directory to the browser machine,
+   and load the extension there. In a container, copy the directory out with
+   `docker cp` (or a bind mount). Keep slk's data directory
+   (`~/.local/share/slk`) on a persistent volume or mount; an ephemeral
+   container generates a new pairing code each time it starts.
+2. Paste the pairing code printed on the slk host into the extension popup.
+3. Make the browser machine's `127.0.0.1:38917` reach the slk bridge while
+   signing in or renewing:
+   - **SSH:** from the browser machine, run
+     `ssh -L 38917:127.0.0.1:38917 user@server` and keep the tunnel open
+     while running `slk`.
+   - **Container on the browser's machine:** start the container with the
+     port published to loopback, e.g. `-p 127.0.0.1:38917:38917`.
+   - **Remote container:** publish the port on the server, then open the SSH
+     tunnel from the browser machine to the server.
+4. Run `slk --add-workspace --login` on the slk host. If it cannot open a
+   browser over SSH, open `https://app.slack.com/` on the browser machine
+   yourself.
+
+Without copying the extension and forwarding the port, the extension has no
+bridge to reach and the flow times out.
+
+When a token expires, slk first tries the saved `d` cookie silently — no
+browser needed. Modern Slack no longer embeds the `xoxc` token in the
+workspace page, so that path often falls through to the extension: slk asks
+once to open your browser, and signing in as usual (SSO/2FA) lets the
+extension renew the expired workspaces. Offline is not treated as signed out.
+After updating slk, run `slk --browser-extension` again and reload the
+extension.
+
+### Manual browser-session fallback
+
+If you prefer not to load an extension, `slk --add-workspace --browser` signs
+in from a pasted browser session: "Copy as cURL" any request to `/api/` on
+app.slack.com and paste it, or paste an `xoxc-` token plus Slack's `d` cookie.
+slk also offers this when it cannot read the desktop app's session. A bare
+`d` cookie is still tried as a fallback, but modern Slack no longer embeds
+the `xoxc` token in the workspace page, so prefer the browser extension above.
 
 Full walkthrough: [Setup wiki page](https://github.com/gammons/slk/wiki/Setup).
 

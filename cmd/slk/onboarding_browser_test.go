@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -176,11 +177,14 @@ func TestReadPasteReadsEveryShapeWhole(t *testing.T) {
 // fakeLogin is a browserLogin whose reads come from a list, and which records
 // what reached Slack and the token store.
 type fakeLogin struct {
-	pastes  []string
-	reads   int
-	authed  bool
-	saved   *slackclient.Token
-	authErr error
+	pastes    []string
+	reads     int
+	authed    bool
+	saved     *slackclient.Token
+	savedAll  []slackclient.Token
+	authErr   error
+	scrapeErr error
+	domains   []string
 }
 
 func (f *fakeLogin) login() browserLogin {
@@ -197,11 +201,34 @@ func (f *fakeLogin) login() browserLogin {
 			if f.authErr != nil {
 				return slackclient.Token{}, f.authErr
 			}
-			return slackclient.Token{AccessToken: token, Cookie: cookie, TeamID: "T1", TeamName: "Acme", Domain: "acme"}, nil
+			team := "T1"
+			if token == "xoxc-OTHER" {
+				team = "T2"
+			}
+			return slackclient.Token{AccessToken: token, Cookie: cookie, TeamID: team, TeamName: "Team " + team, Domain: "acme"}, nil
 		},
 		save: func(tok slackclient.Token) error {
 			f.saved = &tok
+			f.savedAll = append(f.savedAll, tok)
 			return nil
+		},
+		scrape: func(_ context.Context, cookie string) ([]string, error) {
+			if f.scrapeErr != nil {
+				return nil, f.scrapeErr
+			}
+			if cookie != "xoxd-AbC%2F" {
+				return nil, errors.New("unexpected cookie")
+			}
+			return f.domains, nil
+		},
+		mint: func(_ context.Context, domain, _ string) (string, error) {
+			switch domain {
+			case "acme":
+				return "xoxc-T1", nil
+			case "other":
+				return "xoxc-OTHER", nil
+			}
+			return "", errors.New("mint failed")
 		},
 	}
 }
@@ -209,13 +236,38 @@ func (f *fakeLogin) login() browserLogin {
 func TestBrowserLoginRun(t *testing.T) {
 	st := newOnboardingStyles()
 
-	t.Run("no token: Slack is never called", func(t *testing.T) {
-		f := &fakeLogin{pastes: []string{"curl 'https://app.slack.com/client' -b 'd=xoxd-A'"}}
+	t.Run("no session at all: Slack is never called", func(t *testing.T) {
+		f := &fakeLogin{pastes: []string{"curl 'https://app.slack.com/client'"}}
 		if err := f.login().run(st); !errors.Is(err, errNoToken) {
 			t.Errorf("err = %v, want errNoToken", err)
 		}
 		if f.authed || f.saved != nil {
-			t.Error("auth or save ran without a token")
+			t.Error("auth or save ran without a session")
+		}
+	})
+
+	t.Run("bare d cookie: workspaces are minted and saved", func(t *testing.T) {
+		f := &fakeLogin{pastes: []string{"xoxd-AbC%2F\n"}, domains: []string{"acme", "other"}}
+		if err := f.login().run(st); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if len(f.savedAll) != 2 {
+			t.Fatalf("saved %+v, want both workspaces", f.savedAll)
+		}
+		for _, tok := range f.savedAll {
+			if tok.Source != slackclient.TokenSourceBrowser || tok.Cookie != "xoxd-AbC%2F" {
+				t.Errorf("saved = %+v", tok)
+			}
+		}
+	})
+
+	t.Run("bare d cookie Slack refuses", func(t *testing.T) {
+		f := &fakeLogin{pastes: []string{"xoxd-AbC%2F\n"}}
+		if err := f.login().run(st); err == nil {
+			t.Fatal("expected an error when Slack accepts no workspace")
+		}
+		if f.saved != nil {
+			t.Errorf("saved a refused session: %+v", f.saved)
 		}
 	})
 

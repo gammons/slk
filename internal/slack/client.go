@@ -51,7 +51,7 @@ type SlackAPI interface {
 	AddReaction(name string, item slack.ItemRef) error
 	RemoveReaction(name string, item slack.ItemRef) error
 	GetPermalinkContext(ctx context.Context, params *slack.PermalinkParameters) (string, error)
-	AuthTest() (*slack.AuthTestResponse, error)
+	AuthTestContext(ctx context.Context) (*slack.AuthTestResponse, error)
 	JoinConversation(channelID string) (*slack.Channel, string, []string, error)
 	SetUserPresenceContext(ctx context.Context, presence string) error
 	GetUserPresenceContext(ctx context.Context, user string) (*slack.UserPresence, error)
@@ -411,7 +411,7 @@ func (c *Client) WsDone() <-chan struct{} {
 // slack-go calls also target the workspace host. If a test injected a
 // mock api directly, leave it alone.
 func (c *Client) Connect(ctx context.Context) error {
-	resp, err := c.api.AuthTest()
+	resp, err := c.api.AuthTestContext(ctx)
 	if err != nil {
 		return fmt.Errorf("auth test failed: %w", err)
 	}
