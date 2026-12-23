@@ -211,6 +211,75 @@ func TestFetcher_DiskDecodeWaitsForSlotAndCanCancel(t *testing.T) {
 	})
 }
 
+func TestFetcher_ReloadsDiskHitEvictedWaitingForDecode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := testMemoryFetcher(t)
+		want := color.RGBA{R: 12, G: 34, B: 56, A: 255}
+		body := tinyPNG(t, 4, 4, want)
+		if _, err := f.cache.Put("disk", "png", body); err != nil {
+			t.Fatal(err)
+		}
+		downloads := 0
+		f.SetDownloader(func(context.Context, string) ([]byte, string, error) {
+			downloads++
+			return body, "image/png", nil
+		})
+
+		held := 0
+		defer func() {
+			for range held {
+				<-f.decodeSem
+			}
+		}()
+		for range decodeSlots {
+			if err := f.acquireDecode(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			held++
+		}
+
+		type fetchOutcome struct {
+			res FetchResult
+			err error
+		}
+		req := FetchRequest{Key: "disk", URL: "https://example.test/disk.png", Target: image.Pt(4, 4)}
+		done := make(chan fetchOutcome, 1)
+		go func() {
+			res, err := f.Fetch(t.Context(), req)
+			done <- fetchOutcome{res: res, err: err}
+		}()
+
+		synctest.Wait()
+		select {
+		case out := <-done:
+			t.Fatalf("disk hit bypassed the full decode gate: %v", out.err)
+		default:
+		}
+
+		if !f.cache.Delete(req.Key) {
+			t.Fatal("disk cache entry was not present to evict")
+		}
+		for range held {
+			<-f.decodeSem
+			held--
+		}
+
+		out := <-done
+		if out.err != nil {
+			t.Fatalf("Fetch after disk eviction while waiting for decode failed: %v", out.err)
+		}
+		if downloads != 1 {
+			t.Fatalf("downloads = %d, want 1", downloads)
+		}
+		if out.res.Img == nil || out.res.Img.Bounds().Size() != req.Target {
+			t.Fatalf("unexpected decoded image: %v", out.res.Img)
+		}
+		if got := color.RGBAModel.Convert(out.res.Img.At(0, 0)); got != want {
+			t.Fatalf("decoded pixel (0,0) = %v, want %v", got, want)
+		}
+	})
+}
+
 func TestFetcher_RejectsOverflowingTargetsBeforeDownload(t *testing.T) {
 	f := testMemoryFetcher(t)
 	f.ConfigurePrerender(ProtoHalfBlock)

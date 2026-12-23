@@ -410,21 +410,31 @@ func (f *Fetcher) acquireDecode(ctx context.Context) error {
 }
 
 func (f *Fetcher) fetchInner(ctx context.Context, req FetchRequest) (FetchResult, error) {
-	path, err := f.fetchPath(ctx, req)
-	if err != nil {
-		return FetchResult{}, err
-	}
-	if err := f.acquireDecode(ctx); err != nil {
-		return FetchResult{}, err
-	}
-	defer func() { <-f.decodeSem }()
-
-	file, err := os.Open(path)
-	if err != nil {
+	var (
+		path string
+		file *os.File
+	)
+	for attempt := range 2 {
+		var err error
+		path, err = f.fetchPath(ctx, req)
+		if err != nil {
+			return FetchResult{}, err
+		}
+		if err := f.acquireDecode(ctx); err != nil {
+			return FetchResult{}, err
+		}
+		file, err = os.Open(path)
+		if err == nil {
+			break
+		}
+		<-f.decodeSem
 		debuglog.ImgFetch("open-err: key=%s req_id=%d path=%s err=%v",
 			req.Key, req.ReqID, path, err)
-		return FetchResult{}, err
+		if !errors.Is(err, os.ErrNotExist) || attempt == 1 {
+			return FetchResult{}, err
+		}
 	}
+	defer func() { <-f.decodeSem }()
 
 	decStart := time.Now()
 	img, err := safeDecode(file)
