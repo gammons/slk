@@ -337,3 +337,17 @@ func TestSameUserOrgClient(t *testing.T) {
 		t.Fatal("a workspace without a client answered with an org session")
 	}
 }
+
+// The UI has already taken the item off the list, so a clear that cannot
+// be sent has to say so or the item stays gone until the next reload.
+func TestActivityClear_UnconnectedTeamReportsError(t *testing.T) {
+	router := newWorkspaceRouter()
+	item := core.ActivityItem{Key: "k1", Type: "at_user", FeedTS: "1.1"}
+
+	msg := activityClearFunc(router)("T2", item)()
+
+	got, ok := msg.(ui.ActivityClearedMsg)
+	if !ok || got.TeamID != "T2" || got.Item != item || got.Err == nil {
+		t.Fatalf("clear for unconnected T2 = %#v, want an ActivityClearedMsg for it with an error", msg)
+	}
+}

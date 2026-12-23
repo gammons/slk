@@ -347,6 +347,15 @@ type App struct {
 	// only.
 	activityReads map[string]*activityRead
 
+	// activityCleared holds the Activity items the user cleared, keyed by
+	// activityReadKey, while a list Slack answered before the clear can
+	// still arrive. See dropClearedActivity.
+	activityCleared map[string]clearedActivity
+
+	// activityRequests counts the Activity list requests made, and
+	// activityShown is the number of the one on screen.
+	activityRequests, activityShown int
+
 	// starSnapshots holds the sidebar row state (starred flag and
 	// section) from BEFORE a star request's optimistic move, keyed by
 	// channel; starSeqs is the per-channel request number the reply

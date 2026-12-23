@@ -67,6 +67,7 @@ type KeyMap struct {
 	PrevMention         key.Binding
 	ActivityView        key.Binding
 	ActivityUnread      key.Binding
+	ActivityClear       key.Binding
 	AppHome             key.Binding
 	WorkspaceFinder     key.Binding
 	NewMessage          key.Binding
@@ -169,6 +170,7 @@ func DefaultKeyMap() KeyMap {
 		PrevMention:    key.NewBinding(key.WithKeys("Z"), key.WithHelp("Z", "prev channel with mentions")),
 		ActivityView:   key.NewBinding(key.WithKeys("ctrl+a"), key.WithHelp("ctrl+a / :activity", "open activity")),
 		ActivityUnread: key.NewBinding(key.WithKeys("u"), key.WithHelp("u", "Activity: toggle unread-only")),
+		ActivityClear:  key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "Activity: clear item")),
 		AppHome:        key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "app: home tab / messages")),
 		// Keyless: ctrl+w is reserved as the window-command prefix
 		// (window-management design §4). The keyless binding never

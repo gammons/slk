@@ -119,6 +119,8 @@ See [[Terminal Compatibility|Terminal-Compatibility]] for which protocol your te
 - `Enter` opens the item: a thread reply opens the thread in the side panel,
   anything else jumps to the message in its channel
 - `u` toggles unread-only (filtered by Slack, not locally)
+- `c` clears the selected item, as Clear does in the official client: it leaves
+  the feed in every Slack client
 - Shows the 50 most recent items. The sidebar badge counts the unread ones;
   it refreshes when the workspace connects, when you switch workspaces, and
   whenever you open the view

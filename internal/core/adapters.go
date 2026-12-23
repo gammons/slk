@@ -278,6 +278,7 @@ type ActivityServiceFuncs struct {
 	Fetch   ActivityFetchFunc
 	Hydrate ActivityHydrateFunc
 	SetRead ActivitySetReadFunc
+	Clear   ActivityClearFunc
 }
 
 // NewActivityService builds an ActivityService from an
@@ -309,6 +310,13 @@ func (a activityAdapter) SetRead(teamID ids.TeamID, item ActivityItem, read bool
 		return nil
 	}
 	return a.fns.SetRead(teamID, item, read)
+}
+
+func (a activityAdapter) Clear(teamID ids.TeamID, item ActivityItem) Cmd {
+	if a.fns.Clear == nil {
+		return nil
+	}
+	return a.fns.Clear(teamID, item)
 }
 
 // MessageServiceFuncs is the closure bundle accepted by
@@ -981,6 +989,10 @@ type ActivityFetchFunc func(teamID ids.TeamID, limit int, unreadOnly bool) Msg
 // ActivityHydrateFunc fetches message bodies for a page's refs.
 // Returns the resulting Msg (typically ActivityBodiesLoadedMsg).
 type ActivityHydrateFunc func(teamID ids.TeamID, refs map[string][]string) Msg
+
+// ActivityClearFunc takes one Activity item off a workspace's feed.
+// Returns a Cmd yielding ActivityClearedMsg.
+type ActivityClearFunc func(teamID ids.TeamID, item ActivityItem) Cmd
 
 // ActivitySetReadFunc marks one Activity item read (read=true) or
 // unread in teamID's feed.

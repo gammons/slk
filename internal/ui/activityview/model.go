@@ -504,6 +504,40 @@ func (m *Model) SetItemRead(key string, read bool) bool {
 	return false
 }
 
+// RemoveItem takes the item with the given key off the list, if it is
+// there. The selection stays where it was, on the item that followed.
+func (m *Model) RemoveItem(key string) {
+	i := slices.IndexFunc(m.items, func(it core.ActivityItem) bool { return it.Key == key })
+	if i < 0 {
+		return
+	}
+	// A new slice: the caller of SetItems still holds the old one.
+	m.items = slices.Concat(m.items[:i], m.items[i+1:])
+	if m.selected > i {
+		m.selected--
+	}
+	m.clampSelection()
+	m.dirty()
+}
+
+// RestoreItem puts back an item RemoveItem took, at its place in the
+// newest-first order, unless a reload already has. The cursor stays on the
+// item it is on.
+func (m *Model) RestoreItem(it core.ActivityItem) {
+	if slices.ContainsFunc(m.items, func(have core.ActivityItem) bool { return have.Key == it.Key }) {
+		return
+	}
+	i := slices.IndexFunc(m.items, func(have core.ActivityItem) bool { return have.FeedTS < it.FeedTS })
+	if i < 0 {
+		i = len(m.items)
+	}
+	if i <= m.selected && len(m.items) > 0 {
+		m.selected++
+	}
+	m.items = slices.Concat(m.items[:i], []core.ActivityItem{it}, m.items[i:])
+	m.dirty()
+}
+
 func (m *Model) clampSelection() {
 	if m.selected < 0 {
 		m.selected = 0

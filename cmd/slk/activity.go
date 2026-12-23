@@ -199,6 +199,30 @@ func activityHydrateFunc(router *workspaceRouter) core.ActivityHydrateFunc {
 	}
 }
 
+// activityClearFunc builds the ActivityService.Clear closure:
+// activity.archive for one item. Like activitySetReadFunc it always
+// answers, so the UI can undo its optimistic change.
+func activityClearFunc(router *workspaceRouter) core.ActivityClearFunc {
+	return func(teamID ids.TeamID, item core.ActivityItem) core.Cmd {
+		return func() core.Msg {
+			teamIDStr := string(teamID)
+			msg := ui.ActivityClearedMsg{TeamID: teamIDStr, Item: item}
+			wctx := router.ByID(teamIDStr)
+			if wctx == nil {
+				msg.Err = fmt.Errorf("workspace %s is not connected", teamIDStr)
+				return msg
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := orgOrOwnClient(router, wctx).ClearActivity(ctx, item.Type, item.Key, item.FeedTS); err != nil {
+				log.Printf("Warning: ClearActivity(%s, %s): %v", teamIDStr, item.Key, err)
+				msg.Err = err
+			}
+			return msg
+		}
+	}
+}
+
 // activitySetReadFunc builds the ActivityService.SetRead closure:
 // activity.markRead / activity.markUnread for one item. It always
 // returns an ActivityReadSetMsg, so the UI can undo its optimistic
