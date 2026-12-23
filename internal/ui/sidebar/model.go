@@ -252,6 +252,7 @@ const (
 	navThreads navKind = iota
 	navDrafts
 	navActivity
+	navCatchUp
 	navHeader
 	navChannel
 )
@@ -324,6 +325,11 @@ type Model struct {
 	// showUnreadInCollapsed keeps unread rows (and the active channel)
 	// of a collapsed section visible ([sidebar] show_unread_in_collapsed).
 	showUnreadInCollapsed bool
+	// catchUp turns on the "Catch up" row ([sidebar] catch_up).
+	// catchUpCount is how many conversations NextUnread can reach, as of
+	// the last rebuildNav; the row is there while it is above zero.
+	catchUp      bool
+	catchUpCount int
 	// revealID is a channel SelectByID showed inside a collapsed
 	// section before it became active; SetActiveChannelID clears it.
 	revealID string
@@ -699,8 +705,9 @@ func (m *Model) Invalidate() {
 			m.rebuildNavWithCursor(key, hadKey)
 		}
 	}
-	if m.showUnreadInCollapsed {
-		// Read state decides which collapsed rows show.
+	if m.showUnreadInCollapsed || m.catchUp {
+		// Read state decides which collapsed rows, and whether the Catch
+		// up row, show.
 		m.rebuildNavPreserveCursor()
 	}
 	m.cacheValid = false
@@ -742,6 +749,18 @@ func (m *Model) revealUnreadHidden(state map[string]core.ReadState) bool {
 		revealed = true
 	}
 	return revealed
+}
+
+// SetCatchUp sets whether a "Catch up" row counts the unread
+// conversations below Activity while there are any.
+func (m *Model) SetCatchUp(on bool) {
+	if m.catchUp == on {
+		return
+	}
+	m.catchUp = on
+	m.rebuildNavPreserveCursor()
+	m.cacheValid = false
+	m.dirty()
 }
 
 // SetShowUnreadInCollapsed sets whether a collapsed section still shows
@@ -1127,6 +1146,12 @@ func (m *Model) IsActivitySelected() bool {
 		return false
 	}
 	return m.nav[m.cursor].kind == navActivity
+}
+
+// IsCatchUpSelected reports whether the "Catch up" row is the selected
+// entry.
+func (m *Model) IsCatchUpSelected() bool {
+	return m.cursor >= 0 && m.cursor < len(m.nav) && m.nav[m.cursor].kind == navCatchUp
 }
 
 // SelectActivityRow moves the cursor to the synthetic Activity row.
@@ -2129,6 +2154,8 @@ func (m *Model) currentCursorKey() (cursorKey, bool) {
 		return cursorKey{kind: navDrafts}, true
 	case navActivity:
 		return cursorKey{kind: navActivity}, true
+	case navCatchUp:
+		return cursorKey{kind: navCatchUp}, true
 	case navHeader:
 		return cursorKey{kind: navHeader, header: n.header}, true
 	case navChannel:
@@ -2155,14 +2182,26 @@ func (m *Model) rebuildNav() {
 	}
 
 	var readState map[string]core.ReadState
-	if m.showUnreadInCollapsed && m.readStateReader != nil {
+	if (m.showUnreadInCollapsed || m.catchUp) && m.readStateReader != nil {
 		readState = m.readStateReader()
 	}
 
-	nav := make([]navItem, 0, 3+len(sectionOrder))
+	nav := make([]navItem, 0, 4+len(sectionOrder))
 	nav = append(nav, navItem{kind: navThreads})
 	nav = append(nav, navItem{kind: navDrafts})
 	nav = append(nav, navItem{kind: navActivity})
+	m.catchUpCount = 0
+	if m.catchUp {
+		for _, idx := range m.filtered {
+			// The open conversation is being read, and NextUnread skips it.
+			if item := m.items[idx]; item.ID != m.activeID && item.IsVisiblyUnread(readState[item.ID]) {
+				m.catchUpCount++
+			}
+		}
+	}
+	if m.catchUpCount > 0 {
+		nav = append(nav, navItem{kind: navCatchUp})
+	}
 	for _, name := range sectionOrder {
 		nav = append(nav, navItem{kind: navHeader, header: name})
 		for _, fi := range bucket[name] {
@@ -2205,6 +2244,9 @@ func (m *Model) rebuildNavWithCursor(key cursorKey, hadKey bool) {
 			m.cursor = i
 			return
 		case key.kind == navActivity && n.kind == navActivity:
+			m.cursor = i
+			return
+		case key.kind == navCatchUp && n.kind == navCatchUp:
 			m.cursor = i
 			return
 		case key.kind == navHeader && n.kind == navHeader && n.header == key.header:
@@ -2385,6 +2427,7 @@ func (m *Model) buildCache(width int) {
 	threadsIdx := -1
 	draftsIdx := -1
 	activityIdx := -1
+	catchUpIdx := -1
 	for i, n := range m.nav {
 		switch n.kind {
 		case navThreads:
@@ -2393,6 +2436,8 @@ func (m *Model) buildCache(width int) {
 			draftsIdx = i
 		case navActivity:
 			activityIdx = i
+		case navCatchUp:
+			catchUpIdx = i
 		case navHeader:
 			headerNavIdx[n.header] = i
 		case navChannel:
@@ -2452,44 +2497,38 @@ func (m *Model) buildCache(width int) {
 	appPrefixMuted := "▣ "
 	groupDMPrefix := styles.PresenceAway.Render("● ")
 
+	// unreadRow draws a synthetic row whose count is of unread things:
+	// bold with a badge while there are any.
+	unreadRow := func(name string, count int) renderRow {
+		label, base, attrs := " "+name, styles.ChannelNormal, bgAnsi
+		badge := ""
+		if count > 0 {
+			badge = m.countBadge(label, count, width, dotStyle)
+			base = styles.ChannelUnread
+			attrs += "\x1b[1m"
+		}
+		draw := func(style lipgloss.Style, text string) string {
+			return style.Width(width - 2).Render(messages.ReapplyBgAfterResets(text+badge, attrs))
+		}
+		selected := draw(styles.ChannelSelected, cursorSelected+name)
+		if pillAttrs != "" {
+			selected = pillRow(label+badge, width, pillAttrs)
+		}
+		return renderRow{
+			normal:   draw(base, label),
+			selected: selected,
+			active:   draw(styles.ChannelSelected, activeBorder+name),
+			height:   1,
+		}
+	}
+
 	// Synthetic "Threads" row, always rendered at the very top of the sidebar
 	// (before any section). Selectable like a channel; the App layer activates
 	// the threads view when IsThreadsSelected() is true.
-	threadsLabel := " ⚑ Threads"
-	threadsCursor := cursorSelected + "⚑ Threads"
-	threadsActiveLabel := activeBorder + "⚑ Threads"
-	if m.threadsUnread > 0 {
-		badge := m.countBadge(threadsLabel, m.threadsUnread, width, dotStyle)
-		threadsLabel += badge
-		threadsCursor += badge
-		threadsActiveLabel += badge
-	}
-	threadsAttrs := bgAnsi
-	if m.threadsUnread > 0 {
-		threadsAttrs += "\x1b[1m"
-	}
-	threadsPill := threadsLabel
-	threadsLabel = messages.ReapplyBgAfterResets(threadsLabel, threadsAttrs)
-	threadsCursor = messages.ReapplyBgAfterResets(threadsCursor, threadsAttrs)
-	threadsActiveLabel = messages.ReapplyBgAfterResets(threadsActiveLabel, threadsAttrs)
-	threadsBaseStyle := styles.ChannelNormal
-	if m.threadsUnread > 0 {
-		threadsBaseStyle = styles.ChannelUnread
-	}
-	threadsNormal := threadsBaseStyle.Width(width - 2).Render(threadsLabel)
-	threadsSelectedRow := styles.ChannelSelected.Width(width - 2).Render(threadsCursor)
-	if pillAttrs != "" {
-		threadsSelectedRow = pillRow(threadsPill, width, pillAttrs)
-	}
-	threadsActiveRow := styles.ChannelSelected.Width(width - 2).Render(threadsActiveLabel)
-	m.cacheRows = append(m.cacheRows, renderRow{
-		normal:       threadsNormal,
-		selected:     threadsSelectedRow,
-		active:       threadsActiveRow,
-		height:       1,
-		navIdx:       threadsIdx,
-		isThreadsRow: true,
-	})
+	threadsRow := unreadRow("⚑ Threads", m.threadsUnread)
+	threadsRow.navIdx = threadsIdx
+	threadsRow.isThreadsRow = true
+	m.cacheRows = append(m.cacheRows, threadsRow)
 
 	// Synthetic "Drafts" row, rendered directly below Threads. The App
 	// activates the Drafts view when IsDraftsSelected() is true. The
@@ -2529,41 +2568,18 @@ func (m *Model) buildCache(width int) {
 	// Synthetic "Activity" row, rendered directly below the Drafts row.
 	// Same treatment as the Threads row (see above): the App layer
 	// activates the Activity view when IsActivitySelected() is true.
-	activityLabel := " ◉ Activity"
-	activityCursor := cursorSelected + "◉ Activity"
-	activityActiveLabel := activeBorder + "◉ Activity"
-	if m.activityUnread > 0 {
-		badge := m.countBadge(activityLabel, m.activityUnread, width, dotStyle)
-		activityLabel += badge
-		activityCursor += badge
-		activityActiveLabel += badge
+	activityRow := unreadRow("◉ Activity", m.activityUnread)
+	activityRow.navIdx = activityIdx
+	activityRow.isActivityRow = true
+	m.cacheRows = append(m.cacheRows, activityRow)
+
+	// "Catch up" row, below Activity and only while nav holds it. It opens
+	// a conversation rather than a view, so it is never the active row.
+	if catchUpIdx >= 0 {
+		catchUpRow := unreadRow("⇣ Catch up", m.catchUpCount)
+		catchUpRow.navIdx = catchUpIdx
+		m.cacheRows = append(m.cacheRows, catchUpRow)
 	}
-	activityAttrs := bgAnsi
-	if m.activityUnread > 0 {
-		activityAttrs += "\x1b[1m"
-	}
-	activityPill := activityLabel
-	activityLabel = messages.ReapplyBgAfterResets(activityLabel, activityAttrs)
-	activityCursor = messages.ReapplyBgAfterResets(activityCursor, activityAttrs)
-	activityActiveLabel = messages.ReapplyBgAfterResets(activityActiveLabel, activityAttrs)
-	activityBaseStyle := styles.ChannelNormal
-	if m.activityUnread > 0 {
-		activityBaseStyle = styles.ChannelUnread
-	}
-	activityNormal := activityBaseStyle.Width(width - 2).Render(activityLabel)
-	activitySelectedRow := styles.ChannelSelected.Width(width - 2).Render(activityCursor)
-	if pillAttrs != "" {
-		activitySelectedRow = pillRow(activityPill, width, pillAttrs)
-	}
-	activityActiveRow := styles.ChannelSelected.Width(width - 2).Render(activityActiveLabel)
-	m.cacheRows = append(m.cacheRows, renderRow{
-		normal:        activityNormal,
-		selected:      activitySelectedRow,
-		active:        activityActiveRow,
-		height:        1,
-		navIdx:        activityIdx,
-		isActivityRow: true,
-	})
 
 	// Blank separator between the Threads/Drafts/Activity rows and the first
 	// section (or below them when there are no channels at all).

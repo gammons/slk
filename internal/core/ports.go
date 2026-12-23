@@ -140,6 +140,12 @@ type ThreadService interface {
 	// user has now seen. Returns a Cmd yielding ThreadMarkedLocalMsg.
 	Mark(channelID ids.ChannelID, threadTS ids.ThreadTS, ts ids.MessageTS) Cmd
 
+	// SetFollowed follows or unfollows a teamID thread on Slack's servers
+	// (subscriptions.thread.add / .remove), which decides whether its
+	// replies notify the user in any client. Returns a Cmd yielding
+	// ThreadFollowSetMsg, or nil when the backend cannot do it.
+	SetFollowed(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd
+
 	// SendReply posts a reply to threadTS in channelID. When broadcast
 	// is true the reply is also posted to the parent channel feed
 	// (reply_broadcast=true). Returns a Msg (typically
@@ -195,6 +201,11 @@ type ActivityService interface {
 	// Activity feed. Returns a Msg (typically ActivityReadSetMsg,
 	// carrying any error so the caller can undo an optimistic change).
 	SetRead(teamID ids.TeamID, item ActivityItem, read bool) Msg
+
+	// Clear takes item off teamID's Activity feed. Returns a Cmd
+	// yielding ActivityClearedMsg, or nil when the backend cannot do it,
+	// so the caller knows before it takes the item off the screen.
+	Clear(teamID ids.TeamID, item ActivityItem) Cmd
 }
 
 // MessageService is the App's interface to Slack's per-message

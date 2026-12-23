@@ -17,10 +17,12 @@ import (
 	"github.com/rs/zerolog"
 	"golang.design/x/clipboard"
 
+	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/config"
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/editor"
 	"github.com/gammons/slk/internal/export"
+	"github.com/gammons/slk/internal/ids"
 	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/matrix"
 	"github.com/gammons/slk/internal/notify"
@@ -118,7 +120,7 @@ func matrixLogout() error {
 		return fmt.Errorf("server logout failed: %w\nLocal data kept in %s; run slk --matrix-logout again, or %s and delete that directory", err, dataDir, hint)
 	}
 	b.Stop()
-	for _, name := range append(matrixDBFiles, "pickle.key") {
+	for _, name := range append(append([]string{}, matrixDBFiles...), "pickle.key", "marks.db", "marks.db-wal", "marks.db-shm") {
 		_ = os.Remove(filepath.Join(dataDir, name))
 	}
 	_ = os.RemoveAll(matrixImageCacheDir())
@@ -190,6 +192,16 @@ func runMatrix() error {
 		clipboardOK = false
 	}
 
+	dataDir := matrixDataDir()
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		return fmt.Errorf("creating data dir: %w", err)
+	}
+	marksDB, err := cache.New(filepath.Join(dataDir, "marks.db"))
+	if err != nil {
+		return fmt.Errorf("opening marks cache: %w", err)
+	}
+	defer marksDB.Close()
+
 	app := ui.NewApp()
 	applyUISettings(app, uiSettingsFromConfig(cfg))
 	// A DM can start with any typed @user:server, known or not.
@@ -216,12 +228,53 @@ func runMatrix() error {
 	}
 	app.SetShowWorkspaceRail(cfg.Appearance.ShowWorkspaceRail)
 	app.SetShowJumpOverlay(cfg.EffectiveShowJumpOverlay())
+	app.SetMarksPersistStore(ui.NewMarksPersistStore(ui.MarksPersistStoreFuncs{
+		Upsert: func(teamID, letter string, m ui.Mark) error {
+			return marksDB.UpsertMark(teamID, letter, cache.Mark{
+				ChannelID:   string(m.ChannelID),
+				MessageTS:   string(m.MessageTS),
+				ThreadTS:    string(m.ThreadTS),
+				ChannelName: m.ChannelName,
+				ChannelType: m.ChannelType,
+				AuthorName:  m.AuthorName,
+				Excerpt:     m.Excerpt,
+			})
+		},
+		List: func(teamID string) ([]ui.Mark, error) {
+			rows, err := marksDB.ListMarks(teamID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]ui.Mark, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, ui.Mark{
+					Location: ui.Location{
+						TeamID:    ids.TeamID(r.WorkspaceID),
+						ChannelID: ids.ChannelID(r.ChannelID),
+						MessageTS: ids.MessageTS(r.MessageTS),
+						ThreadTS:  ids.ThreadTS(r.ThreadTS),
+					},
+					Letter:      r.Letter,
+					ChannelName: r.ChannelName,
+					ChannelType: r.ChannelType,
+					AuthorName:  r.AuthorName,
+					Excerpt:     r.Excerpt,
+				})
+			}
+			return out, nil
+		},
+		Delete: func(teamID, letter string) error {
+			return marksDB.DeleteMark(teamID, letter)
+		},
+	}))
+	app.SetMarksPersistAll(cfg.Marks.PersistAll)
 	// Themes are not saved per space yet: a switch lasts the session.
 	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(int) {}))
 	avatars := setupMatrixAvatars(app, b, images.fetcher, images.proto)
 	installServices(app, b.Services())
 
 	me := b.UserID()
+	app.SetCurrentUserID(string(me))
 	_, server, _ := me.Parse()
 	app.SetLoadingWorkspaces([]string{server})
 	app.SetWorkspaces([]workspace.WorkspaceItem{{

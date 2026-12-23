@@ -489,26 +489,7 @@ func bootConversations(res *bootstrap.Result) []slack.Channel {
 		if ch.IsMPIM && len(open) > 0 && !open[ch.ID] {
 			continue
 		}
-		out = append(out, slack.Channel{
-			GroupConversation: slack.GroupConversation{
-				Conversation: slack.Conversation{
-					ID:          ch.ID,
-					IsGroup:     ch.IsGroup,
-					IsPrivate:   ch.IsPrivate,
-					IsMpIM:      ch.IsMPIM,
-					IsShared:    ch.IsShared,
-					IsOrgShared: ch.IsOrgShared,
-					IsExtShared: ch.IsExtShared,
-				},
-				Name:    ch.Name,
-				Creator: ch.Creator,
-				Topic:   slack.Topic{Value: ch.Topic.Value},
-				Purpose: slack.Purpose{Value: ch.Purpose.Value},
-			},
-			IsChannel: ch.IsChannel,
-			IsGeneral: ch.IsGeneral,
-			IsMember:  true,
-		})
+		out = append(out, bootChannelConversation(ch))
 	}
 	for _, im := range res.IMs {
 		if !bootIMOpen(im, open) {
@@ -517,6 +498,31 @@ func bootConversations(res *bootstrap.Result) []slack.Channel {
 		out = append(out, bootIMConversation(im))
 	}
 	return out
+}
+
+// bootChannelConversation maps a userBoot channel entry into the slack.Channel
+// shape consumed by sidebar and CLI builders.
+func bootChannelConversation(ch boot.Channel) slack.Channel {
+	return slack.Channel{
+		GroupConversation: slack.GroupConversation{
+			Conversation: slack.Conversation{
+				ID:          ch.ID,
+				IsGroup:     ch.IsGroup,
+				IsPrivate:   ch.IsPrivate,
+				IsMpIM:      ch.IsMPIM,
+				IsShared:    ch.IsShared,
+				IsOrgShared: ch.IsOrgShared,
+				IsExtShared: ch.IsExtShared,
+			},
+			Name:    ch.Name,
+			Creator: ch.Creator,
+			Topic:   slack.Topic{Value: ch.Topic.Value},
+			Purpose: slack.Purpose{Value: ch.Purpose.Value},
+		},
+		IsChannel: ch.IsChannel,
+		IsGeneral: ch.IsGeneral,
+		IsMember:  true,
+	}
 }
 
 // bootIMOpen reports whether a userBoot DM is one the official client

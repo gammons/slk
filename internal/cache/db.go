@@ -294,6 +294,10 @@ func (db *DB) migrate() error {
 		"ALTER TABLE thread_subscriptions ADD COLUMN latest_reply TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := db.addColumnIfMissing("thread_subscriptions", "active_set_us",
+		"ALTER TABLE thread_subscriptions ADD COLUMN active_set_us INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	if err := db.addColumnIfMissing("marks", "channel_type",
 		"ALTER TABLE marks ADD COLUMN channel_type TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
