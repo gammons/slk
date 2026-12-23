@@ -822,6 +822,9 @@ type App struct {
 	slackChannelSort  string
 	slackBoostUnreads bool
 
+	// saveFoldedSection persists a sidebar section's folding. Nil: not kept.
+	saveFoldedSection func(section string, folded bool)
+
 	// settings persists the theme choice and sidebar width. Nil until wired.
 	settings core.SettingsService
 	// suppression holds the rules hiding authors' messages (suppress.go).
@@ -2532,7 +2535,7 @@ func (a *App) handleEnter() tea.Cmd {
 		// place. Section headers are also navigable via j/k so the
 		// user can expand/collapse the firehose Channels section
 		// (collapsed by default) without leaving the keyboard.
-		if a.sidebar.ToggleCollapseSelected() {
+		if a.toggleSelectedSection() {
 			return nil
 		}
 		item, ok := a.sidebar.SelectedItem()
@@ -4530,6 +4533,27 @@ func (a *App) applyChannelSort() {
 	recent := a.sortChannels == "recent" ||
 		(a.sortChannels != "alphabetical" && a.slackChannelSort == "recent")
 	a.sidebar.SetChannelSort(recent, a.slackBoostUnreads)
+}
+
+// SetFoldedSections restores the sidebar sections folded or unfolded in an
+// earlier session and installs save, which is called for each one the user
+// toggles from now on.
+func (a *App) SetFoldedSections(folded map[string]bool, save func(section string, folded bool)) {
+	a.sidebar.SetCollapsedSections(folded)
+	a.saveFoldedSection = save
+}
+
+// toggleSelectedSection folds or unfolds the section whose header is
+// selected in the sidebar, and saves that. False when no header is.
+func (a *App) toggleSelectedSection() bool {
+	section, _ := a.sidebar.IsSectionHeaderSelected()
+	if !a.sidebar.ToggleCollapseSelected() {
+		return false
+	}
+	if a.saveFoldedSection != nil {
+		a.saveFoldedSection(section, a.sidebar.IsCollapsed(section))
+	}
+	return true
 }
 
 // SetSidebarStartCollapsed starts every sidebar section collapsed.
