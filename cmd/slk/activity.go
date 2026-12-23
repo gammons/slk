@@ -9,6 +9,7 @@ import (
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ids"
 	slackclient "github.com/gammons/slk/internal/slack"
+	"github.com/gammons/slk/internal/slackfmt"
 	"github.com/gammons/slk/internal/ui"
 )
 
@@ -88,10 +89,25 @@ func activityFetchFunc(router *workspaceRouter) core.ActivityFetchFunc {
 			// Activity view.
 			return nil
 		}
+		for _, it := range items {
+			requestActivityNames(wctx.UserResolver, it.AuthorID, "")
+		}
 		return ui.ActivityListLoadedMsg{
 			TeamID: teamIDStr,
 			Items:  items,
 		}
+	}
+}
+
+// requestActivityNames looks up the author of an Activity card and the
+// people its text mentions. The feed names them by ID only, and someone
+// seen nowhere else (a Slack Connect contact) has no cached name.
+// Request skips names already cached; the UserResolvedMsg it sends
+// patches the cards.
+func requestActivityNames(resolver *userResolver, authorID, text string) {
+	resolver.Request(authorID)
+	for _, id := range slackfmt.MentionedUserIDs(text) {
+		resolver.Request(id)
 	}
 }
 
@@ -175,6 +191,9 @@ func activityHydrateFunc(router *workspaceRouter) core.ActivityHydrateFunc {
 			log.Printf("Warning: GetActivityMessages(%s): %v", teamIDStr, err)
 			// nil = keep whatever bodies we already have.
 			return nil
+		}
+		for _, body := range bodies {
+			requestActivityNames(wctx.UserResolver, body.UserID, body.Text)
 		}
 		return ui.ActivityBodiesLoadedMsg{TeamID: teamIDStr, Bodies: bodies}
 	}

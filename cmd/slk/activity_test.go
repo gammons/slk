@@ -3,8 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
+	"time"
 
+	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/core"
 	slackclient "github.com/gammons/slk/internal/slack"
 	"github.com/gammons/slk/internal/ui"
@@ -42,6 +45,68 @@ func TestActivityClosures_ResolveRequestedTeamNotActive(t *testing.T) {
 			}()
 			if msg := c.call(); msg != nil {
 				t.Fatalf("%s for unconnected T2 = %#v, want nil", c.name, msg)
+			}
+		})
+	}
+}
+
+// The feed and the hydrated bodies name people by ID only. Someone seen
+// nowhere else (a Slack Connect contact) has no cached name, so each
+// closure must ask for it or the card shows the ID until some other view
+// happens to look that person up.
+func TestActivityClosures_RequestUnknownNames(t *testing.T) {
+	srv := newFakeSlack(t, map[string]string{
+		"/api/activity.feed": `{"ok":true,"items":[
+			{"feed_ts":"1.1","key":"k1","item":{"type":"at_user","message":{"channel":"C1","ts":"1.1","author_user_id":"UNEW"}}},
+			{"feed_ts":"1.2","key":"k2","item":{"type":"at_user","message":{"channel":"C1","ts":"1.2","author_user_id":"UKNOWN"}}}]}`,
+		"/api/messages.list": `{"ok":true,"messages_data":{"C1":{"messages":[
+			{"ts":"1.1","user":"UNEW","text":"hi <@UMENTIONED> and <@UKNOWN>"}]}}}`,
+	})
+
+	cases := []struct {
+		name string
+		call func(*workspaceRouter) core.Msg
+		want map[string]int64
+	}{
+		{"fetch", func(r *workspaceRouter) core.Msg {
+			return activityFetchFunc(r)("T1", 50, false)
+		}, map[string]int64{"UNEW": 0}},
+		{"hydrate", func(r *workspaceRouter) core.Msg {
+			return activityHydrateFunc(r)("T1", map[string][]string{"C1": {"1.1"}})
+		}, map[string]int64{"UNEW": 0, "UMENTIONED": 0}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			db := newCacheForTest(t)
+			if err := db.UpsertUser(cache.User{ID: "UKNOWN", WorkspaceID: "T1", Name: "known", DisplayName: "Known", UpdatedAt: time.Now().Unix()}); err != nil {
+				t.Fatal(err)
+			}
+			client := newTestClient(t, srv.Server)
+			// Answer only what is asked for: the watch counts one event per
+			// wanted name, and a record past that would still be written
+			// after the test closed its database.
+			batcher := &fakeBatcher{}
+			for id := range c.want {
+				batcher.res = append(batcher.res, edgeUserRecord(id, id, "Name of "+id, "", "T1", 1, false))
+			}
+			watch := newResolvedWatch(len(c.want), nil)
+			router := newWorkspaceRouter()
+			router.Add(&WorkspaceContext{
+				TeamID:       "T1",
+				Client:       client,
+				UserResolver: newUserResolver("T1", client, db, nil, watch.send, batcher, nil),
+			})
+
+			if msg := c.call(router); msg == nil {
+				t.Fatal("closure returned nil, want the loaded feed or bodies")
+			}
+			select {
+			case <-watch.done:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("names not resolved; lookups = %v, want %v", batcher.calls(), c.want)
+			}
+			if got := batcher.calls(); !reflect.DeepEqual(got, []map[string]int64{c.want}) {
+				t.Fatalf("lookups = %v, want one batch %v (never the cached UKNOWN)", got, c.want)
 			}
 		})
 	}
