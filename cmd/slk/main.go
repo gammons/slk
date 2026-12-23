@@ -1989,6 +1989,11 @@ func run() error {
 				resolveConversation: conversationResolverFor(router, wctx),
 				starWake:            make(chan struct{}, 1),
 			}
+			// client.counts rejects a grid member's token.
+			if !wctx.Client.IsGridMember() {
+				handler.recheck.counts = wctx.Client
+				handler.recheck.delay = deleteRecheckDelay
+			}
 			wctx.RTMHandler = handler
 			// The resolver's wake joins the handler's shared channel,
 			// so PendingEvents hands the dispatcher one channel that
