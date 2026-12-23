@@ -138,7 +138,7 @@ func printMatrixOnboardingHeader(st onboardingStyles, subtitle string) {
 }
 
 func validateMatrixUserID(s string) error {
-	if !strings.HasPrefix(s, "@") {
+	if !strings.HasPrefix(strings.TrimSpace(s), "@") {
 		return errors.New("user ID must look like @name:server")
 	}
 	return nil

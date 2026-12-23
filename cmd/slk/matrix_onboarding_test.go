@@ -47,6 +47,19 @@ func TestMatrixPrompterPlainFallbackValidationAndNo(t *testing.T) {
 	}
 }
 
+// Huh validates the raw form value before loginCredentials trims it, so the
+// validator itself must accept a pasted ID with surrounding whitespace.
+func TestValidateMatrixUserIDTrimsWhitespace(t *testing.T) {
+	for _, ok := range []string{"@you:example.com", " @you:example.com", "@you:example.com\n"} {
+		if err := validateMatrixUserID(ok); err != nil {
+			t.Errorf("validateMatrixUserID(%q) = %v, want nil", ok, err)
+		}
+	}
+	if err := validateMatrixUserID("  not-a-user"); err == nil {
+		t.Error("validateMatrixUserID accepted an ID without @")
+	}
+}
+
 func TestMatrixOnboardingHeader(t *testing.T) {
 	out := captureStdout(t, func() {
 		printMatrixOnboardingHeader(newOnboardingStyles(), "Sign in with your Matrix account.")
