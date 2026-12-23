@@ -172,6 +172,20 @@ func (m *Model) filter() {
 	}
 }
 
+func popupMarker(s chrome.Styles, selected bool, width int) string {
+	switch {
+	case width >= 2:
+		return chrome.PopupMarker(s, selected)
+	case width == 1:
+		if selected {
+			return s.PopupMarker.Render("▌")
+		}
+		return " "
+	default:
+		return ""
+	}
+}
+
 // View renders the bordered dropdown. Returns "" when not visible OR when
 // there are no matches (caller already shows the textarea below).
 func (m Model) View(width int) string {
@@ -181,9 +195,12 @@ func (m Model) View(width int) string {
 	s := messages.ChromeStyles()
 	start, end := m.window()
 	visible := m.filtered[start:end]
-	// Match chrome.Popup's outer width, then reserve the marker and the
-	// gap after the preview. One visible row must remain one click target.
-	nameWidth := width - 2 - s.Popup.GetHorizontalFrameSize() - 4
+	// Match chrome.Popup's outer width, then measure the usable row width
+	// inside its border/padding. One visible row must remain one click target.
+	innerWidth := width - 2 - s.Popup.GetHorizontalFrameSize()
+	if innerWidth < 0 {
+		innerWidth = 0
+	}
 
 	// Compute the widest display preview so name columns line up.
 	previewWidth := 1
@@ -194,15 +211,27 @@ func (m Model) View(width int) string {
 		}
 	}
 
+	// Shrink the default 2-cell marker only when needed to keep the preview
+	// on a single physical row in narrow panes.
+	markerWidth := 2
+	if innerWidth < markerWidth+previewWidth {
+		markerWidth = innerWidth - previewWidth
+		if markerWidth < 0 {
+			markerWidth = 0
+		}
+	}
+
 	// Image-aware emoji-as-image path: active only when the
 	// process-global ImageMode is on AND a fetcher has been installed
-	// via SetEmojiContext. Otherwise the legacy `e.Display` branch
-	// renders (byte-identical to pre-Phase-9).
-	imageOK := (emoji.ImageModeActive() || emoji.SixelInlineActive()) && m.emojiCtx.PlaceCtx.Fetcher != nil
+	// via SetEmojiContext AND the image footprint fits inside the row.
+	// Otherwise the legacy `e.Display` branch renders.
 	cells := m.emojiCtx.Cells
 	if cells <= 0 {
 		cells = 2
 	}
+	imageOK := (emoji.ImageModeActive() || emoji.SixelInlineActive()) &&
+		m.emojiCtx.PlaceCtx.Fetcher != nil &&
+		cells <= innerWidth
 	// Collect any kitty-upload callbacks Place produced into this
 	// per-View local slice and fire them against imgpkg.KittyOutput
 	// just before returning. Most are no-ops in steady state (the
@@ -222,7 +251,7 @@ func (m Model) View(width int) string {
 		var preview string
 		if imageOK {
 			if url, ok := emoji.URLForShortcode(e.Name, m.emojiCtx.Customs); ok {
-				if placement, flush, ok := emoji.Place(m.emojiCtx.PlaceCtx, url, cells); ok {
+				if placement, flush, ok := emoji.Place(m.emojiCtx.PlaceCtx, url, cells); ok && ansi.Cells(placement) <= innerWidth {
 					preview = placement
 					if flush != nil {
 						pendingFlushes = append(pendingFlushes, flush)
@@ -232,16 +261,42 @@ func (m Model) View(width int) string {
 		}
 		if preview == "" {
 			preview = e.Display
+			if ansi.Cells(preview) > innerWidth {
+				preview = ansi.Truncate(preview, innerWidth)
+			}
+		}
+
+		rowPreviewCells := ansi.Cells(preview)
+		rowMarkerWidth := markerWidth
+		if rowMarkerWidth+rowPreviewCells > innerWidth {
+			rowMarkerWidth = innerWidth - rowPreviewCells
+			if rowMarkerWidth < 0 {
+				rowMarkerWidth = 0
+			}
 		}
 
 		// Pad preview cell so all names start at the same column.
-		pad := previewWidth - lipgloss.Width(preview)
+		targetPreviewWidth := previewWidth
+		if maxPreview := innerWidth - rowMarkerWidth; targetPreviewWidth > maxPreview {
+			targetPreviewWidth = maxPreview
+		}
+		pad := targetPreviewWidth - rowPreviewCells
 		if pad < 0 {
 			pad = 0
 		}
 		preview = preview + strings.Repeat(" ", pad)
-		shortcode := ansi.Truncate(":"+e.Name+":", nameWidth-ansi.Cells(preview))
-		row := chrome.PopupMarker(s, i == m.selected) + preview + "  " + nameStyle.Render(shortcode)
+
+		remaining := innerWidth - rowMarkerWidth - ansi.Cells(preview)
+		gap := ""
+		shortcode := ""
+		if remaining > 2 {
+			gap = "  "
+			shortcode = ansi.Truncate(":"+e.Name+":", remaining-len(gap))
+		}
+		row := popupMarker(s, i == m.selected, rowMarkerWidth) + preview
+		if shortcode != "" {
+			row += gap + nameStyle.Render(shortcode)
+		}
 		rows = append(rows, row)
 	}
 

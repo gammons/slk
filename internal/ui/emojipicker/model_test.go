@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/gammons/slk/internal/emoji"
 	imgpkg "github.com/gammons/slk/internal/image"
 )
@@ -343,5 +345,30 @@ func TestFrecentMatchesComeFirst(t *testing.T) {
 	}
 	if e, ok := m.SelectedEntry(); !ok || e.Name != "rose" {
 		t.Errorf("selected = %v, want the most frecent match rose", e)
+	}
+}
+
+func TestPopupRowsStayWithinNarrowWidth(t *testing.T) {
+	m := New()
+	entries := []emoji.EmojiEntry{
+		{Name: "alpha", Display: "🍎"},
+		{Name: "beta", Display: "🚀"},
+	}
+	m.SetEntries(entries)
+	m.Open("")
+
+	const width = 7 // popup outer width 5, inner width 3 (< marker 2 + preview 2 + gap 2)
+	got := ansi.Strip(m.View(width))
+	lines := strings.Split(got, "\n")
+
+	const wantLines = 4 // top border + 2 body rows + bottom border
+	if len(lines) != wantLines {
+		t.Fatalf("View(%d) rendered %d lines, want %d (wrapped row shifts entries):\n%s", width, len(lines), wantLines, got)
+	}
+	if strings.Contains(lines[2], entries[0].Display) {
+		t.Errorf("second body row %q contains first entry glyph %q (row shifted):\n%s", lines[2], entries[0].Display, got)
+	}
+	if strings.Contains(lines[1], entries[1].Display) {
+		t.Errorf("first body row %q contains second entry glyph %q:\n%s", lines[1], entries[1].Display, got)
 	}
 }
