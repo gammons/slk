@@ -36,6 +36,8 @@ type uiSettings struct {
 	StartCollapsed bool
 	// ShowUnreadInCollapsed is [sidebar] show_unread_in_collapsed.
 	ShowUnreadInCollapsed bool
+	// CatchUp is [sidebar] catch_up.
+	CatchUp bool
 	// StayInInsertAfterSend is [compose] stay_in_insert_after_send
 	// (default off).
 	StayInInsertAfterSend bool
@@ -76,6 +78,7 @@ func uiSettingsFromConfig(cfg config.Config) uiSettings {
 		SidebarStyle:           sidebarStyleFromConfig(cfg.Sidebar),
 		StartCollapsed:         cfg.Sidebar.StartCollapsed,
 		ShowUnreadInCollapsed:  cfg.Sidebar.ShowUnreadInCollapsed,
+		CatchUp:                cfg.Sidebar.CatchUp,
 		MouseWheelLines:        cfg.Appearance.MouseWheelLines,
 		ColoredUsernames:       cfg.Appearance.ColoredUsernames,
 		Compact:                cfg.Appearance.Compact,
@@ -111,6 +114,7 @@ func applyUISettings(app *ui.App, s uiSettings) {
 	app.SetHideDeactivatedUsers(s.HideDeactivatedUsers)
 	app.SetSidebarStartCollapsed(s.StartCollapsed)
 	app.SetSidebarShowUnreadInCollapsed(s.ShowUnreadInCollapsed)
+	app.SetSidebarCatchUp(s.CatchUp)
 	app.SetMouseWheelLines(s.MouseWheelLines)
 	app.SetColoredUsernames(s.ColoredUsernames)
 	app.SetCompact(s.Compact)

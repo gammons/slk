@@ -229,6 +229,27 @@ var reduceSend reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
+// useKnownAuthorName gives a message that still shows its author's raw
+// user ID the name the UI already holds. The resolver runs on another
+// goroutine from the WebSocket handler and the fetchers: a name can land
+// before the message built without it is reduced, and no later
+// resolution will patch that row.
+func (a *App) useKnownAuthorName(msg *messages.MessageItem) {
+	if msg.UserID == "" || (msg.UserName != "" && msg.UserName != msg.UserID) {
+		return
+	}
+	if name := a.userNames[msg.UserID]; name != "" {
+		msg.UserName = name
+	}
+}
+
+// useKnownAuthorNames is useKnownAuthorName for a loaded page, in place.
+func (a *App) useKnownAuthorNames(msgs []messages.MessageItem) {
+	for i := range msgs {
+		a.useKnownAuthorName(&msgs[i])
+	}
+}
+
 // reduceNewMessage handles NewMessageMsg. Extracted because the
 // arm is ~100 lines covering six decision branches (change echo,
 // self-send dedup, early-arrival in-flight guard, the ephemeral
@@ -238,15 +259,7 @@ var reduceSend reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 	debuglog.Cache("NewMessageMsg: channel=%s ts=%s thread_ts=%s active=%s",
 		m.ChannelID, m.Message.TS, m.Message.ThreadTS, a.activeChannelID)
-	// The resolver runs on another goroutine from the WebSocket handler:
-	// a name can land before the event that shows it is reduced, so the
-	// item was built with the raw user ID and no later resolution will
-	// patch it. Use the name the UI already holds.
-	if m.Message.UserID != "" && (m.Message.UserName == "" || m.Message.UserName == m.Message.UserID) {
-		if name, ok := a.userNames[m.Message.UserID]; ok && name != "" {
-			m.Message.UserName = name
-		}
-	}
+	a.useKnownAuthorName(&m.Message)
 	if m.Changed {
 		debuglog.Cache("NewMessageMsg: channel=%s ts=%s decision=applied_change_echo",
 			m.ChannelID, m.Message.TS)

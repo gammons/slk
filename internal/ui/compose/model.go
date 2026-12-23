@@ -1877,7 +1877,7 @@ func (m Model) EmojiPopupRows() int {
 	if !m.emojiActive {
 		return 0
 	}
-	return len(m.emojiPicker.Filtered())
+	return min(emojipicker.MaxVisible, len(m.emojiPicker.Filtered()))
 }
 
 // ClickEmojiRow inserts the emoji on the popup's content row (0 is the

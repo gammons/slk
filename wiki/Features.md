@@ -84,6 +84,8 @@ See [[Terminal Compatibility|Terminal-Compatibility]] for which protocol your te
   thread you authored, replied to, or were @-mentioned in for the active
   workspace. Unread first, then newest activity. Selecting a thread opens
   it in the side panel; the list re-ranks live as new replies arrive.
+  `M` (or `:unfollow`) turns off a thread's reply notifications in every
+  Slack client and takes it off the list; `:follow` turns them back on.
   v1 is computed from the local SQLite cache, so threads from channels
   you have not yet opened in slk will not appear until they are seen.
 
@@ -119,6 +121,8 @@ See [[Terminal Compatibility|Terminal-Compatibility]] for which protocol your te
 - `Enter` opens the item: a thread reply opens the thread in the side panel,
   anything else jumps to the message in its channel
 - `u` toggles unread-only (filtered by Slack, not locally)
+- `c` clears the selected item, as Clear does in the official client: it leaves
+  the feed in every Slack client
 - Shows the 50 most recent items. The sidebar badge counts the unread ones;
   it refreshes when the workspace connects, when you switch workspaces, and
   whenever you open the view
@@ -142,6 +146,7 @@ See [[Terminal Compatibility|Terminal-Compatibility]] for which protocol your te
 - Direct Messages are ordered by recent activity (unread first), as in Slack. The Direct Messages header's `⇅` / `A-Z` control switches between recent and alphabetical order for the session; `[sidebar] sort_dms_by_recency = false` starts alphabetical.
 - Channels follow your Slack sidebar setting: sorted by recent activity when Slack sorts them that way, with unread channels first when Slack shows unreads at the top, and alphabetically otherwise. `[sidebar] sort_channels = "recent"` or `"alphabetical"` overrides it.
 - Collapsible sections — `Enter`/`Space` on a section header toggles it. A collapsed header shows aggregate unreads (`▸ Channels •3`). With Slack's sections every section starts expanded; with `[sections.*]` from config the Channels and Apps sections start collapsed, and `collapsed = true|false` on any section (built-ins included, e.g. `[sections."Channels"]`) overrides that. `[sidebar] start_collapsed = true` starts every section collapsed. Opening a channel in a collapsed section shows that channel under the header without expanding the section. With `[sidebar] show_unread_in_collapsed = true` a collapsed section also lists its unread channels, and its header badge still counts them
+- `[sidebar] catch_up = true` adds a `⇣ Catch up` row under Activity, like Slack's mobile app: it counts the unread channels and DMs (muted ones aside), and is there only while there are any. `Enter` or a click opens the next one, which marks it read; `a` goes on to the one after
 - Live unread indicators: bold + blue dot for unread channels, muted text for read ones, aggregate dot+count on collapsed section headers
 - Glob-based config sections (`[sections.*]` in `config.toml`) — used when `use_slack_sections = false` or as a fallback when Slack's API is unreachable. Channel patterns can carry an optional `":<N>"` suffix (e.g. `"eng-general:1"`) to pin order within a section; see [Configuration › Ordering channels within a section](Configuration.md#ordering-channels-within-a-section).
 - Deactivated people are hidden like in the Slack desktop client: their DMs leave the sidebar and they are not offered in the new-message picker or `@` / `#` autocomplete, while old messages still show them as authors. The channel finder shows their DM only when you type their name, marked `deactivated`, so you can still read the history; its composer is disabled. Turn it off with `[general] hide_deactivated_users = false`; see [Configuration › Deactivated users](Configuration.md#deactivated-users).

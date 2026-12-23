@@ -2,7 +2,7 @@
 //
 // Thread-family reducer for App.Update (Phase 4h).
 //
-// Owns the eleven Update arms that drive the thread panel, the
+// Owns the twelve Update arms that drive the thread panel, the
 // threads-list view, and the thread-reply send path:
 //
 //	ThreadMarkedRemoteMsg       - apply an inbound thread_marked event
@@ -19,6 +19,10 @@
 //	                              echo-suppression record is written at
 //	                              each issue site before the mark goes
 //	                              out, never here — see selfMarkDedup.
+//	ThreadFollowSetMsg          - Slack answered a follow or unfollow:
+//	                              toast it and, when accepted, refresh
+//	                              the threads list, which holds only
+//	                              followed threads.
 //	threadFetchDebounceMsg      - debounced j/k stop: fire the actual
 //	                              thread fetch (drops stale generations
 //	                              and post-navigation ticks).
@@ -124,6 +128,31 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		a.applyThreadMarkListState(m.ChannelID, m.ThreadTS, m.TS)
 		return nil, true
 
+	case ThreadFollowSetMsg:
+		var refresh tea.Cmd
+		if m.Err == nil {
+			team := m.TeamID
+			refresh = func() tea.Msg { return ThreadsListDirtyMsg{TeamID: team} }
+		}
+		k := threadKey{ids.TeamID(m.TeamID), m.ChannelID, m.ThreadTS}
+		if want, ok := a.threadFollows[k]; ok && want != m.Follow {
+			// The user changed their mind while this was in flight.
+			return tea.Batch(a.sendThreadFollow(k, want), refresh), true
+		}
+		delete(a.threadFollows, k)
+		if m.Err != nil {
+			verb := "unfollow"
+			if m.Follow {
+				verb = "follow"
+			}
+			return toastWithClear(a, "Couldn't "+verb+" thread: "+m.Err.Error(), 5*time.Second), true
+		}
+		text := "Unfollowed thread"
+		if m.Follow {
+			text = "Following thread"
+		}
+		return tea.Batch(toastWithClear(a, text, 2*time.Second), refresh), true
+
 	case threadFetchDebounceMsg:
 		// Drop stale debounce ticks: a later j/k has scheduled a
 		// fresh fetch and bumped the generation past this one.
@@ -204,6 +233,8 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			a.CloseThread()
 			return a.cantReplyToNotice(), true
 		}
+		a.useKnownAuthorName(&parentMsg)
+		a.useKnownAuthorNames(m.Replies)
 		// Ephemeral replies already on screen are carried over: the
 		// fetch never contains them, and opening a thread clears the
 		// panel first, so any still shown belong to this thread.
@@ -285,6 +316,12 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		// workspace the user is looking at.
 		a.notifyReadStateChanged()
 		if a.view != ViewThreads {
+			return nil, true
+		}
+		// The user is in the open thread. If it has left the list (it was
+		// unfollowed), the cursor is on another one now; opening that
+		// would swap the thread out from under them.
+		if a.focusedPanel == PanelThread && a.threadVisible {
 			return nil, true
 		}
 		// List reload is a single event; if the dedup short-circuits

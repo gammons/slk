@@ -205,6 +205,7 @@ type ThreadServiceFuncs struct {
 	Fetch               ThreadFetchFunc
 	CacheRead           ThreadCacheReadFunc
 	Mark                ThreadMarkFunc
+	SetFollowed         ThreadFollowFunc
 	SendReply           ThreadReplySendFunc
 	ListFetch           ThreadsListFetchFunc
 	EnsureSubscriptions func(teamID ids.TeamID)
@@ -243,6 +244,13 @@ func (t threadAdapter) Mark(channelID ids.ChannelID, threadTS ids.ThreadTS, ts i
 	return t.fns.Mark(channelID, threadTS, ts)
 }
 
+func (t threadAdapter) SetFollowed(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd {
+	if t.fns.SetFollowed == nil {
+		return nil
+	}
+	return t.fns.SetFollowed(teamID, channelID, threadTS, follow)
+}
+
 func (t threadAdapter) SendReply(channelID ids.ChannelID, threadTS ids.ThreadTS, text string, broadcast bool) Msg {
 	if t.fns.SendReply == nil {
 		return nil
@@ -278,6 +286,7 @@ type ActivityServiceFuncs struct {
 	Fetch   ActivityFetchFunc
 	Hydrate ActivityHydrateFunc
 	SetRead ActivitySetReadFunc
+	Clear   ActivityClearFunc
 }
 
 // NewActivityService builds an ActivityService from an
@@ -309,6 +318,13 @@ func (a activityAdapter) SetRead(teamID ids.TeamID, item ActivityItem, read bool
 		return nil
 	}
 	return a.fns.SetRead(teamID, item, read)
+}
+
+func (a activityAdapter) Clear(teamID ids.TeamID, item ActivityItem) Cmd {
+	if a.fns.Clear == nil {
+		return nil
+	}
+	return a.fns.Clear(teamID, item)
 }
 
 // MessageServiceFuncs is the closure bundle accepted by
@@ -965,6 +981,12 @@ type ThreadCacheReadFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS) []
 // ThreadMarkedLocalMsg, or nil when no workspace is active.
 type ThreadMarkFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS, ts ids.MessageTS) Cmd
 
+// ThreadFollowFunc is called to follow or unfollow a thread on Slack's
+// servers and, on success, in the local thread_subscriptions table.
+// Returns a Cmd yielding ThreadFollowSetMsg, or nil when the workspace is
+// not connected.
+type ThreadFollowFunc func(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd
+
 // ThreadReplySendFunc is called when the user sends a thread reply.
 // broadcast is Slack's "Also send to #channel" (reply_broadcast=true).
 type ThreadReplySendFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS, text string, broadcast bool) Msg
@@ -981,6 +1003,10 @@ type ActivityFetchFunc func(teamID ids.TeamID, limit int, unreadOnly bool) Msg
 // ActivityHydrateFunc fetches message bodies for a page's refs.
 // Returns the resulting Msg (typically ActivityBodiesLoadedMsg).
 type ActivityHydrateFunc func(teamID ids.TeamID, refs map[string][]string) Msg
+
+// ActivityClearFunc takes one Activity item off a workspace's feed.
+// Returns a Cmd yielding ActivityClearedMsg.
+type ActivityClearFunc func(teamID ids.TeamID, item ActivityItem) Cmd
 
 // ActivitySetReadFunc marks one Activity item read (read=true) or
 // unread in teamID's feed.

@@ -184,6 +184,7 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if m.ChannelID == a.activeChannelID {
 			a.statusbar.SetSyncing(false)
 		}
+		a.useKnownAuthorNames(m.Messages)
 		for _, mm := range models {
 			mm.SetLoading(false)
 			mm.SetLastReadTS(m.LastReadTS)
@@ -228,6 +229,7 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		// window views the channel anymore — or scroll-backfill stays
 		// permanently disabled after navigating away mid-fetch.
 		delete(a.fetchingOlder, m.ChannelID)
+		a.useKnownAuthorNames(m.Messages)
 		for _, mm := range a.modelsForChannel(m.ChannelID) {
 			mm.SetLoading(false)
 			if m.AnchorTS != mm.OldestTS() {
@@ -308,6 +310,7 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return func() tea.Msg { return ToastMsg{Text: "Message not found in loaded history"} }, true
 		}
+		a.useKnownAuthorNames(m.Messages)
 		a.messagepane.SetMessages(m.Messages)
 		a.messagepane.SelectByTS(m.TargetTS)
 		return nil, true

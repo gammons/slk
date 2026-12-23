@@ -21,6 +21,7 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 	emojiutil "github.com/gammons/slk/internal/emoji"
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/searchresults"
@@ -269,6 +270,9 @@ type (
 	ActivityListLoadedMsg struct {
 		TeamID string
 		Items  []core.ActivityItem
+		// request numbers the list requests in the order they were made
+		// (App.fetchActivity).
+		request int
 	}
 	// ActivitySelectedMsg is dispatched when the user presses Enter on
 	// (or clicks) an Activity row. The App opens the underlying thread
@@ -361,6 +365,14 @@ type (
 		TeamID string
 		Total  int
 	}
+	// ActivityClearedMsg reports the result of asking Slack to clear
+	// Item, which the list has already dropped.
+	ActivityClearedMsg struct {
+		TeamID string
+		Item   core.ActivityItem
+		Err    error
+	}
+
 	// ActivityReadSetMsg reports the result of asking Slack to mark one
 	// Activity item read (Read=true) or unread. The App changed the
 	// item before asking; a non-nil Err makes it undo that change.
@@ -984,6 +996,17 @@ type ThreadMarkedLocalMsg struct {
 	ChannelID string
 	ThreadTS  string
 	TS        string
+	Err       error
+}
+
+// ThreadFollowSetMsg reports the outcome of following (Follow) or
+// unfollowing a thread. Err is nil when Slack accepted it, in which case
+// thread_subscriptions already agrees.
+type ThreadFollowSetMsg struct {
+	TeamID    string
+	ChannelID ids.ChannelID
+	ThreadTS  ids.ThreadTS
+	Follow    bool
 	Err       error
 }
 
