@@ -3,6 +3,7 @@ package ui
 import (
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/gammons/slk/internal/ui/messages"
 )
 
@@ -24,5 +25,47 @@ func TestNewMessageUsesKnownAuthorName(t *testing.T) {
 	}
 	if msgs[0].UserName != "Alice Chen" {
 		t.Fatalf("author = %q, want the resolved name", msgs[0].UserName)
+	}
+}
+
+// The same race on a load: a fetch asks for the author's name while it
+// converts the page, and the answer can be applied before the page is.
+// No later resolution repairs the rows, since the UI drops one that
+// changes nothing.
+func TestLoadedMessagesUseKnownAuthorName(t *testing.T) {
+	raw := func(ts, threadTS string) messages.MessageItem {
+		return messages.MessageItem{TS: ts, ThreadTS: threadTS, UserID: "U1", UserName: "U1", Text: "hello"}
+	}
+	channel := func(a *App) []messages.MessageItem { return a.messagepane.Messages() }
+	cases := []struct {
+		name string
+		msg  tea.Msg
+		rows func(*App) []messages.MessageItem
+	}{
+		{"channel", MessagesLoadedMsg{ChannelID: "C1", Messages: []messages.MessageItem{raw("1.0", "")}}, channel},
+		{"older", OlderMessagesLoadedMsg{ChannelID: "C1", AnchorTS: "5.0", Messages: []messages.MessageItem{raw("1.0", "")}}, func(a *App) []messages.MessageItem {
+			return a.messagepane.Messages()[:1]
+		}},
+		{"around", MessagesAroundLoadedMsg{ChannelID: "C1", TargetTS: "1.0", Messages: []messages.MessageItem{raw("1.0", "")}}, channel},
+		{"thread", ThreadRepliesLoadedMsg{ThreadTS: "5.0", Replies: []messages.MessageItem{raw("6.0", "5.0")}}, func(a *App) []messages.MessageItem {
+			return a.threadPanel.Replies()
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			app := newTestApp(t, withSize(100, 40), withActiveChannel("C1"), withMessages(messages.MessageItem{TS: "5.0", UserID: "U2", UserName: "Bob"}))
+			openThreadPanel(app, "C1", "5.0")
+			app.SetUserNames(map[string]string{"U1": "Alice Chen"})
+
+			app.Update(c.msg)
+
+			rows := c.rows(app)
+			if len(rows) != 1 || rows[0].UserID != "U1" {
+				t.Fatalf("rows = %+v, want the one loaded message", rows)
+			}
+			if rows[0].UserName != "Alice Chen" {
+				t.Fatalf("author = %q, want the resolved name", rows[0].UserName)
+			}
+		})
 	}
 }

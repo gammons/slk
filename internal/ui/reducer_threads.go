@@ -204,6 +204,8 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			a.CloseThread()
 			return a.cantReplyToNotice(), true
 		}
+		a.useKnownAuthorName(&parentMsg)
+		a.useKnownAuthorNames(m.Replies)
 		// Ephemeral replies already on screen are carried over: the
 		// fetch never contains them, and opening a thread clears the
 		// panel first, so any still shown belong to this thread.
