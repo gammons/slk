@@ -892,7 +892,7 @@ func run() error {
 				if wctx == nil {
 					return nil
 				}
-				return searchChannelsRemote(ctx, wctx.Edge, wctx.LastVisitedByChannel, query)
+				return searchChannelsRemote(ctx, orgOrOwnEdge(router, wctx), wctx.LastVisitedByChannel, query)
 			},
 			// The new-message picker's people search. Debounced by the
 			// App (see scheduleUserSearch), like SearchRemote above.
@@ -901,7 +901,8 @@ func run() error {
 				if wctx == nil {
 					return nil
 				}
-				return wctx.searchUsers(ctx, query, currentChannel, topUsers)
+				e := orgOrOwnEdge(router, wctx)
+				return wctx.searchUsers(ctx, e, isInternalTeamForSearch(router, wctx, e), query, currentChannel, topUsers)
 			},
 			MembershipFetch: func(channelID ids.ChannelID) {
 				wctx := router.Active()
@@ -1750,6 +1751,7 @@ func run() error {
 		// workspace being displayed, not the profile's first cache owner.
 		// Best-effort: nil on error (the picker shows no external flags).
 		external, _ := db.ExternalUsers(wctx.TeamID)
+		external = gridExternalUsers(db, router, wctx, external)
 		// Global, not per workspace: the cache's whole set plus this
 		// workspace's IM peers Slack flagged.
 		deactivated, deactivatedAsOf := deactivatedUsers(db)
@@ -2073,6 +2075,7 @@ func run() error {
 			// including profiles first cached by a different workspace.
 			// Best-effort: nil on error, until live resolution fills the flags.
 			external, _ := db.ExternalUsers(wctx.TeamID)
+			external = gridExternalUsers(db, router, wctx, external)
 			// Bootstrap revalidation has already refreshed the cache's
 			// deactivated flags by now.
 			deactivated, deactivatedAsOf := deactivatedUsers(db)
