@@ -1375,3 +1375,86 @@ func TestOpenLink_UnknownDMReopensAfterLeaving(t *testing.T) {
 		t.Fatalf("reopened = %+v, want the DM", selected)
 	}
 }
+
+// Opening a thread while an archive-link join is in flight cancels that
+// join: its result must not replace the user's thread.
+func TestThreadOpenCancelsPendingJoin(t *testing.T) {
+	app, _ := linkTestApp(t)
+	fns := channelFuncsForTest(app)
+	fns.Join = func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
+		return ChannelJoinedMsg{ID: string(id), Name: name}
+	}
+	setChannelFuncsForTest(app, fns)
+	app.activeChannelID = "C054JFCBN69"
+	app.setThreadFetcherForTest(func(ids.ChannelID, ids.ThreadTS) core.Msg { return nil })
+
+	_, joinCmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/C0FAKEAAAA/p1779284733270139"})
+	var joined ChannelJoinedMsg
+	for _, m := range drainCmd(joinCmd) {
+		if cj, ok := m.(ChannelJoinedMsg); ok {
+			joined = cj
+		}
+	}
+	if joined.ID == "" {
+		t.Fatal("the join command produced no ChannelJoinedMsg")
+	}
+
+	// The user opens a thread while the join is in flight.
+	app.openThreadPanel(messages.MessageItem{TS: "1.0", ThreadTS: "1.0", ReplyCount: 1, Text: "thread"}, "C054JFCBN69", "1.0")
+	if got := app.threadPanel.ThreadTS(); got != "1.0" {
+		t.Fatalf("thread TS = %q, want the user-opened thread", got)
+	}
+
+	_, cmd := app.Update(joined)
+	for _, m := range drainCmd(cmd) {
+		if cs, ok := m.(ChannelSelectedMsg); ok && cs.ID == "C0FAKEAAAA" {
+			t.Fatalf("a join superseded by a thread open replaced the thread: %+v", cs)
+		}
+	}
+	if got := app.threadPanel.ThreadTS(); got != "1.0" {
+		t.Fatalf("the join's result moved focus off the thread (thread now %q)", got)
+	}
+}
+
+// Jumping to a search match while an archive-link join is in flight
+// cancels that join: its result must not replace the match.
+func TestSearchJumpCancelsPendingJoin(t *testing.T) {
+	app, _ := linkTestApp(t)
+	fns := channelFuncsForTest(app)
+	fns.Join = func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
+		return ChannelJoinedMsg{ID: string(id), Name: name}
+	}
+	setChannelFuncsForTest(app, fns)
+	app.activeChannelID = "C054JFCBN69"
+	app.messagepane.SetMessages([]messages.MessageItem{
+		{TS: "9.0", Text: "match"},
+		{TS: "1.0", Text: "old"},
+	})
+	app.search = &activeSearch{query: "needle", matches: []string{"9.0"}, idx: 0}
+
+	_, joinCmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/C0FAKEAAAA/p1779284733270139"})
+	var joined ChannelJoinedMsg
+	for _, m := range drainCmd(joinCmd) {
+		if cj, ok := m.(ChannelJoinedMsg); ok {
+			joined = cj
+		}
+	}
+	if joined.ID == "" {
+		t.Fatal("the join command produced no ChannelJoinedMsg")
+	}
+
+	if cmd := app.jumpToCurrentMatch(); cmd != nil {
+		t.Fatal("an already-loaded match returned a fetch command")
+	}
+
+	_, cmd := app.Update(joined)
+	for _, m := range drainCmd(cmd) {
+		if cs, ok := m.(ChannelSelectedMsg); ok && cs.ID == "C0FAKEAAAA" {
+			t.Fatalf("a join superseded by a search jump opened its channel: %+v", cs)
+		}
+	}
+	sel, _ := app.messagepane.SelectedMessage()
+	if sel.TS != "9.0" {
+		t.Fatalf("selected = %q, want the search match", sel.TS)
+	}
+}
