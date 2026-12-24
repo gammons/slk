@@ -441,6 +441,12 @@ func reducePaste(a *App, m tea.PasteMsg) tea.Cmd {
 		a.appendSlackLinkPaste(m.Content)
 		return nil
 	}
+	if a.mode == ModeSchedule {
+		if a.schedulePicker.custom {
+			a.schedulePicker.insert(m.Content)
+		}
+		return nil
+	}
 	if a.mode == ModeLinkPicker {
 		a.linkPicker.Paste(m.Content)
 		return nil

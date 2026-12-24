@@ -293,6 +293,14 @@ func (c *Cache) Refresh(userID, avatarURL string) {
 	c.Preload(userID, avatarURL)
 }
 
+// URL returns the avatar URL the cache holds for userID, "" for a user
+// it was never given one for.
+func (c *Cache) URL(userID string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.url[userID]
+}
+
 // PreloadSync downloads and renders synchronously, making avatarURL the
 // user's avatar as Refresh does. Unlike Preload, this does NOT
 // participate in the inflight dedup set — it's the worker entry point

@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/slack/edge"
+)
+
+type fakeUserSearch struct {
+	users   []edge.User
+	err     error
+	calls   int
+	channel string
+	top     []string
+}
+
+func (f *fakeUserSearch) UsersSearch(_ context.Context, _, currentChannel string, topUsers []string) ([]edge.User, error) {
+	f.calls++
+	f.channel = currentChannel
+	f.top = topUsers
+	return f.users, f.err
+}
+
+func edgeUser(id, handle, display, real, team string) edge.User {
+	u := edge.User{ID: id, Name: handle, TeamID: team}
+	u.Profile.DisplayName = display
+	u.Profile.RealName = real
+	return u
+}
+
+func TestSearchUsersRemote_MapsRowsAndRecordsEveryResult(t *testing.T) {
+	gone := edgeUser("U3", "gone", "Gone", "", "T1")
+	gone.Deleted = true
+	fake := &fakeUserSearch{users: []edge.User{
+		edgeUser("U1", "alice", "Alice", "Alice A", "T1"),
+		edgeUser("U2", "bob", "", "Bob B", "T2"),
+		gone,
+		edgeUser("U4", "carol", "", "", ""),
+	}}
+	var recorded []string
+	got := searchUsersRemote(context.Background(), fake, "T1", "x", "C1", []string{"U7", "U8"}, func(u edge.User) {
+		recorded = append(recorded, u.ID)
+	})
+
+	want := []core.UserMatch{
+		{ID: "U1", DisplayName: "Alice", Username: "alice"},
+		{ID: "U2", DisplayName: "Bob B", Username: "bob", IsExternal: true},
+		{ID: "U4", DisplayName: "carol", Username: "carol"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v; want %+v (server order, deactivated left out)", got, want)
+	}
+	if want := []string{"U1", "U2", "U3", "U4"}; !reflect.DeepEqual(recorded, want) {
+		t.Errorf("recorded %v; want %v (the deactivated one too)", recorded, want)
+	}
+	if fake.channel != "C1" {
+		t.Errorf("current_channel = %q; want C1", fake.channel)
+	}
+	if want := []string{"U7", "U8"}; !reflect.DeepEqual(fake.top, want) {
+		t.Errorf("top_users = %v; want %v, whole and in order", fake.top, want)
+	}
+}
+
+func TestSearchUsersRemote_EmptyQueryOrFailureGivesNil(t *testing.T) {
+	fake := &fakeUserSearch{}
+	if got := searchUsersRemote(context.Background(), fake, "T1", "", "", nil, nil); got != nil || fake.calls != 0 {
+		t.Errorf("empty query: got %+v after %d calls; want nil and no request", got, fake.calls)
+	}
+	fake.err = errors.New("boom")
+	if got := searchUsersRemote(context.Background(), fake, "T1", "x", "", nil, nil); got != nil {
+		t.Errorf("failed request: got %+v; want nil", got)
+	}
+}
+
+// A search result starts no avatar download for a person nobody drew,
+// but a picture already loaded follows its new URL.
+func TestRecordEdgeUser_ReloadsOnlyAnAvatarAlreadyLoaded(t *testing.T) {
+	img := avatarPNGServer(t)
+	avc, ready := newReadyAvatarCache(t)
+	r := newUserResolver("T1", nil, newTestDB(t), avc, nil, nil, nil)
+	user := func(id, pic string) edge.User {
+		u := edgeUser(id, "n", "", "", "T1")
+		u.Profile.ImageOriginal = img.URL + pic
+		return u
+	}
+
+	r.recordEdgeUser(user("U1", "/a"), false)
+	if got := avc.URL("U1"); got != "" {
+		t.Errorf("a person nobody drew got an avatar load: %q", got)
+	}
+
+	r.applyEdgeUser(user("U2", "/a"))
+	<-ready
+	r.recordEdgeUser(user("U2", "/b"), false)
+	if got, want := avc.URL("U2"), img.URL+"/b"; got != want {
+		t.Fatalf("loaded avatar URL = %q; want the new one, %q", got, want)
+	}
+	<-ready // the reload, so nothing outlives the test
+}

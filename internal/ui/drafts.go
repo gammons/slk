@@ -86,11 +86,18 @@ type (
 	}
 	// draftSavedMsg answers a Save (text != "") or a Discard (text "").
 	draftSavedMsg struct {
-		key  core.DraftKey
-		text string
-		gen  uint64
-		res  core.DraftSaveResult
-		err  error
+		key     core.DraftKey
+		text    string
+		gen     uint64
+		res     core.DraftSaveResult
+		err     error
+		cleanup bool
+	}
+	draftScheduledMsg struct {
+		key   core.DraftKey
+		text  string
+		draft core.Draft
+		err   error
 	}
 	draftDeleteConfirmedMsg struct {
 		teamID string
@@ -120,6 +127,18 @@ type draftWireEntry struct {
 	text, wire string
 }
 
+// A list-only revision matched the scheduled text, but Slack didn't
+// establish that it was our autosave. Neither discard nor compose it.
+type draftSource struct {
+	id, revision string
+	listOnly     bool
+}
+
+type scheduledCleanup struct {
+	target core.DraftCleanup
+	text   string // scheduled message in the same wire form as the listing
+}
+
 // draftSync is the App's draft sync state. Text is composer form
 // (mentions as @names).
 type draftSync struct {
@@ -130,10 +149,22 @@ type draftSync struct {
 	loaded map[string]bool
 	// synced is the text Slack last had from slk, per slot.
 	synced map[core.DraftKey]string
+	// source identifies the revision restored or held back from the slot.
+	source map[core.DraftKey]draftSource
 	// observed is the text the last comparison saw and when it first
 	// saw it: the debounce, and the edit time sent to Slack.
 	observed map[core.DraftKey]draftObserved
 	inflight map[core.DraftKey]string
+	// scheduling blocks duplicate schedules and ordinary sends for a slot.
+	scheduling map[core.DraftKey]bool
+	// flights are schedules Slack has been asked for and whose result the
+	// UI has not applied yet. Shutdown waits on them so a quit cannot
+	// save the queued text again. The command goroutine only sends on
+	// done; the map itself stays on the Update goroutine until shutdown.
+	flights map[core.DraftKey]scheduleFlight
+	// cleanup keeps cleared scheduled slots from restoring their old autosave
+	// until the engine confirms it is gone, even after leaving the slot.
+	cleanup map[core.DraftKey]scheduledCleanup
 	// wire holds the last translation made for a slot while its own
 	// workspace was active, so a slot of a workspace that is not
 	// active right now can still be saved correctly (see draftWire).
@@ -217,8 +248,12 @@ func newDraftSync() *draftSync {
 	return &draftSync{
 		loaded:          map[string]bool{},
 		synced:          map[core.DraftKey]string{},
+		source:          map[core.DraftKey]draftSource{},
 		observed:        map[core.DraftKey]draftObserved{},
 		inflight:        map[core.DraftKey]string{},
+		scheduling:      map[core.DraftKey]bool{},
+		flights:         map[core.DraftKey]scheduleFlight{},
+		cleanup:         map[core.DraftKey]scheduledCleanup{},
 		wire:            map[core.DraftKey]draftWireEntry{},
 		gen:             map[core.DraftKey]*atomic.Uint64{},
 		retry:           map[core.DraftKey]draftRetry{},
@@ -258,15 +293,14 @@ func draftText(s string) string {
 // eachDraftSlot calls fn for every slot of both composers, for every
 // slot Slack has text for that the composers no longer hold (emptied and
 // left), and for every slot with a save in flight that neither of those
-// covers (a key whose first-ever save -- never synced -- is still
-// outstanding when its slot is emptied and left). The composer being
-// edited (E) reports the draft held aside.
+// covers (including a first-ever save). A cleared scheduled slot also
+// remains until its cleanup finishes. Editing (E) reports the held draft.
 func (a *App) eachDraftSlot(fn func(key core.DraftKey, text string, visible bool)) {
 	seen := map[core.DraftKey]bool{}
 	for _, s := range append(a.compose.Slots(), a.threadCompose.Slots()...) {
 		key := core.DraftKey{TeamID: s.TeamID, ChannelID: s.ChannelID, ThreadTS: s.ThreadTS}
 		text := s.Text
-		if s.Visible && a.editing.IsActive() && (s.ThreadTS != "") == (a.editing.Panel() == PanelThread) {
+		if a.draftStashed(s.ThreadTS, s.Visible) {
 			text = a.editing.StashedDraft()
 		}
 		seen[key] = true
@@ -284,6 +318,15 @@ func (a *App) eachDraftSlot(fn func(key core.DraftKey, text string, visible bool
 			fn(key, "", false)
 		}
 	}
+	for key := range a.drafts.cleanup {
+		if !seen[key] {
+			fn(key, "", false)
+		}
+	}
+}
+
+func (a *App) draftStashed(threadTS string, visible bool) bool {
+	return visible && a.editing.IsActive() && (threadTS != "") == (a.editing.Panel() == PanelThread)
 }
 
 // syncable reports a slot the comparison (syncDrafts) and the quit
@@ -315,17 +358,25 @@ func (a *App) syncDrafts(now time.Time) []tea.Cmd {
 	d := a.drafts
 	var cmds []tea.Cmd
 	a.eachDraftSlot(func(key core.DraftKey, text string, visible bool) {
-		if !d.syncable(key) {
-			return
-		}
-		if text == d.synced[key] && !d.unknown[key] {
-			delete(d.observed, key)
+		cleanup, cleaning := d.cleanup[key]
+		if (!cleaning || text != "") && !d.syncable(key) {
 			return
 		}
 		if _, busy := d.inflight[key]; busy {
 			return
 		}
 		if r, ok := d.retry[key]; ok && now.Before(r.at) {
+			return
+		}
+		// A new draft replaces the old autosave through the normal Save
+		// path. Cleanup retries must not indefinitely block that write.
+		if cleaning && text == "" {
+			d.inflight[key] = ""
+			cmds = append(cmds, a.cleanScheduledDraftCmd(key, cleanup.target))
+			return
+		}
+		if text == d.synced[key] && !d.unknown[key] {
+			delete(d.observed, key)
 			return
 		}
 		obs, ok := d.observed[key]
@@ -412,12 +463,26 @@ func (a *App) saveDraftCmd(key core.DraftKey, text, wire string, edited time.Tim
 	}
 }
 
+func (a *App) cleanScheduledDraftCmd(key core.DraftKey, cleanup core.DraftCleanup) tea.Cmd {
+	svc := a.draftSvc
+	ptr := a.drafts.genPtr(key)
+	gen := ptr.Load()
+	cleanup.Current = func() bool { return ptr.Load() == gen }
+	return func() tea.Msg {
+		remaining, err := svc.CleanScheduledDraft(key, cleanup)
+		return draftSavedMsg{key: key, gen: gen, cleanup: true, res: core.DraftSaveResult{Draft: remaining}, err: err}
+	}
+}
+
 // UnsyncedDrafts is every slot whose text Slack does not have, for the
-// save on quit, plus any slot whose text Slack is still mid-save on
+// save on quit, plus unresolved scheduled cleanup and slots mid-save
 // with different text than what is current now (save A, start saving
 // B, change back to A before quitting: text equals synced ("A"), but
 // the in-flight save for B must not be left as Slack's last word, so
 // quit saves A again over it). Text is wire form; "" discards.
+// Before handing a newer draft to the quit flush, retire queued work for
+// its slot. A cleanup that already holds the lock finishes before the save;
+// one that gets the lock afterwards must not delete the replacement.
 func (a *App) UnsyncedDrafts() []core.DraftChange {
 	if a.draftSvc == nil {
 		return nil
@@ -426,19 +491,31 @@ func (a *App) UnsyncedDrafts() []core.DraftChange {
 	var out []core.DraftChange
 	a.eachDraftSlot(func(key core.DraftKey, text string, _ bool) {
 		inflight, busy := d.inflight[key]
+		cleanup, cleaning := d.cleanup[key]
+		if flight, pending := d.flights[key]; pending && !cleaning && text == flight.text {
+			// Slack may already have queued this text. Saving it again
+			// would leave a second copy to send.
+			return
+		}
 		unsynced := text != d.synced[key] || (busy && inflight != text) || d.unknown[key]
-		if !d.syncable(key) || !unsynced {
+		if !cleaning && (!d.syncable(key) || !unsynced) {
 			return
 		}
 		wire, ok := a.draftWire(key, text)
-		if !ok {
+		if !ok && !cleaning {
 			return
 		}
 		edited := now
 		if obs, ok := d.observed[key]; ok && obs.text == text {
 			edited = obs.at
 		}
-		out = append(out, core.DraftChange{Key: key, Text: wire, Edited: edited})
+		change := core.DraftChange{Key: key, Text: wire, Edited: edited}
+		if cleaning && wire == "" {
+			change.Cleanup = &cleanup.target
+		} else if cleaning && busy {
+			d.genPtr(key).Add(1)
+		}
+		out = append(out, change)
 	})
 	return out
 }
@@ -450,6 +527,7 @@ func (a *App) noteDraftSent(key core.DraftKey) {
 	d := a.drafts
 	d.genPtr(key).Add(1)
 	delete(d.synced, key)
+	delete(d.source, key)
 	delete(d.observed, key)
 	d.removeRowsFor(key)
 	d.touch(key)
@@ -522,7 +600,11 @@ func (a *App) reduceDraftsLoaded(m draftsLoadedMsg) tea.Cmd {
 	// draft's row back, or duplicate a row after a hands-off answer.
 	// deletedAt additionally protects a deleted draft that has no
 	// conversation key to touch (unaddressed, Key.ChannelID == "").
-	d.rows[m.teamID] = mergeDraftRows(d.rows[m.teamID], sortDrafts(m.drafts), d.touched, d.deletedAt, m.issued)
+	fresh := slices.DeleteFunc(sortDrafts(m.drafts), func(dr core.Draft) bool {
+		_, cleaning := d.cleanup[dr.Key]
+		return cleaning && dr.Writable()
+	})
+	d.rows[m.teamID] = mergeDraftRows(d.rows[m.teamID], fresh, d.touched, d.deletedAt, m.issued)
 	if m.teamID != a.activeTeamID {
 		// Restore and vanish-clear read/write the active composers,
 		// whose mention data belongs to a.activeTeamID; applying
@@ -555,6 +637,9 @@ func (a *App) reduceDraftsLoaded(m draftsLoadedMsg) tea.Cmd {
 		}
 	}
 	for key, synced := range d.synced {
+		if _, cleaning := d.cleanup[key]; cleaning {
+			continue
+		}
 		if key.TeamID != m.teamID || listed[key] || d.touched[key] > m.issued {
 			continue
 		}
@@ -568,6 +653,7 @@ func (a *App) reduceDraftsLoaded(m draftsLoadedMsg) tea.Cmd {
 		}
 		c.ApplyRemoteDraft(key.TeamID, key.ChannelID, key.ThreadTS, "")
 		delete(d.synced, key)
+		delete(d.source, key)
 		delete(d.observed, key)
 		d.touch(key)
 	}
@@ -617,7 +703,15 @@ func (a *App) restoreRemoteDraft(dr core.Draft) {
 	if d.unknown[key] {
 		return // slk doesn't trust synced for this key right now; let the next save/discard reconcile it instead of guessing
 	}
+	if _, cleaning := d.cleanup[key]; cleaning || d.scheduling[key] {
+		// A refresh while scheduling cannot grant ownership of a newer
+		// remote revision, even if it happens to contain identical text.
+		return
+	}
 	if _, busy := d.inflight[key]; busy {
+		return
+	}
+	if src := d.source[key]; src.listOnly && src.id == dr.ID && src.revision == dr.Revision {
 		return
 	}
 	c := a.composerFor(key.ThreadTS)
@@ -626,11 +720,12 @@ func (a *App) restoreRemoteDraft(dr core.Draft) {
 	if draftText(cur) != d.synced[key] {
 		return // typed since: slk's text wins and is saved by the tick
 	}
-	if visible && a.editing.IsActive() && (key.ThreadTS != "") == (a.editing.Panel() == PanelThread) {
+	if a.draftStashed(key.ThreadTS, visible) {
 		return
 	}
 	if draftText(cur) == text || c.ApplyRemoteDraft(key.TeamID, key.ChannelID, key.ThreadTS, text) {
 		d.synced[key] = text
+		d.source[key] = draftSource{id: dr.ID, revision: dr.Revision}
 		delete(d.observed, key)
 	}
 }
@@ -639,7 +734,13 @@ func (a *App) reduceDraftSaved(m draftSavedMsg) tea.Cmd {
 	d := a.drafts
 	delete(d.inflight, m.key)
 	if m.gen != d.genPtr(m.key).Load() {
-		return nil // sent or deleted while this was in flight
+		if m.cleanup && m.err == nil {
+			// A later send already consumed the returned draft. Finish
+			// bookkeeping without restoring it or reintroducing its row.
+			delete(d.cleanup, m.key)
+			delete(d.retry, m.key)
+		}
+		return nil // sent, deleted or scheduled while this was in flight
 	}
 	if errors.Is(m.err, core.ErrDraftStale) {
 		// Unreachable in practice: ErrDraftStale only happens when
@@ -652,10 +753,24 @@ func (a *App) reduceDraftSaved(m draftSavedMsg) tea.Cmd {
 	case m.err == nil:
 		delete(d.retry, m.key)
 		delete(d.unknown, m.key)
+		delete(d.source, m.key)
 		if m.text == "" {
 			delete(d.synced, m.key)
 			d.removeRowsFor(m.key)
+			if m.cleanup {
+				scheduledText := d.cleanup[m.key].text
+				delete(d.cleanup, m.key)
+				if remaining := m.res.Draft; remaining.ID != "" {
+					d.upsertRow(remaining)
+					if remaining.Text == scheduledText {
+						d.source[m.key] = draftSource{id: remaining.ID, revision: remaining.Revision, listOnly: true}
+					} else if m.key.TeamID == a.activeTeamID {
+						a.restoreRemoteDraft(remaining)
+					}
+				}
+			}
 		} else {
+			delete(d.cleanup, m.key)
 			d.synced[m.key] = m.text
 			d.upsertRow(m.res.Draft)
 		}
@@ -686,15 +801,16 @@ func sortDrafts(ds []core.Draft) []core.Draft {
 	return out
 }
 
-// upsertRow puts a saved writable draft into its workspace's rows,
-// replacing the conversation's previous one.
+// upsertRow replaces a draft by ID. A new writable draft also replaces
+// the conversation's previous writable draft; a schedule leaves it alone.
 func (d *draftSync) upsertRow(dr core.Draft) {
 	if dr.ID == "" {
 		return
 	}
 	rows := d.rows[dr.Key.TeamID]
+	writable := dr.Writable()
 	rows = slices.DeleteFunc(slices.Clone(rows), func(r core.Draft) bool {
-		return r.ID == dr.ID || (r.Writable() && r.Key == dr.Key)
+		return r.ID == dr.ID || (writable && r.Key == dr.Key && r.Writable())
 	})
 	d.rows[dr.Key.TeamID] = sortDrafts(append(rows, dr))
 }

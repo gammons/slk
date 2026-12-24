@@ -67,6 +67,18 @@ func main() {
 		return
 	}
 
+	// Scriptable CLI subcommands also run before debuglog.Init so they
+	// never truncate a running TUI's slk-debug.log when SLK_DEBUG is set.
+	if len(os.Args) > 1 && isCLISubcommand(os.Args[1]) {
+		if err := runCLISubcommand(os.Args[1], os.Args[2:]); err != nil {
+			if !errors.Is(err, errJSONReported) && !errors.Is(err, errCLIUsage) {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			}
+			os.Exit(cliExitCode(err))
+		}
+		return
+	}
+
 	// Debug log: when SLK_DEBUG is set, debuglog.Init opens
 	// slk-debug.log in cwd (truncating any prior session) and routes
 	// both the package-internal logger and the global stdlib log to
@@ -93,12 +105,22 @@ func main() {
 		case "--help", "-h", "help":
 			printHelp()
 			return
-		case "--add-workspace", "--browser":
-			browser, err := addWorkspaceArgs(os.Args[1:])
+		case "--add-workspace", "--browser", "--login":
+			browser, login, err := addWorkspaceMode(os.Args[1:])
 			if err == nil {
-				err = addWorkspace(browser)
+				if login {
+					err = addWorkspaceLogin()
+				} else {
+					err = addWorkspace(browser)
+				}
 			}
 			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		case "--browser-extension":
+			if err := browserExtensionCommand(); err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)
 			}
@@ -208,13 +230,23 @@ Usage:
   slk                    Launch the TUI
   slk --add-workspace     Add a Slack workspace (interactive)
   slk --add-workspace --browser
-                          Add one from a browser session (no desktop app)
+                          Add one from a pasted browser session (Copy as cURL
+                          or xoxc token + d cookie; no desktop app)
+  slk --add-workspace --login
+                          Sign in through your normal browser using the slk
+                          browser extension (no desktop app)
+  slk --browser-extension Install the browser extension and show its pairing
+                          code (needed once for --login and its renewals)
   slk --remove-workspace  Remove a configured workspace (interactive)
   slk --list-workspaces   List configured workspaces (TeamID, Slug, Name)
   slk --open <permalink>  Open a Slack message link in the running slk
   slk --dump-sections     Dump raw users.channelSections.list JSON (diagnostic)
   slk export [flags]      Export a channel's messages and threads to Markdown
                           (see 'slk export --help')
+  slk messages <cmd>      Send, edit, delete, react, unreact messages (--json)
+  slk conversations <cmd> List, unread, read, mark-read conversations (--json)
+  slk search <cmd>        Search people (incl. Slack Connect) and messages (--json)
+  slk workspace <cmd>     List workspaces or verify auth with whoami (--json)
   slk --matrix            Launch the TUI on a Matrix account instead of Slack
                           (logs in and verifies this device on first run)
   slk --matrix-logout     Log the Matrix device out and delete its local data
@@ -351,6 +383,10 @@ func run() error {
 		slackclient.MintToken,
 		tokenStore.Save,
 	)
+	// Tokens from a browser session: renew an expired token from the saved
+	// d cookie, or ask the browser extension for a fresh session, before
+	// the TUI starts.
+	tokens = healLoginTokens(context.Background(), tokens, tokenStore)
 
 	// Initialize services
 	wsMgr := service.NewWorkspaceManager(db)
@@ -565,6 +601,9 @@ func run() error {
 		railTeamIDs = append(railTeamIDs, it.ID)
 	}
 	applyUISettings(app, uiSettingsFromConfig(cfg))
+	folded := newFoldedSections(db, cfg.Sidebar.StartCollapsed)
+	defer folded.flush()
+	app.SetFoldedSections(folded.load(), folded.save)
 	app.SetEditorService(core.NewEditorService(editor.WriteDraft, editor.Edit, editor.TakeDraft))
 	if editor, ok := ui.ResolveEditor(cfg.Compose.Editor); ok {
 		app.SetComposeEditor(editor)
@@ -855,6 +894,15 @@ func run() error {
 				}
 				return searchChannelsRemote(ctx, wctx.Edge, wctx.LastVisitedByChannel, query)
 			},
+			// The new-message picker's people search. Debounced by the
+			// App (see scheduleUserSearch), like SearchRemote above.
+			SearchUsers: func(query, currentChannel string, topUsers []string) []core.UserMatch {
+				wctx := router.Active()
+				if wctx == nil {
+					return nil
+				}
+				return wctx.searchUsers(ctx, query, currentChannel, topUsers)
+			},
 			MembershipFetch: func(channelID ids.ChannelID) {
 				wctx := router.Active()
 				if wctx == nil || wctx.Membership == nil {
@@ -1037,10 +1085,11 @@ func run() error {
 				}
 				msgItems := fetchMessagesAround(wctx.Client, chIDStr, string(ts), db, wctx.UserNames, tsFormat, router)
 				wctx.Subteams.RequestItems(msgItems)
+				threadTS := cachedThreadTS(db, chIDStr, string(ts))
 				if msgItems == nil {
-					return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), Err: errors.New("history fetch failed")}
+					return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), ThreadTS: threadTS, Err: errors.New("history fetch failed")}
 				}
-				return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), Messages: msgItems}
+				return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), ThreadTS: threadTS, Messages: msgItems}
 			},
 			Join: func(channelID ids.ChannelID, channelName string) core.Msg {
 				chIDStr := string(channelID)
@@ -1360,6 +1409,21 @@ func run() error {
 					}
 				}
 			},
+			SetFollowed: func(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) core.Cmd {
+				wctx := router.ByID(string(teamID))
+				if wctx == nil {
+					return nil
+				}
+				return func() core.Msg {
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					err := setThreadFollowed(ctx, wctx.Client, db, wctx.TeamID, string(channelID), string(threadTS), follow)
+					if err != nil {
+						log.Printf("Warning: SetThreadFollowed(%s, %s, %v): %v", channelID, threadTS, follow, err)
+					}
+					return ui.ThreadFollowSetMsg{TeamID: wctx.TeamID, ChannelID: channelID, ThreadTS: threadTS, Follow: follow, Err: err}
+				}
+			},
 			SendReply: func(channelID ids.ChannelID, threadTS ids.ThreadTS, text string, broadcast bool) core.Msg {
 				chIDStr, threadTSStr := string(channelID), string(threadTS)
 				wctx := router.Active()
@@ -1463,6 +1527,7 @@ func run() error {
 			Fetch:   activityFetchFunc(router),
 			Hydrate: activityHydrateFunc(router),
 			SetRead: activitySetReadFunc(router),
+			Clear:   activityClearFunc(router),
 		}))
 
 		app.SetMarksPersistStore(ui.NewMarksPersistStore(ui.MarksPersistStoreFuncs{
@@ -1978,6 +2043,11 @@ func run() error {
 				},
 				resolveConversation: conversationResolverFor(router, wctx),
 				starWake:            make(chan struct{}, 1),
+			}
+			// client.counts rejects a grid member's token.
+			if !wctx.Client.IsGridMember() {
+				handler.recheck.counts = wctx.Client
+				handler.recheck.delay = deleteRecheckDelay
 			}
 			wctx.RTMHandler = handler
 			// The resolver's wake joins the handler's shared channel,

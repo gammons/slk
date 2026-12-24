@@ -350,6 +350,24 @@ func dialogGoldens() []dialogGolden {
 			},
 		},
 		{
+			name: "dialog_schedule", w: 80, h: 24, want: "When: Mon, Mar 16 2026 9:00:00 AM UTC (UTC+00:00)",
+			shown: func(a *App) bool { return a.mode == ModeSchedule },
+			open:  openGoldenSchedule,
+		},
+		{
+			name: "dialog_schedule_custom", w: 80, h: 24, want: "When: Tue, Mar 17 2026 9:30:00 AM UTC (UTC+00:00)",
+			shown: func(a *App) bool { return a.mode == ModeSchedule },
+			open: func(t *testing.T, a *App) {
+				openGoldenSchedule(t, a)
+				for range 3 {
+					a.Update(keyPress('j'))
+				}
+				a.Update(keyCode(tea.KeyEnter))
+				a.Update(tea.PasteMsg{Content: "2026-03-17 09:30"})
+				a.Update(keyCode(tea.KeyEnter))
+			},
+		},
+		{
 			name: "dialog_todos", want: "Slack to-dos", shown: func(a *App) bool { return a.todos.list.IsVisible() },
 			open: func(t *testing.T, a *App) {
 				a.activeTeamID = "T1"
@@ -563,6 +581,16 @@ func dialogGoldens() []dialogGolden {
 			},
 		},
 	}
+}
+
+func openGoldenSchedule(_ *testing.T, a *App) {
+	a.activeTeamID = "T1"
+	a.focusedPanel = PanelMessages
+	a.now = func() time.Time { return time.Date(2026, 3, 15, 12, 0, 0, 0, time.UTC) }
+	a.compose.SetDraftContext(a.activeTeamID, a.activeChannelID, "")
+	a.compose.SetValue("Remember the checklist")
+	a.setDraftServiceForTest(core.DraftServiceFuncs{})
+	submitSchedulePrompt(a, "schedule")
 }
 
 // renderDialogGolden builds the fixture at d's size, opens d and returns

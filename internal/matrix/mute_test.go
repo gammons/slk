@@ -5,7 +5,11 @@ package matrix
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +18,7 @@ import (
 	"go.mau.fi/gomuks/pkg/hicli/database"
 	"go.mau.fi/gomuks/pkg/hicli/jsoncmd"
 	"go.mau.fi/util/jsontime"
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 	"maunium.net/go/mautrix/pushrules"
@@ -139,6 +144,63 @@ func TestNotifyMuted(t *testing.T) {
 	}
 	if len(n.titles) != 2 {
 		t.Errorf("got %d notifications, want 2 (the mention and the open room)", len(n.titles))
+	}
+}
+
+func TestNotifyActiveRoomOption(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		on   bool
+		want int
+	}{
+		{"default suppresses the active room", false, 0},
+		{"on_active_channel notifies", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := &fakeNotifier{}
+			b := &Backend{Notifier: n, activeRoom: "!active", NotifyActiveRoom: tc.on}
+			b.notify(jsoncmd.SyncNotification{
+				Event: &database.Event{RoomID: "!active", Sender: "@beth:example.com"},
+			})
+			if len(n.titles) != tc.want {
+				t.Errorf("got %d notifications, want %d", len(n.titles), tc.want)
+			}
+		})
+	}
+}
+
+func TestEnableNotifications(t *testing.T) {
+	type pushRequest struct {
+		method string
+		path   string
+		body   map[string]any
+	}
+	reqs := make(chan pushRequest, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		reqs <- pushRequest{method: r.Method, path: r.URL.Path, body: body}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	b := spacesBackend(t)
+	cli, err := mautrix.NewClient(srv.URL, testMe, "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli.DefaultHTTPRetries = 0
+	b.cli.Client = cli
+
+	b.EnableNotifications(context.Background())
+	req := <-reqs
+	if req.method != http.MethodPut ||
+		!strings.HasSuffix(req.path, "/pushrules/global/override/.m.rule.master/enabled") {
+		t.Errorf("request = %s %s", req.method, req.path)
+	}
+	if req.body["enabled"] != false {
+		t.Errorf("body = %+v, want enabled=false", req.body)
 	}
 }
 

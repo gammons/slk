@@ -43,6 +43,12 @@ func TestDraftServiceNilFuncsAreUnsupported(t *testing.T) {
 	if err := s.Delete("T1", "Dr1"); !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("Delete err = %v", err)
 	}
+	if _, err := s.Schedule(DraftKey{}, "x", time.Time{}, false); !errors.Is(err, errors.ErrUnsupported) {
+		t.Errorf("Schedule err = %v", err)
+	}
+	if _, err := s.CleanScheduledDraft(DraftKey{}, DraftCleanup{}); !errors.Is(err, errors.ErrUnsupported) {
+		t.Errorf("CleanScheduledDraft err = %v", err)
+	}
 }
 
 func TestDraftServicePassesArguments(t *testing.T) {

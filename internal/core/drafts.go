@@ -22,6 +22,8 @@ type Draft struct {
 	// Text is the composer markdown, mentions in wire form (<@U…>).
 	Text    string
 	Updated time.Time
+	// Revision is Slack's full last_updated_ts, including its fractional part.
+	Revision string
 	// Scheduled is when Slack will send it; zero unless scheduled.
 	Scheduled time.Time
 	FileCount int
@@ -43,12 +45,25 @@ type DraftSaveResult struct {
 	Replaced bool
 }
 
-// DraftChange is a slot whose text Slack does not have yet; Text "" means
-// the draft is to be discarded. Text is in wire form.
+// DraftChange is a slot to flush on quit. Text is wire form. Empty text
+// means discard, scoped to the scheduled autosave when Cleanup is set.
+// A newer nonempty draft supersedes the pending cleanup.
 type DraftChange struct {
-	Key    DraftKey
-	Text   string
-	Edited time.Time
+	Key     DraftKey
+	Text    string
+	Edited  time.Time
+	Cleanup *DraftCleanup
+}
+
+// DraftCleanup scopes post-schedule reconciliation to the attached autosave.
+// The observed revision is the one restored into the composer, if any.
+type DraftCleanup struct {
+	ScheduledID      string
+	ObservedID       string
+	ObservedRevision string
+	// Current is checked under the destination lock, just like Save's
+	// guard. Nil for cleanup owned by the quit flush.
+	Current func() bool
 }
 
 // ErrDraftHandsOff is Save's answer when the conversation's Slack draft is
@@ -56,7 +71,12 @@ type DraftChange struct {
 // still holding the slot).
 var ErrDraftHandsOff = errors.New("slack already has a draft here that slk won't overwrite")
 
-// ErrDraftStale is Save's answer when current (see DraftService.Save)
-// reports the save is no longer current: a send or delete for the same
-// conversation ran first. No API call was made.
+// ErrDraftStale means a queued save or cleanup lost its generation
+// before taking the destination lock. No API call was made.
 var ErrDraftStale = errors.New("draft save no longer current")
+
+// DraftScheduleRefusedError means Slack rejected the scheduled delivery with Code.
+// Other scheduling errors can leave it unknown whether Slack queued the draft.
+type DraftScheduleRefusedError struct{ Code string }
+
+func (e *DraftScheduleRefusedError) Error() string { return e.Code }

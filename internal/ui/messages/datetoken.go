@@ -66,6 +66,12 @@ func TimestampLayout() string {
 	return dateTokenTimeLayout
 }
 
+// TimestampLayoutWithSeconds is TimestampLayout with seconds included
+// for clocks that need to show the exact time.
+func TimestampLayoutWithSeconds() string {
+	return timeLayoutWithSeconds(TimestampLayout())
+}
+
 // timeLayoutWithSeconds returns the layout with a seconds component
 // inserted after the minutes token unless one is already present, so
 // {time_secs} stays a superset of {time} for any configured layout.
@@ -154,7 +160,7 @@ func slackDateFormat(t time.Time, tok string) string {
 	case "{time}":
 		return t.Format(dateTokenTimeLayout)
 	case "{time_secs}":
-		return t.Format(timeLayoutWithSeconds(dateTokenTimeLayout))
+		return t.Format(TimestampLayoutWithSeconds())
 	case "{date_short_pretty}":
 		return t.Format("Jan") + fmt.Sprintf(" %d%s, ", day, ordinalSuffix(day)) + t.Format("2006")
 	case "{date_pretty}":

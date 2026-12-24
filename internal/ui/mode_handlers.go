@@ -67,6 +67,7 @@ var modeHandlers = map[Mode]modeHandler{
 	ModeUserProfile:          handleUserProfileMode,
 	ModeMarks:                handleMarksMode,
 	ModeDrafts:               handleDraftsMode,
+	ModeSchedule:             handleScheduleMode,
 	ModeTodos:                handleTodosMode,
 	ModeSuppressed:           handleSuppressedMode,
 	ModeOpenSlackLink:        handleOpenSlackLinkMode,

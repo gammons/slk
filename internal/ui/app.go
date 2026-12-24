@@ -342,10 +342,24 @@ type App struct {
 	// call sites can dispatch without nil-checks.
 	activity core.ActivityService
 
+	// threadFollows holds what the user last chose for each thread with a
+	// follow or unfollow request under way. The second choice waits for
+	// the first answer: Slack could take two requests in either order.
+	threadFollows map[threadKey]bool
+
 	// activityReads holds the Activity items with a read-state request
 	// to Slack under way, keyed by activityReadKey. Update goroutine
 	// only.
 	activityReads map[string]*activityRead
+
+	// activityCleared holds the Activity items the user cleared, keyed by
+	// activityReadKey, while a list Slack answered before the clear can
+	// still arrive. See dropClearedActivity.
+	activityCleared map[string]clearedActivity
+
+	// activityRequests counts the Activity list requests made, and
+	// activityShown is the number of the one on screen.
+	activityRequests, activityShown int
 
 	// starSnapshots holds the sidebar row state (starred flag and
 	// section) from BEFORE a star request's optimistic move, keyed by
@@ -542,6 +556,11 @@ type App struct {
 	// cancels the request that was about to go out.
 	pendingChannelSearchGen uint64
 
+	// pendingUserSearchGen does for the new-message picker's people
+	// search what pendingChannelSearchGen does for the finder. Both
+	// share channelSearchDebounce.
+	pendingUserSearchGen uint64
+
 	// channelSearchDebounce is the finder's debounce window. A field
 	// rather than the constant so tests can collapse it.
 	channelSearchDebounce time.Duration
@@ -697,6 +716,21 @@ type App struct {
 	// walks) records its target here via applyLocation.
 	pendingLinkNav *pendingLinkNav
 
+	// permalinkAroundChannel and permalinkAroundTS identify the
+	// FetchAround one jump started. If that fetch finds no target, the
+	// cached row may name a thread parent, and the jump opens that
+	// thread instead of reporting the message missing. The target ts is
+	// part of the key so a late result for a jump a newer one replaced
+	// is dropped instead of opening the older target's thread.
+	permalinkAroundChannel string
+	permalinkAroundTS      string
+
+	// aroundSeq numbers around-fetches the UI started. A result carries
+	// the number its fetch was dispatched with; a newer jump bumps this,
+	// so a result from a cancelled jump is dropped even after the
+	// marker above was cleared.
+	aroundSeq uint64
+
 	// pendingFinderPermalink is an archive link chosen in the channel
 	// finder whose workspace is not the one on screen. Nil when
 	// nothing is waiting. takeFinderPermalink navigates once that
@@ -738,6 +772,7 @@ type App struct {
 	// in display order, so keys act on the highlighted draft.
 	draftList      itemlist.Model
 	draftListItems []core.Draft
+	schedulePicker schedulePicker
 	todos          todoDialog
 
 	// showJumpOverlay is the [marks] show_jump_overlay option: whether
@@ -786,6 +821,9 @@ type App struct {
 	sortChannels      string
 	slackChannelSort  string
 	slackBoostUnreads bool
+
+	// saveFoldedSection persists a sidebar section's folding. Nil: not kept.
+	saveFoldedSection func(section string, folded bool)
 
 	// settings persists the theme choice and sidebar width. Nil until wired.
 	settings core.SettingsService
@@ -2494,11 +2532,14 @@ func (a *App) handleEnter() tea.Cmd {
 			a.openDMFinder()
 			return nil
 		}
+		if a.sidebar.IsCatchUpSelected() {
+			return a.jumpToUnread(1, keep)
+		}
 		// A section header? Toggle its collapse state and stay in
 		// place. Section headers are also navigable via j/k so the
 		// user can expand/collapse the firehose Channels section
 		// (collapsed by default) without leaving the keyboard.
-		if a.sidebar.ToggleCollapseSelected() {
+		if a.toggleSelectedSection() {
 			return nil
 		}
 		item, ok := a.sidebar.SelectedItem()
@@ -2650,6 +2691,10 @@ func (a *App) openThreadPanel(parent messages.MessageItem, channelID, threadTS s
 	if a.compose.Uploading() || a.threadCompose.Uploading() {
 		return toastWithClear(a, "Upload in progress", 2*time.Second)
 	}
+	// A user-requested thread open supersedes an around-fetch still in
+	// flight: its late result must not reopen the old thread over this
+	// one and take focus away.
+	a.cancelAroundFetch()
 	a.cancelEdit()
 	a.threadVisible = true
 	a.statusbar.SetInThread(true)
@@ -2798,6 +2843,8 @@ func (a *App) closeModal(mode Mode) {
 		a.marksOverlay.Close()
 	case ModeDrafts:
 		a.draftList.Close()
+	case ModeSchedule:
+		a.schedulePicker = schedulePicker{}
 	case ModeTodos:
 		a.todos.close()
 	case ModeConfirm:
@@ -4535,9 +4582,36 @@ func (a *App) applyChannelSort() {
 	a.sidebar.SetChannelSort(recent, a.slackBoostUnreads)
 }
 
+// SetFoldedSections restores the sidebar sections folded or unfolded in an
+// earlier session and installs save, which is called for each one the user
+// toggles from now on.
+func (a *App) SetFoldedSections(folded map[string]bool, save func(section string, folded bool)) {
+	a.sidebar.SetCollapsedSections(folded)
+	a.saveFoldedSection = save
+}
+
+// toggleSelectedSection folds or unfolds the section whose header is
+// selected in the sidebar, and saves that. False when no header is.
+func (a *App) toggleSelectedSection() bool {
+	section, _ := a.sidebar.IsSectionHeaderSelected()
+	if !a.sidebar.ToggleCollapseSelected() {
+		return false
+	}
+	if a.saveFoldedSection != nil {
+		a.saveFoldedSection(section, a.sidebar.IsCollapsed(section))
+	}
+	return true
+}
+
 // SetSidebarStartCollapsed starts every sidebar section collapsed.
 func (a *App) SetSidebarStartCollapsed(on bool) {
 	a.sidebar.SetStartCollapsed(on)
+}
+
+// SetSidebarCatchUp shows a "Catch up" row in the sidebar while other
+// conversations are unread.
+func (a *App) SetSidebarCatchUp(on bool) {
+	a.sidebar.SetCatchUp(on)
 }
 
 // SetSidebarShowUnreadInCollapsed keeps unread channels of collapsed
@@ -5633,6 +5707,24 @@ func (a *App) scheduleChannelSearch(query string) tea.Cmd {
 	}
 	return tea.Tick(delay, func(time.Time) tea.Msg {
 		return channelSearchDebounceMsg{query: query, gen: gen}
+	})
+}
+
+// scheduleUserSearch defers a users/search for the new-message
+// picker's current query. Same rules as scheduleChannelSearch: every
+// call bumps the generation, and an empty query issues nothing.
+func (a *App) scheduleUserSearch(query string) tea.Cmd {
+	a.pendingUserSearchGen++
+	if query == "" {
+		return nil
+	}
+	gen := a.pendingUserSearchGen
+	delay := a.channelSearchDebounce
+	if delay <= 0 {
+		delay = channelSearchDebounceDelay
+	}
+	return tea.Tick(delay, func(time.Time) tea.Msg {
+		return userSearchDebounceMsg{query: query, gen: gen}
 	})
 }
 

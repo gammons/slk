@@ -5,6 +5,10 @@
 //	EnterNewMessageMsg     - user pressed Ctrl+N: seed the picker
 //	                         with current workspace users, open it,
 //	                         enter ModeNewMessage.
+//	userSearchDebounceMsg  - picker typing paused: issue one
+//	                         users/search for the query.
+//	RemoteUsersFoundMsg    - that search answered: merge the people
+//	                         it found into the picker.
 //	NewMessageOpenedMsg    - conversations.open succeeded: validate
 //	                         RequestID against the in-flight counter
 //	                         and the cancelled flag, then close the
@@ -25,12 +29,16 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/debuglog"
+	"github.com/gammons/slk/internal/ui/newmessagepicker"
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
 
@@ -46,7 +54,44 @@ var reduceNewMessagePicker reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, boo
 		a.seedNewMessagePicker()
 		a.newMessagePicker.SetFinder(false)
 		a.newMessagePicker.Open()
+		a.pendingUserSearchGen++ // drop a search the last session left pending
 		a.SetMode(ModeNewMessage)
+		return nil, true
+
+	case userSearchDebounceMsg:
+		if m.gen != a.pendingUserSearchGen || m.query == "" || !a.newMessagePicker.IsVisible() {
+			return nil, true
+		}
+		channels := a.channels
+		team, gen, query, current := a.activeTeamID, m.gen, m.query, a.activeChannelID
+		top := a.topDMPeers()
+		return func() tea.Msg {
+			return RemoteUsersFoundMsg{
+				TeamID: team,
+				Query:  query,
+				Gen:    gen,
+				Users:  channels.SearchUsers(query, current, top),
+			}
+		}, true
+
+	case RemoteUsersFoundMsg:
+		if m.TeamID != a.activeTeamID || m.Gen != a.pendingUserSearchGen {
+			return nil, true
+		}
+		hidden := a.hiddenUsers()
+		users := make([]newmessagepicker.User, 0, len(m.Users))
+		for _, u := range m.Users {
+			if hidden[u.ID] {
+				continue
+			}
+			users = append(users, newmessagepicker.User{
+				ID:          u.ID,
+				DisplayName: u.DisplayName,
+				Username:    u.Username,
+				IsExternal:  u.IsExternal,
+			})
+		}
+		a.newMessagePicker.AddRemote(m.Query, users)
 		return nil, true
 
 	case NewMessageOpenedMsg:
@@ -111,6 +156,30 @@ var reduceNewMessagePicker reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, boo
 		return func() tea.Msg { return ToastMsg{Text: "Open DM failed: " + errText} }, true
 	}
 	return nil, false
+}
+
+// maxTopUsers caps the frecency hint sent with a people search. 50 is
+// the size of the official client's list in every capture.
+const maxTopUsers = 50
+
+// topDMPeers returns the people the user has one-to-one DMs with,
+// most recently visited first: slk's closest thing to the top_users
+// list the official client sends with users/search. Ties (DMs never
+// visited among them) are broken by user ID, so two searches with
+// the same history send the same hint.
+func (a *App) topDMPeers() []string {
+	// Items returns a copy, so it is filtered and sorted in place.
+	items := slices.DeleteFunc(a.channelFinder.Items(), func(it core.ChannelFinderItem) bool {
+		return it.Type != "dm" || it.DMUserID == "" || it.DMUserID == a.currentUserID
+	})
+	slices.SortFunc(items, func(x, y core.ChannelFinderItem) int {
+		return cmp.Or(cmp.Compare(y.LastVisited, x.LastVisited), cmp.Compare(x.DMUserID, y.DMUserID))
+	})
+	ids := make([]string, min(len(items), maxTopUsers))
+	for i := range ids {
+		ids[i] = items[i].DMUserID
+	}
+	return ids
 }
 
 // hydrateNewConversation inserts a minimal sidebar.ChannelItem for a

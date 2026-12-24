@@ -90,6 +90,10 @@ func (a *App) splitWindow(dir wintree.Dir) tea.Cmd {
 	a.focusedWin = id
 	a.messagepane = m
 	a.focusedPanel = PanelMessages
+	// The new window is now the pane an in-flight around-fetch would
+	// write. Drop that fetch so a reply permalink started in the window
+	// being left cannot open its thread here.
+	a.cancelAroundFetch()
 	return nil
 }
 
@@ -153,6 +157,11 @@ func (a *App) focusWindow(id wintree.LeafID) tea.Cmd {
 	// outgoing model's highlights are removed; n/N against a different
 	// pane's match list would misnavigate.
 	a.clearActiveSearch()
+	// Window focus swaps the pane an in-flight around-fetch would write,
+	// including a second window on the same channel, which sends no
+	// ChannelSelectedMsg. Drop the fetch so a reply permalink started in
+	// the window being left cannot open its thread over this one.
+	a.cancelAroundFetch()
 	a.focusedWin = id
 	a.messagepane = m
 	a.focusedPanel = PanelMessages

@@ -9,6 +9,7 @@
 package newmessagepicker
 
 import (
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -71,6 +72,13 @@ type Model struct {
 	// finder is the "Find a DM" variant: no recipient pills, a single
 	// result on Enter, presence and an initial avatar on each row.
 	finder bool
+	// remote maps the IDs the server returned for remoteQuery to their
+	// position in its answer. While the query is still remoteQuery
+	// they are listed even when the local match rules reject them
+	// (the server also matches email and fuzzy spellings), and keep
+	// the server's order (rank).
+	remote      map[string]int
+	remoteQuery string
 }
 
 // New constructs an empty picker. SetUsers and (optionally)
@@ -93,7 +101,9 @@ func (m *Model) SetUsers(users []User) {
 // the query and the person under the highlight. Presences and DND change
 // while a finder is up; re-filtering can reorder the list (equal names,
 // a newly resolved name), so the highlighted row is found again by user
-// ID rather than assumed to keep its number.
+// ID rather than assumed to keep its number. Remote search results are
+// dropped with the list they extended: the resolver has already written
+// their names into the roster this is rebuilt from.
 func (m *Model) RefreshUsers(users []User) {
 	highlighted := ""
 	if m.visible && m.highlight >= 0 && m.highlight < len(m.filtered) {
@@ -101,6 +111,7 @@ func (m *Model) RefreshUsers(users []User) {
 	}
 	m.users = users
 	m.typed = -1
+	m.remote, m.remoteQuery = nil, ""
 	if !m.visible {
 		return
 	}
@@ -116,6 +127,39 @@ func (m *Model) RefreshUsers(users []User) {
 	if m.highlight >= len(m.filtered) {
 		m.highlight = max(0, len(m.filtered)-1)
 	}
+}
+
+// Query returns the text typed into the filter line.
+func (m *Model) Query() string {
+	return m.query
+}
+
+// AddRemote merges the users a server-side search returned for query
+// into the list. A user the picker does not hold is added; one it
+// holds keeps its row. A result for a query the user has typed past,
+// or for a closed picker, is dropped. The highlight stays on the user
+// it was on, so a late answer never changes what Enter opens.
+func (m *Model) AddRemote(query string, users []User) {
+	if !m.visible || query != m.query {
+		return
+	}
+	var held string
+	if m.highlight >= 0 && m.highlight < len(m.filtered) {
+		held = m.users[m.filtered[m.highlight]].ID
+	}
+	m.dropTyped()
+	m.remote = make(map[string]int, len(users))
+	m.remoteQuery = query
+	// Clip so the append never writes into the caller's array.
+	m.users = slices.Clip(m.users)
+	for i, u := range users {
+		m.remote[u.ID] = i
+		if !slices.ContainsFunc(m.users, func(k User) bool { return k.ID == u.ID }) {
+			m.users = append(m.users, u)
+		}
+	}
+	m.filter()
+	m.highlight = max(0, slices.IndexFunc(m.filtered, func(i int) bool { return m.users[i].ID == held }))
 }
 
 // SetTypedUserIDs makes a complete Matrix user ID typed into the
@@ -154,6 +198,7 @@ func (m *Model) Open() {
 	m.query = ""
 	m.selected = map[string]struct{}{}
 	m.highlight = 0
+	m.remote, m.remoteQuery = nil, ""
 	m.filter()
 }
 
