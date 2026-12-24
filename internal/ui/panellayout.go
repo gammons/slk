@@ -21,10 +21,11 @@
 //     feed PageHeight() which pageSize / halfPageSize consult.
 //
 // Stacking: when a thread is open and there is room for the messages
-// pane (≥40 cols) AND an 80-col thread pane side by side, both are
-// drawn. Otherwise the two stack: only one is drawn, across the whole
-// content area, and the caller's threadFront decides which. Compute is
-// pure geometry; App.threadInFront owns the focus rule.
+// pane (≥40 cols) AND an 80-col thread pane (or the narrower width
+// chosen for it) side by side, both are drawn. Otherwise the two stack:
+// only one is drawn, across the whole content area, and the caller's
+// threadFront decides which. Compute is pure geometry; App.threadInFront
+// owns the focus rule.
 //
 // Full screen: ComputeFullscreen draws one pane across the whole terminal, rail
 // included; App.fullscreenPanel picks which.
@@ -128,6 +129,15 @@ type panelLayoutFrame struct {
 	ContentHeight int // height minus the 1-row status bar
 }
 
+const (
+	// minMsgWidth is what the messages keep beside a thread.
+	minMsgWidth = 40
+	// minThreadWidth is the least the automatic thread width gives, and
+	// minChosenThreadWidth the least a chosen one may be.
+	minThreadWidth       = 80
+	minChosenThreadWidth = 40
+)
+
 // Compute resolves the per-frame layout. Stores the resulting
 // horizontal bands so subsequent PanelAt calls reflect the new layout.
 //
@@ -137,19 +147,19 @@ type panelLayoutFrame struct {
 //   - sidebar, when visible, consumes sidebarWidth + 2 cols of border.
 //   - thread, when visible and there is room for both panes, consumes
 //     max(35% of (width - rail - sidebar), 80) plus 2 cols of border,
-//     capped so messages keeps 40. Without room, the panes stack and
-//     only the front one (threadFront) is drawn, across the whole area.
+//     capped so messages keeps 40. A chosen width (threadPref, 0 for
+//     none) replaces the 35%, and the 80 when it is below that, down
+//     to 40. Without room, the panes stack and only the front one
+//     (threadFront) is drawn, across the whole area.
 //   - whichever pane is drawn — messages side by side, or whichever
 //     pane is in front when stacked — consumes whatever's left, with
 //     a floor of 10.
 //
 // Border bits are 2 cols on each non-rail pane (1 col left + 1 col
 // right rounded border).
-func (l *panelLayout) Compute(width, height, railWidth, sidebarWidth int, sidebarVisible, threadVisible, threadFront, compact bool) panelLayoutFrame {
+func (l *panelLayout) Compute(width, height, railWidth, sidebarWidth, threadPref int, sidebarVisible, threadVisible, threadFront, compact bool) panelLayoutFrame {
 	const (
 		statusHeight = 1
-		minMsgWidth  = 40
-		minThreadW   = 80
 		floorPaneW   = 10
 	)
 	paneBorder := 2
@@ -166,14 +176,19 @@ func (l *panelLayout) Compute(width, height, railWidth, sidebarWidth int, sideba
 	}
 	msgAreaWidth := width - railWidth - sbWidth - sbBorder
 
+	wantThreadW, minThreadW := max(msgAreaWidth*35/100, minThreadWidth), minThreadWidth
+	if threadPref > 0 {
+		wantThreadW = max(threadPref, minChosenThreadWidth)
+		minThreadW = min(wantThreadW, minThreadWidth)
+	}
+
 	var hasMsg, hasThread bool
 	var msgWidth, msgBorder, threadWidth, threadBorder int
 	switch {
 	case !threadVisible:
 		msgWidth, msgBorder, hasMsg = msgAreaWidth-paneBorder, paneBorder, true
 	case msgAreaWidth-2*paneBorder >= minMsgWidth+minThreadW:
-		threadWidth = max(msgAreaWidth*35/100, minThreadW)
-		threadWidth = min(threadWidth, msgAreaWidth-2*paneBorder-minMsgWidth)
+		threadWidth = min(wantThreadW, msgAreaWidth-2*paneBorder-minMsgWidth)
 		threadBorder, msgBorder = paneBorder, paneBorder
 		hasThread, hasMsg = true, true
 		msgWidth = msgAreaWidth - msgBorder - threadWidth - threadBorder

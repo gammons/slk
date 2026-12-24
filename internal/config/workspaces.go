@@ -170,6 +170,7 @@ func workspaceStateOnly(key string, orig Workspace) bool {
 	cleared.VersionTS = ""
 	cleared.Theme = ""
 	cleared.SidebarWidth = 0
+	cleared.ThreadWidth = 0
 	return reflect.DeepEqual(cleared, Workspace{})
 }
 
@@ -185,6 +186,9 @@ func mergeWorkspaceState(dst, src Workspace) Workspace {
 	}
 	if dst.SidebarWidth == 0 {
 		dst.SidebarWidth = src.SidebarWidth
+	}
+	if dst.ThreadWidth == 0 {
+		dst.ThreadWidth = src.ThreadWidth
 	}
 	return dst
 }

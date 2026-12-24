@@ -125,6 +125,17 @@ func sanitizeComment(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
+// tableEnd returns the line after the TOML table whose header is line start:
+// the next header, or the end of the file. Blank lines do not end a table.
+func tableEnd(lines []string, start int) int {
+	for j := start + 1; j < len(lines); j++ {
+		if strings.HasPrefix(strings.TrimSpace(lines[j]), "[") {
+			return j
+		}
+	}
+	return len(lines)
+}
+
 // saveGlobalTheme rewrites the [appearance] theme line in config.toml.
 // If the file has no theme line, it appends a new [appearance] section.
 // Existing comments and ordering are preserved (textual rewrite, not
@@ -201,14 +212,7 @@ func saveWorkspaceTheme(configPath, tomlKey, teamID, teamName, themeName string)
 	}
 
 	if sectionStart >= 0 {
-		end := len(lines)
-		for j := sectionStart + 1; j < len(lines); j++ {
-			t := strings.TrimSpace(lines[j])
-			if t == "" || strings.HasPrefix(t, "[") {
-				end = j
-				break
-			}
-		}
+		end := tableEnd(lines, sectionStart)
 		updated := false
 		for j := sectionStart + 1; j < end; j++ {
 			t := strings.TrimSpace(lines[j])

@@ -22,6 +22,8 @@ type KeyMap struct {
 	ToggleWorkspaceRail key.Binding
 	SidebarGrow         key.Binding
 	SidebarShrink       key.Binding
+	ThreadGrow          key.Binding
+	ThreadShrink        key.Binding
 	ToggleThread        key.Binding
 	ToggleFullscreen    key.Binding
 	FuzzyFinder         key.Binding
@@ -123,6 +125,8 @@ func DefaultKeyMap() KeyMap {
 		ToggleSidebar:   key.NewBinding(key.WithKeys("ctrl+b"), key.WithHelp("ctrl+b", "toggle sidebar")),
 		SidebarGrow:     key.NewBinding(key.WithKeys("]"), key.WithHelp("]", "widen sidebar")),
 		SidebarShrink:   key.NewBinding(key.WithKeys("["), key.WithHelp("[", "narrow sidebar")),
+		ThreadGrow:      key.NewBinding(key.WithKeys("}"), key.WithHelp("}", "widen thread")),
+		ThreadShrink:    key.NewBinding(key.WithKeys("{"), key.WithHelp("{", "narrow thread")),
 		ToggleThread:    key.NewBinding(key.WithKeys("ctrl+]"), key.WithHelp("ctrl+]", "toggle thread")),
 		FuzzyFinder:     key.NewBinding(key.WithKeys("ctrl+t"), key.WithHelp("ctrl+t", "switch channel")),
 		FuzzyFinderAlt:  key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "switch channel")),

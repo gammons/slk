@@ -288,8 +288,8 @@ type Sidebar struct {
 	// ActiveOnly hides conversations with no activity in 30 days, in
 	// every section, like Slack's "Active only" filter. Default off.
 	ActiveOnly bool `toml:"active_only"`
-	// MouseResize lets a drag of the sidebar's right border resize it.
-	// Default off.
+	// MouseResize lets a drag of the sidebar's right border, or of the
+	// one between the messages and the thread, resize them. Default off.
 	MouseResize bool `toml:"mouse_resize"`
 	// StartCollapsed starts every sidebar section collapsed. Default off.
 	StartCollapsed bool `toml:"start_collapsed"`
@@ -350,6 +350,9 @@ type Workspace struct {
 	// workspaces, alphabetically by slug). Ties in Order break by slug.
 	Order        int `toml:"order"`
 	SidebarWidth int `toml:"sidebar_width"`
+	// ThreadWidth is the thread pane's width in columns; 0 or unset
+	// means automatic.
+	ThreadWidth int `toml:"thread_width"`
 	// UseSlackSections overrides [general].use_slack_sections for this
 	// workspace. Nil means "fall through to global".
 	UseSlackSections *bool                 `toml:"use_slack_sections"`
@@ -708,6 +711,13 @@ func (c Config) PermalinkDomains(teamID string) []string {
 		return nil
 	}
 	return append([]string(nil), ws.PermalinkDomains...)
+}
+
+// ThreadWidth returns the thread pane width saved for the given
+// workspace, 0 (automatic) when there is none.
+func (c Config) ThreadWidth(teamID string) int {
+	ws, _ := c.WorkspaceByTeamID(teamID)
+	return ws.ThreadWidth
 }
 
 // ResolveWidth returns the sidebar width to use for the given workspace,

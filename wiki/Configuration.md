@@ -123,8 +123,9 @@ private_glyph = "◆"         # glyph before private channels, e.g. a lock your 
                             # (sidebar only: the finder and pane header keep ◆)
 active_only = false         # true: hide conversations with no activity in 30 days, in
                             # every section (Slack's "Active only"; unread ones stay)
-mouse_resize = false        # true: drag the sidebar's right border to resize it
-                            # ([ and ] also resize; the width is saved per workspace)
+mouse_resize = false        # true: drag the sidebar's right border, or the one between the
+                            # messages and the thread, to resize them ([ ] and { } also
+                            # do; both widths are saved per workspace)
 start_collapsed = false     # true: every section starts collapsed (Space/Enter
                             # on a header expands it until slk restarts)
 show_unread_in_collapsed = false  # true: a collapsed section still lists its
