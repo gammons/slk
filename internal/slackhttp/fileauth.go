@@ -84,20 +84,21 @@ func (r *AuthResolver) Learn(teamID string, auth TeamAuth) {
 }
 
 // TeamIDFromFilesURL extracts the team ID embedded in a Slack file URL.
-// Returns "" for URLs that aren't on files.slack.com or don't match a
-// recognized path pattern.
+// Returns "" for URLs that aren't https on files.slack.com or don't match
+// a recognized path pattern.
 //
 // The host check uses url.Parse + exact equality rather than substring
 // matching: a substring check would accept hostile URLs like
 // https://attacker.com/files.slack.com/files-pri/T01ABCDEF/x.png and
 // AuthsForURL would then attach the workspace's xoxc Bearer + 'd' cookie
-// to the request, leaking the session to the attacker.
+// to the request, leaking the session to the attacker. Plain http is
+// refused for the same reason: the credentials would go out in cleartext.
 func TeamIDFromFilesURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return ""
 	}
-	if u.Host != "files.slack.com" {
+	if u.Scheme != "https" || u.Host != "files.slack.com" {
 		return ""
 	}
 	rest := u.Path

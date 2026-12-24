@@ -32,9 +32,14 @@ func handleNewMessageMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		keyStr = " "
 	}
 
+	before := a.newMessagePicker.Query()
 	result := a.newMessagePicker.HandleKey(keyStr)
 	if result != nil {
 		return a.openConversation(result.UserIDs, msgPrefill{})
+	}
+	var search tea.Cmd
+	if q := a.newMessagePicker.Query(); q != before {
+		search = a.scheduleUserSearch(q)
 	}
 
 	// Picker closed itself (Esc). Leaving the mode cancels any
@@ -42,5 +47,5 @@ func handleNewMessageMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	if !a.newMessagePicker.IsVisible() {
 		a.SetMode(ModeNormal)
 	}
-	return nil
+	return search
 }

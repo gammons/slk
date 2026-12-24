@@ -51,7 +51,7 @@ type SlackAPI interface {
 	AddReaction(name string, item slack.ItemRef) error
 	RemoveReaction(name string, item slack.ItemRef) error
 	GetPermalinkContext(ctx context.Context, params *slack.PermalinkParameters) (string, error)
-	AuthTest() (*slack.AuthTestResponse, error)
+	AuthTestContext(ctx context.Context) (*slack.AuthTestResponse, error)
 	JoinConversation(channelID string) (*slack.Channel, string, []string, error)
 	SetUserPresenceContext(ctx context.Context, presence string) error
 	GetUserPresenceContext(ctx context.Context, user string) (*slack.UserPresence, error)
@@ -411,7 +411,7 @@ func (c *Client) WsDone() <-chan struct{} {
 // slack-go calls also target the workspace host. If a test injected a
 // mock api directly, leave it alone.
 func (c *Client) Connect(ctx context.Context) error {
-	resp, err := c.api.AuthTest()
+	resp, err := c.api.AuthTestContext(ctx)
 	if err != nil {
 		return fmt.Errorf("auth test failed: %w", err)
 	}
@@ -861,6 +861,17 @@ func (c *Client) GetUserProfileContext(ctx context.Context, userID string) (*Use
 	return decodeUserProfile(raw)
 }
 
+// APIError is Slack answering a hand-rolled call with
+// {"ok":false,"error":code}. Code is Slack's lower_snake_case string.
+// Callers that retry can tell a definitive answer from a transport
+// failure with errors.As.
+type APIError struct {
+	Method string
+	Code   string
+}
+
+func (e *APIError) Error() string { return e.Method + ": " + e.Code }
+
 // decodeUserProfile parses a users.info response body. The user record
 // is decoded twice on purpose: once wholesale into slack-go's User, and
 // once into the small huddle struct that picks the profile field
@@ -880,7 +891,7 @@ func decodeUserProfile(raw []byte) (*UserProfile, error) {
 		if code == "" {
 			code = "unknown_error"
 		}
-		return nil, fmt.Errorf("users.info: %s", code)
+		return nil, &APIError{Method: "users.info", Code: code}
 	}
 	if resp.User == nil {
 		return nil, fmt.Errorf("users.info: response carried no user")
@@ -1679,6 +1690,26 @@ func (c *Client) MarkChannel(ctx context.Context, channelID, ts string) error {
 // the endpoint is undocumented and may break if Slack changes its API.
 func (c *Client) MarkThread(ctx context.Context, channelID, threadTS, ts string) error {
 	return c.markThread(ctx, channelID, threadTS, ts, true)
+}
+
+// SetThreadFollowed follows or unfollows a thread through Slack's
+// undocumented subscriptions.thread.add / subscriptions.thread.remove,
+// the calls behind the official clients' "Get notified about new
+// replies" and "Turn off notifications for replies". The setting lives on
+// Slack's side, so it applies to every client the user has.
+func (c *Client) SetThreadFollowed(ctx context.Context, channelID, threadTS string, follow bool) error {
+	method := "subscriptions.thread.remove"
+	if follow {
+		method = "subscriptions.thread.add"
+	}
+	raw, err := c.postForm(ctx, method, url.Values{
+		"channel":   {channelID},
+		"thread_ts": {threadTS},
+	})
+	if err != nil {
+		return err
+	}
+	return parseOKResponse(method, raw)
 }
 
 // MarkChannelUnread rolls the channel's read watermark backward to ts,

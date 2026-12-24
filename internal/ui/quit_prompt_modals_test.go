@@ -83,6 +83,7 @@ func TestQuitPromptClosesEveryModal(t *testing.T) {
 			func(a *App) { a.draftList.Open() },
 			func(a *App) bool { return a.draftList.IsVisible() },
 		},
+		ModeSchedule: {func(*App) {}, nil},
 		ModeTodos: {
 			func(a *App) { a.todos.list.Open() },
 			func(a *App) bool { return a.todos.list.IsVisible() },

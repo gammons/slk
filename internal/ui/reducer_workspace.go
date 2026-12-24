@@ -358,12 +358,7 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 		// network call scoped to the active workspace, so — unlike the
 		// per-workspace threads fetch below — fire it only for the one
 		// workspace that just became active).
-		activity := a.activity
-		team := ids.TeamID(m.TeamID)
-		unreadOnly := a.activityView.UnreadOnly()
-		batch = append(batch, func() tea.Msg {
-			return activity.Fetch(team, activityFeedPageLimit, unreadOnly)
-		})
+		batch = append(batch, a.fetchActivity(m.TeamID))
 		// Same reasoning as the switch arm: reload now that this
 		// workspace is active, so restore/vanish-clear apply.
 		batch = append(batch, a.loadDraftsCmd(m.TeamID))
@@ -588,11 +583,7 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	team := ids.TeamID(m.TeamID)
 	batch = append(batch, func() tea.Msg { return threads.ListFetch(team) })
 	// Refresh the Activity badge for the newly-active workspace too.
-	activity := a.activity
-	unreadOnly := a.activityView.UnreadOnly()
-	batch = append(batch, func() tea.Msg {
-		return activity.Fetch(team, activityFeedPageLimit, unreadOnly)
-	})
+	batch = append(batch, a.fetchActivity(m.TeamID))
 	// Must run after ResetPresence and a.activeTeamID above, so its
 	// UserDNDChangeMsg result isn't wiped or dropped as stale.
 	if m.RefreshPeerDND != nil {

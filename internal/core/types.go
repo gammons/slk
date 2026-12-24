@@ -152,6 +152,15 @@ type ReactionItem struct {
 	UserIDs    []string // user IDs who reacted with this emoji
 }
 
+// UserMatch is one person a server-side user search returned, for the
+// new-message picker. Username is the Slack handle without the "@".
+type UserMatch struct {
+	ID          string
+	DisplayName string
+	Username    string
+	IsExternal  bool
+}
+
 // ChannelFinderItem represents a searchable channel/DM entry.
 type ChannelFinderItem struct {
 	ID       string
@@ -201,6 +210,7 @@ type PresenceAction int
 const (
 	PresenceSetActive PresenceAction = iota
 	PresenceSetAway
+	PresenceSetOffline   // Matrix-only presence; slk's own UI has no offline row
 	PresenceSnooze       // SnoozeMinutes is set
 	PresenceCustomSnooze // opens the custom-snooze input; never reaches the engine
 	PresenceEndDND

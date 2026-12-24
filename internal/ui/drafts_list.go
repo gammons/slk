@@ -15,6 +15,7 @@ import (
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/cardlist"
 	"github.com/gammons/slk/internal/ui/itemlist"
+	"github.com/gammons/slk/internal/ui/messages"
 )
 
 func cmdDrafts(a *App, _ commandArgs) tea.Cmd {
@@ -129,7 +130,7 @@ func draftAge(now, t time.Time) string {
 func draftMarker(d core.Draft) string {
 	switch {
 	case !d.Scheduled.IsZero():
-		return "scheduled " + d.Scheduled.Format("Jan 2 3:04 PM")
+		return "scheduled " + d.Scheduled.Format("Jan 2 "+messages.TimestampLayout())
 	case d.FileCount == 1:
 		return "1 file"
 	case d.FileCount > 1:
@@ -256,6 +257,7 @@ func (a *App) reduceDraftDeleted(m draftDeletedMsg) tea.Cmd {
 		// so no save built since could still be holding the old one.
 		a.composerFor(k.ThreadTS).ClearSlot(k.TeamID, k.ChannelID, k.ThreadTS)
 		delete(d.synced, k)
+		delete(d.source, k)
 		delete(d.observed, k)
 	}
 	a.draftRowsChanged()

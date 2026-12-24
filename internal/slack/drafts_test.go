@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -204,6 +205,79 @@ func TestDraftCalls_RefusalIsDraftRejectedError(t *testing.T) {
 	}
 	if DraftRejectionCode(context.Canceled) != "" {
 		t.Error("a transport error is not a rejection")
+	}
+}
+
+func TestScheduleDraftCreatesNativeScheduledMessage(t *testing.T) {
+	const at = 1893528245
+	for _, tt := range []struct {
+		name, parent, destinations string
+		broadcast                  bool
+	}{
+		{"channel", "", `[{"channel_id":"C1"}]`, false},
+		{"reply", "10.5", `[{"channel_id":"C1","thread_ts":"10.5","broadcast":false}]`, false},
+		{"broadcast reply", "10.5", `[{"channel_id":"C1","thread_ts":"10.5","broadcast":true}]`, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, srv := newDraftServer(t, map[string][]string{"drafts.create": {
+				`{"ok":true,"draft":{"id":"Dr1","is_from_composer":true,"date_scheduled":1893528245,"destinations":` + tt.destinations + `}}`,
+			}})
+			d, err := c.ScheduleDraft(context.Background(), DraftWrite{ChannelID: "C1", ThreadTS: tt.parent, Text: "hello"}, time.Unix(at, 0), tt.broadcast)
+			if err != nil || d.ID != "Dr1" || d.DateScheduled != at || d.Writable() {
+				t.Fatalf("schedule returned %+v, %v", d, err)
+			}
+			forms := srv.forms["drafts.create"]
+			if len(forms) != 1 || len(srv.forms) != 1 {
+				t.Fatalf("calls = %v, want exactly one drafts.create", srv.forms)
+			}
+			f := forms[0]
+			if f.Get("destinations") != tt.destinations || f.Get("is_from_composer") != "true" || f.Get("date_scheduled") != "1893528245" ||
+				f.Get("attachments") != "[]" || f.Get("file_ids") != "[]" || !uuidRe.MatchString(f.Get("client_msg_id")) ||
+				!strings.Contains(f.Get("blocks"), `"text":"hello"`) || f.Has("draft_id") {
+				t.Errorf("schedule form = %v", f)
+			}
+		})
+	}
+}
+
+func TestScheduleDraftNeedsConfirmedMatchingResponse(t *testing.T) {
+	for _, tt := range []struct {
+		name, body, refusal string
+	}{
+		{"Slack refusal", `{"ok":false,"error":"time_too_far"}`, "time_too_far"},
+		{"missing ok", `{"error":"time_too_far","draft":{"id":"Dr1","date_scheduled":1893528245,"destinations":[{"channel_id":"C1"}]}}`, ""},
+		{"wrong second", `{"ok":true,"draft":{"id":"Dr1","date_scheduled":1893528246,"destinations":[{"channel_id":"C1"}]}}`, ""},
+		{"wrong channel", `{"ok":true,"draft":{"id":"Dr1","date_scheduled":1893528245,"destinations":[{"channel_id":"C2"}]}}`, ""},
+		{"wrong thread", `{"ok":true,"draft":{"id":"Dr1","date_scheduled":1893528245,"destinations":[{"channel_id":"C1","thread_ts":"10.5"}]}}`, ""},
+		{"wrong broadcast", `{"ok":true,"draft":{"id":"Dr1","date_scheduled":1893528245,"destinations":[{"channel_id":"C1","broadcast":true}]}}`, ""},
+		{"multiple destinations", `{"ok":true,"draft":{"id":"Dr1","date_scheduled":1893528245,"destinations":[{"channel_id":"C1"},{"channel_id":"C2"}]}}`, ""},
+		{"no ID", `{"ok":true,"draft":{"date_scheduled":1893528245,"destinations":[{"channel_id":"C1"}]}}`, ""},
+		{"sent", `{"ok":true,"draft":{"id":"Dr1","is_sent":true,"date_scheduled":1893528245,"destinations":[{"channel_id":"C1"}]}}`, ""},
+		{"deleted", `{"ok":true,"draft":{"id":"Dr1","is_deleted":true,"date_scheduled":1893528245,"destinations":[{"channel_id":"C1"}]}}`, ""},
+		{"malformed response", `not JSON`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, srv := newDraftServer(t, map[string][]string{"drafts.create": {tt.body}})
+			d, err := c.ScheduleDraft(context.Background(), DraftWrite{ChannelID: "C1", Text: "hello"}, time.Unix(1893528245, 0), false)
+			if err == nil || d.ID != "" || DraftRejectionCode(err) != tt.refusal {
+				t.Fatalf("schedule = %+v, %v; want rejection code %q", d, err, tt.refusal)
+			}
+			if len(srv.forms["drafts.create"]) != 1 || len(srv.forms) != 1 {
+				t.Errorf("failed schedule repeated or used another endpoint: %v", srv.forms)
+			}
+		})
+	}
+}
+
+func TestScheduleDraftRefusesMissingDestinationOrBlankText(t *testing.T) {
+	c, srv := newDraftServer(t, nil)
+	for _, write := range []DraftWrite{{Text: "hello"}, {ChannelID: "C1", Text: " \n\t"}} {
+		if _, err := c.ScheduleDraft(context.Background(), write, time.Unix(1893528245, 0), false); err == nil {
+			t.Errorf("scheduled invalid draft: %+v", write)
+		}
+	}
+	if len(srv.forms) != 0 {
+		t.Errorf("invalid drafts made requests: %v", srv.forms)
 	}
 }
 
