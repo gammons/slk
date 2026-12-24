@@ -325,7 +325,7 @@ func bareLinkEmail(state *mdState, buf buffer) (slack.RichTextSectionElement, md
 		if len(host) < 2 {
 			return null, err
 		}
-		tld := host[len(host)-1]
+		tld := strings.ToLower(host[len(host)-1])
 		if !slices.Contains(tlds, tld) {
 			return null, err
 		}
