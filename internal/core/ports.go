@@ -483,8 +483,10 @@ type SettingsService interface {
 	// the user chose. It can differ from the active workspace, which
 	// changes before the UI shows a switch. ThemeScopeGlobal ignores it.
 	SaveTheme(teamID, name string, scope ThemeScope)
-	SaveSidebarWidth(width int)
-	SaveThreadWidth(width int)
+	// SaveSidebarWidth and SaveThreadWidth persist a pane width for
+	// workspace teamID, chosen like SaveTheme's.
+	SaveSidebarWidth(teamID string, width int)
+	SaveThreadWidth(teamID string, width int)
 }
 
 // SuppressionService holds the rules that hide authors' messages

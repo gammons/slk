@@ -8,10 +8,11 @@ const threadWidthStep = 5
 
 // paneResize is a pane-border drag in progress. pane is PanelSidebar or
 // PanelThread, from the width it had when the drag started at column x.
-// from is 0 when there is no drag.
+// from is 0 when there is no drag. chosen is threadWidth at the start.
 type paneResize struct {
 	pane    Panel
 	from, x int
+	chosen  int
 }
 
 // reducePaneResize drags the sidebar's right border and the thread's left
@@ -53,15 +54,19 @@ var reducePaneResize reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, false
 		}
 		a.resize = paneResize{}
+		w := a.drawnThreadWidth()
+		if r.pane == PanelThread && w == r.from {
+			a.threadWidth = r.chosen // dragged back: nothing was chosen
+		}
 		if a.settings == nil {
 			return nil, true
 		}
 		if r.pane == PanelThread {
-			if w := a.drawnThreadWidth(); w != 0 && w != r.from {
-				a.settings.SaveThreadWidth(w)
+			if w != 0 && w != r.from {
+				a.settings.SaveThreadWidth(a.activeTeamID, w)
 			}
 		} else if a.sidebar.Width() != r.from {
-			a.settings.SaveSidebarWidth(a.sidebar.Width())
+			a.settings.SaveSidebarWidth(a.activeTeamID, a.sidebar.Width())
 		}
 		return nil, true
 	}
@@ -80,7 +85,7 @@ func (a *App) paneResizeAt(x, y int) paneResize {
 	case f.SidebarWidth > 0 && a.onBoundary(x, l.sidebarEnd):
 		return paneResize{pane: PanelSidebar, from: a.sidebar.Width(), x: x}
 	case f.MsgWidth > 0 && f.ThreadWidth > 0 && a.onBoundary(x, l.msgEnd):
-		return paneResize{pane: PanelThread, from: f.ThreadWidth, x: x}
+		return paneResize{pane: PanelThread, from: f.ThreadWidth, x: x, chosen: a.threadWidth}
 	}
 	return paneResize{}
 }
@@ -99,15 +104,21 @@ func (a *App) onBoundary(x, end int) bool {
 
 // setThreadWidth makes the thread w columns wide, within the limits that
 // keep both panes on screen, and reports whether that changed its width.
-// It does nothing unless the thread is drawn beside the messages.
+// It does nothing unless the thread is drawn beside the messages. A border
+// already at its limit keeps the chosen width, which a larger terminal may
+// have room for.
 func (a *App) setThreadWidth(w int) bool {
 	var l panelLayout
 	f := a.frameInto(&l)
 	if f.MsgWidth == 0 || f.ThreadWidth == 0 || w == f.ThreadWidth {
 		return false
 	}
-	a.threadWidth = min(max(w, minChosenThreadWidth), f.MsgWidth+f.ThreadWidth-minMsgWidth)
-	return a.threadWidth != f.ThreadWidth
+	w = min(max(w, minChosenThreadWidth), f.MsgWidth+f.ThreadWidth-minMsgWidth)
+	if w == f.ThreadWidth {
+		return false
+	}
+	a.threadWidth = w
+	return true
 }
 
 // drawnThreadWidth is the thread pane's width this frame, 0 when it is
@@ -121,6 +132,6 @@ func (a *App) drawnThreadWidth() int {
 // stepThreadWidth is setThreadWidth by a relative amount, saved.
 func (a *App) stepThreadWidth(by int) {
 	if a.setThreadWidth(a.drawnThreadWidth()+by) && a.settings != nil {
-		a.settings.SaveThreadWidth(a.threadWidth)
+		a.settings.SaveThreadWidth(a.activeTeamID, a.threadWidth)
 	}
 }

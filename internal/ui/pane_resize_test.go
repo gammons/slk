@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
 
@@ -279,5 +280,82 @@ func TestThreadWidth_FollowsTheWorkspace(t *testing.T) {
 	a.Update(WorkspaceSwitchedMsg{TeamID: "T1", TeamName: "One", ThreadWidth: 60})
 	if a.threadWidth != 60 {
 		t.Errorf("width %d after switching back, want 60", a.threadWidth)
+	}
+}
+
+// TestThreadResize_BlockedKeepsTheChosenWidth: the terminal has no room for
+// the chosen width, so the thread is drawn narrower. A resize that leaves
+// the border where it was must not replace the choice with the drawn width.
+func TestThreadResize_BlockedKeepsTheChosenWidth(t *testing.T) {
+	tests := []struct {
+		name   string
+		resize func(a *App)
+	}{
+		{"} at the limit", func(a *App) { press(a, '}') }},
+		{"a drag past the limit", func(a *App) { drag(a, a.layout.MsgEnd(), a.layout.MsgEnd()-20) }},
+		{"a drag there and back", func(a *App) {
+			border := a.layout.MsgEnd()
+			a.Update(tea.MouseClickMsg{X: border, Y: 5, Button: tea.MouseLeft})
+			a.Update(tea.MouseMotionMsg{X: border + 20, Y: 5, Button: tea.MouseLeft})
+			a.Update(tea.MouseMotionMsg{X: border, Y: 5, Button: tea.MouseLeft})
+			a.Update(tea.MouseReleaseMsg{X: border, Y: 5, Button: tea.MouseLeft})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := newThreadResizeApp(t, true)
+			var saved []int
+			wireThreadWidthSaver(a, func(w int) { saved = append(saved, w) })
+			a.threadWidth = 150
+			_ = a.View()
+			if got := a.computeFrame().ThreadWidth; got >= 150 {
+				t.Fatalf("precondition: thread drawn %d wide, want it capped", got)
+			}
+			tt.resize(a)
+			if a.threadWidth != 150 || len(saved) != 0 {
+				t.Errorf("chosen width %d, saved %v, want 150 and nothing saved", a.threadWidth, saved)
+			}
+		})
+	}
+}
+
+// TestPaneResize_SavesForTheWorkspaceShown: the saves name the workspace on
+// screen, since the active one changes before the UI shows a switch.
+func TestPaneResize_SavesForTheWorkspaceShown(t *testing.T) {
+	a := newThreadResizeApp(t, true)
+	a.activeTeamID = "T1"
+	var saved []string
+	a.SetSettingsService(core.NewSettingsService(nil,
+		func(teamID string, _ int) { saved = append(saved, "sidebar "+teamID) },
+		func(teamID string, _ int) { saved = append(saved, "thread "+teamID) }))
+
+	press(a, ']')
+	press(a, '[')
+	press(a, '{')
+	_ = a.View()
+	drag(a, a.layout.SidebarEnd()-1, a.layout.SidebarEnd()+4)
+	drag(a, a.layout.MsgEnd(), a.layout.MsgEnd()+5)
+	want := []string{"sidebar T1", "sidebar T1", "thread T1", "sidebar T1", "thread T1"}
+	if !slices.Equal(saved, want) {
+		t.Errorf("saved %v, want %v", saved, want)
+	}
+}
+
+// TestPaneResize_SwitchEndsTheDrag: a workspace switch that arrives during
+// a drag must not give the new workspace the old one's width.
+func TestPaneResize_SwitchEndsTheDrag(t *testing.T) {
+	a := newThreadResizeApp(t, true)
+	var saved []int
+	wireThreadWidthSaver(a, func(w int) { saved = append(saved, w) })
+	border := a.layout.MsgEnd()
+	a.Update(tea.MouseClickMsg{X: border, Y: 5, Button: tea.MouseLeft})
+	a.Update(tea.MouseMotionMsg{X: border + 5, Y: 5, Button: tea.MouseLeft})
+	a.Update(WorkspaceSwitchedMsg{TeamID: "T2", TeamName: "Two", ThreadWidth: 60})
+	a.threadVisible = true
+	_ = a.View()
+	a.Update(tea.MouseMotionMsg{X: border + 9, Y: 5, Button: tea.MouseLeft})
+	a.Update(tea.MouseReleaseMsg{X: border + 9, Y: 5, Button: tea.MouseLeft})
+	if a.threadWidth != 60 || len(saved) != 0 {
+		t.Errorf("width %d, saved %v after the switch, want 60 and nothing saved", a.threadWidth, saved)
 	}
 }

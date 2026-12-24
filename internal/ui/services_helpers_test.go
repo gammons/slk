@@ -125,7 +125,7 @@ type wiring struct {
 	upload           func(channelID, threadTS, caption string, attachments []core.PendingAttachment) core.Cmd
 	desktop          core.DesktopServiceFuncs
 	saveTheme        func(teamID, name string, scope core.ThemeScope)
-	saveSidebarWidth func(width int)
+	saveSidebarWidth func(teamID string, width int)
 	readStates       func() map[string]core.ReadState
 	unreadWorkspaces func() []string
 }
@@ -207,7 +207,7 @@ func (a *App) setThemeSaverForTest(fn func(teamID, name string, scope core.Theme
 }
 
 func (a *App) setWidthSaverForTest(fn func(width int)) {
-	w := rewire(a, func(w *wiring) { w.saveSidebarWidth = fn })
+	w := rewire(a, func(w *wiring) { w.saveSidebarWidth = func(_ string, width int) { fn(width) } })
 	a.SetSettingsService(core.NewSettingsService(w.saveTheme, w.saveSidebarWidth, nil))
 }
 

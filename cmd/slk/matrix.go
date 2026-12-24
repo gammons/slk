@@ -274,7 +274,7 @@ func runMatrix() error {
 	}))
 	app.SetMarksPersistAll(cfg.Marks.PersistAll)
 	// Themes are not saved per space yet: a switch lasts the session.
-	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(int) {}, func(int) {}))
+	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(string, int) {}, func(string, int) {}))
 	avatars := setupMatrixAvatars(app, b, images.fetcher, images.proto)
 	installServices(app, b.Services())
 

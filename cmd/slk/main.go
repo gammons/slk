@@ -687,13 +687,11 @@ func run() error {
 		}
 	}
 
-	// Wire the pane width savers: always persist to the active workspace.
-	saveWidth := func(widthKey string, width int, remember func(teamID string, width int) string) {
-		active := router.Active()
-		if active == nil {
-			return
+	// Wire the pane width savers, which name their workspace like saveTheme.
+	saveWidth := func(teamID, widthKey string, width int, remember func(teamID string, width int) string) {
+		if teamID == "" {
+			return // no workspace was showing yet
 		}
-		teamID := active.TeamID
 		teamName := teamID
 		if wctx := router.ByID(teamID); wctx != nil && wctx.TeamName != "" {
 			teamName = wctx.TeamName
@@ -704,8 +702,12 @@ func run() error {
 		}
 	}
 	app.SetSettingsService(core.NewSettingsService(saveTheme,
-		func(width int) { saveWidth(sidebarWidthKey, width, workspacesStore.SaveSidebarWidth) },
-		func(width int) { saveWidth(threadWidthKey, width, workspacesStore.SaveThreadWidth) }))
+		func(teamID string, width int) {
+			saveWidth(teamID, sidebarWidthKey, width, workspacesStore.SaveSidebarWidth)
+		},
+		func(teamID string, width int) {
+			saveWidth(teamID, threadWidthKey, width, workspacesStore.SaveThreadWidth)
+		}))
 
 	// Suppression rules (:suppress, [[workspaces.<key>.suppress]]):
 	// the store is the one copy, read by every workspace's event

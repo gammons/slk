@@ -525,6 +525,7 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 		a.sidebar.SetWidth(m.SidebarWidth)
 	}
 	a.threadWidth = m.ThreadWidth
+	a.resize = paneResize{} // a drag belongs to the workspace it started in
 	a.workspaceRail.SelectByID(m.TeamID)
 	a.syncStatusWorkspace()
 

@@ -28,11 +28,11 @@ func wireThemeSaver(a *App, fn func(teamID, name string, scope core.ThemeScope))
 }
 
 func wireWidthSaver(a *App, fn func(width int)) {
-	a.SetSettingsService(core.NewSettingsService(nil, fn, nil))
+	a.SetSettingsService(core.NewSettingsService(nil, func(_ string, w int) { fn(w) }, nil))
 }
 
 func wireThreadWidthSaver(a *App, fn func(width int)) {
-	a.SetSettingsService(core.NewSettingsService(nil, nil, fn))
+	a.SetSettingsService(core.NewSettingsService(nil, nil, func(_ string, w int) { fn(w) }))
 }
 
 func wireUploader(a *App, fn func(channelID, threadTS, caption string, atts []core.PendingAttachment) tea.Cmd) {
