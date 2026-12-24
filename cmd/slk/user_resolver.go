@@ -615,9 +615,20 @@ func (r *userResolver) applyEdgeUser(u edge.User) {
 // already holds is not skipped: this call stores the new URL, so no
 // later lookup would see that the picture changed.
 func (r *userResolver) recordEdgeUser(u edge.User, preloadAvatar bool) {
+	// Results from this workspace's own edge session come from the
+	// workspace's directory: another team is a Slack Connect guest.
+	r.recordEdgeUserAs(u, preloadAvatar, u.TeamID != "" && u.TeamID != r.teamID)
+}
+
+// recordEdgeUserAs is recordEdgeUser with the external classification
+// supplied by the caller. The grid people search runs on the org
+// session and returns colleagues whose home is another member
+// workspace: they are internal, and the single-team rule above would
+// cache them as guests — the flag reaches the picker's next seed, so
+// it has to be right here too, not only on the returned rows.
+func (r *userResolver) recordEdgeUserAs(u edge.User, preloadAvatar, isExternal bool) {
 	defer r.inflight.Delete(u.ID)
 	name := edgeUserName(u)
-	isExternal := u.TeamID != "" && u.TeamID != r.teamID
 	if preloadAvatar || r.avatars.URL(u.ID) != "" {
 		var oldURL string
 		if prev, err := r.db.GetUser(u.ID); err == nil {
