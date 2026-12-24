@@ -59,12 +59,13 @@ type Compose struct {
 // (or as a fallback when Slack's section endpoint is unreachable);
 // in Slack-native mode, channels sort alphabetically within Slack's sections.
 //
-// An entry named after a built-in section ("Channels", "Direct Messages",
-// "Apps") needs no Channels: its Order places the built-in among the custom
-// sections, which otherwise all come before it. A custom section without
-// an Order sorts as 0. Collapsed sets whether a section starts collapsed,
-// overriding [sidebar] start_collapsed and the built-in default (Channels
-// and Apps collapsed). Both are only honored when use_slack_sections = false.
+// An entry named after a built-in section ("Starred", "Channels",
+// "Direct Messages", "Apps") needs no Channels: its Order places the
+// built-in among the custom sections, which otherwise all come before
+// it. A custom section without an Order sorts as 0. Collapsed sets
+// whether a section starts collapsed, overriding [sidebar]
+// start_collapsed and the built-in default (Channels and Apps
+// collapsed). Both are only honored when use_slack_sections = false.
 type SectionDef struct {
 	Channels  []string `toml:"channels"`
 	Order     *int     `toml:"order"` // lower = higher in sidebar

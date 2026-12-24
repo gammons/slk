@@ -178,8 +178,9 @@ it verifies this device with your recovery key, or sets up cross-signing and
 key backup for a new account. If another client set up cross-signing without
 a recovery key, slk warns before replacing it.
 Spaces appear in the workspace rail, Home holds
-rooms outside any space, and bridged chats (Signal, Google Messages) show
-delivery and read ticks on your own messages. `slk --matrix-logout` ends the
+rooms outside any space, and rooms tagged `m.favourite` appear in their own
+Starred section, like Slack's stars. Bridged chats (Signal, Google Messages)
+show delivery and read ticks on your own messages. `slk --matrix-logout` ends the
 session and deletes its local data in `~/.local/share/slk/matrix/`. The Matrix
 side uses the same `config.toml` and themes as Slack. For now one slk process
 runs either Slack or Matrix, not both.
