@@ -59,8 +59,12 @@ func (a *App) conversationWindowTitle(frame panelLayoutFrame) string {
 		return a.windowTitle
 	}
 
-	var name, kind, prefix string
+	var channelID, name, kind, prefix string
 	if a.focusedPanel == PanelThread && a.threadVisible && frame.ThreadWidth > 0 {
+		channelID = a.threadPanel.ChannelID()
+		if channelID == "" {
+			return a.windowTitle
+		}
 		name, kind = a.threadPanel.Breadcrumb()
 		prefix = "↳ "
 	} else {
@@ -74,7 +78,12 @@ func (a *App) conversationWindowTitle(frame panelLayoutFrame) string {
 		if !ok {
 			return a.windowTitle
 		}
-		name, kind = ch.Name, ch.Type
+		channelID, name, kind = ch.ID, ch.Name, ch.Type
+	}
+	// DMNameResolvedMsg updates the workspace's names, not the snapshots
+	// saved when the conversation or thread was opened.
+	if resolved := a.channelNames[channelID]; resolved != "" {
+		name = resolved
 	}
 
 	// Names come from Slack. Never let them terminate OSC 2, forge a

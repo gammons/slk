@@ -120,3 +120,38 @@ func TestDynamicTitleKeepsConversationNamePlainAndShort(t *testing.T) {
 		t.Errorf("title = %q, want %q", got, want)
 	}
 }
+
+func TestDynamicTitleRefreshesDMNameWithoutReselect(t *testing.T) {
+	a := chatStatusApp(t, sidebar.ChannelItem{ID: "D1", Name: "U123", Type: "dm"})
+	a.SetDynamicTitle(true)
+	a.windowTitle = "slk AC"
+	check := func(want string) {
+		t.Helper()
+		if got := a.View().WindowTitle; got != want {
+			t.Errorf("title = %q, want %q", got, want)
+		}
+	}
+
+	check("@U123 · AC")
+	a.Update(DMNameResolvedMsg{ChannelID: "D1", DisplayName: "Priya Shah"})
+	check("@Priya Shah · AC")
+
+	a.openThreadPanel(messages.MessageItem{TS: "1.000000", Text: "hi"}, "D1", "1.000000")
+	check("↳ @Priya Shah · AC")
+	a.Update(DMNameResolvedMsg{ChannelID: "D1", DisplayName: "Priya S."})
+	check("↳ @Priya S. · AC")
+
+	a.threadPanel.SetThread(messages.MessageItem{TS: "2.000000", Text: "empty"}, nil, "", "")
+	check("slk AC")
+	a.CloseThread()
+
+	a.Update(DMNameResolvedMsg{ChannelID: "D1", DisplayName: "\x1b[31mPriya\x1b[0m\x07Shah\u202e"})
+	check("@Priya Shah · AC")
+
+	a.Update(ChannelSelectedMsg{ID: "D2", Name: "Saved Name", Type: "dm"})
+	check("@Saved Name · AC")
+
+	a.openThreadPanel(messages.MessageItem{TS: "3.000000", Text: "hi"}, "D1", "3.000000")
+	a.Update(DMNameResolvedMsg{ChannelID: "D1", DisplayName: "Priya S."})
+	check("↳ @Priya S. · AC")
+}

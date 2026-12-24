@@ -14,10 +14,9 @@ import (
 
 func chatStatusApp(t *testing.T, item sidebar.ChannelItem) *App {
 	t.Helper()
-	a := NewApp()
+	a := newTestApp(t, withWindowSize(200, 30))
 	a.SetTypingEnabled(true)
 	a.typing.now = func() time.Time { return time.Unix(1, 0) }
-	a.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
 	a.Update(WorkspaceSwitchedMsg{TeamID: "T1", UserID: "Uself", Channels: []sidebar.ChannelItem{item}})
 	a.Update(ChannelSelectedMsg{ID: item.ID, Name: item.Name, Type: item.Type})
 	return a
