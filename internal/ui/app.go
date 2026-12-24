@@ -717,6 +717,13 @@ type App struct {
 	// walks) records its target here via applyLocation.
 	pendingLinkNav *pendingLinkNav
 
+	// openedConversations remembers the name and type of every
+	// conversation the App has selected, so applyLocation can reopen one
+	// ChannelService.Lookup cannot resolve: a DM or group DM opened by ID
+	// from a permalink is never in the workspace's conversation list, and
+	// without this, Back/Forward and a thread's `p` strand the user.
+	openedConversations map[string]openConversationInfo
+
 	// linkSeq numbers in-app link jumps. A jump's delayed result (a
 	// channel selection after a server lookup, a join) carries the
 	// number it was started with; a result whose number is no longer

@@ -1332,3 +1332,46 @@ func TestOpenLink_GridOrgDomain_StaysInMemberWorkspace(t *testing.T) {
 		t.Errorf("browser opened %q", *opened)
 	}
 }
+
+// A DM opened by ID from a permalink is not in the workspace's
+// conversation list; navigation that runs through applyLocation must
+// still reopen it from what the App learned when it was selected.
+func TestOpenLink_UnknownDMReopensAfterLeaving(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.setChannelInfoForTest(func(context.Context, ids.TeamID, ids.ChannelID) (core.ChannelInfo, error) {
+		return core.ChannelInfo{Type: "dm"}, nil
+	})
+	app.activeChannelID = "C054JFCBN69"
+
+	// Open the unknown DM by ID.
+	_, cmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/D0FAKE12345/p1779284733270139"})
+	for _, m := range drainCmd(cmd) {
+		app.Update(m)
+	}
+	if app.activeChannelID != "D0FAKE12345" {
+		t.Fatalf("active channel = %q, want the DM", app.activeChannelID)
+	}
+
+	// Leave it for a channel the list knows.
+	app.Update(ChannelSelectedMsg{ID: "C054JFCBN69", Name: "general", Type: "channel", TeamID: "T1"})
+
+	// Back to the DM through applyLocation (the Back/Forward and thread-p
+	// path): Lookup still cannot resolve it, but the App remembers it.
+	backCmd, ok := app.applyLocation(Location{
+		TeamID:    "T1",
+		ChannelID: "D0FAKE12345",
+		MessageTS: "1779284733.270139",
+	}, false)
+	if !ok {
+		t.Fatal("applyLocation refused the by-ID DM after it had been opened")
+	}
+	var selected *ChannelSelectedMsg
+	for _, m := range drainCmd(backCmd) {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			selected = &cs
+		}
+	}
+	if selected == nil || selected.ID != "D0FAKE12345" || selected.Type != "dm" {
+		t.Fatalf("reopened = %+v, want the DM", selected)
+	}
+}

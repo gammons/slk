@@ -82,6 +82,10 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			// Queued in a workspace the user has since left.
 			return nil, true
 		}
+		if a.openedConversations == nil {
+			a.openedConversations = map[string]openConversationInfo{}
+		}
+		a.openedConversations[m.ID] = openConversationInfo{name: m.Name, chType: m.Type}
 		if m.LinkSeq != 0 && (m.LinkMessageTS != "" || m.LinkThreadTS != "") {
 			// The lookup result carries its target: an unrelated
 			// channel load may have cleared the pending navigation
