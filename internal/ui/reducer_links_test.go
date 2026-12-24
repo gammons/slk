@@ -1458,3 +1458,52 @@ func TestSearchJumpCancelsPendingJoin(t *testing.T) {
 		t.Fatalf("selected = %q, want the search match", sel.TS)
 	}
 }
+
+// A search reply landing after a link jump started must not cancel the
+// jump's join: the search's own jump would bump linkSeq and strand the
+// join, adding its channel to the sidebar without opening it.
+func TestSearchReplyAfterLinkJumpDoesNotCancelJoin(t *testing.T) {
+	app, _ := linkTestApp(t)
+	fns := channelFuncsForTest(app)
+	fns.Join = func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
+		return ChannelJoinedMsg{ID: string(id), Name: name}
+	}
+	setChannelFuncsForTest(app, fns)
+	app.activeChannelID = "C054JFCBN69"
+
+	// A / search is in flight for the channel.
+	app.search = &activeSearch{query: "needle", matches: []string{"9.0"}, idx: 0}
+	searchGen := app.searchGen
+
+	// The user opens an unknown-channel permalink; the join starts.
+	_, joinCmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/C0FAKEAAAA/p1779284733270139"})
+	var joined ChannelJoinedMsg
+	for _, m := range drainCmd(joinCmd) {
+		if cj, ok := m.(ChannelJoinedMsg); ok {
+			joined = cj
+		}
+	}
+	if joined.ID == "" {
+		t.Fatal("the join command produced no ChannelJoinedMsg")
+	}
+
+	// The earlier search's reply lands now: it must be dropped as
+	// superseded by the jump, not run its own jump.
+	app.Update(ChannelSearchResultsMsg{
+		ChannelID: "C054JFCBN69",
+		Query:     "needle",
+		TSes:      []string{"9.0"},
+		Gen:       searchGen,
+	})
+
+	// The join still opens its channel and selects the linked message.
+	_, cmd := app.Update(joined)
+	for _, m := range drainCmd(cmd) {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			app.Update(cs)
+		}
+	}
+	if app.activeChannelID != "C0FAKEAAAA" {
+		t.Fatalf("active channel = %q, want the joined channel", app.activeChannelID)
+	}
+}
