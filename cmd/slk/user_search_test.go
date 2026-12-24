@@ -42,7 +42,8 @@ func TestSearchUsersRemote_MapsRowsAndRecordsEveryResult(t *testing.T) {
 		edgeUser("U4", "carol", "", "", ""),
 	}}
 	var recorded []string
-	got := searchUsersRemote(context.Background(), fake, "T1", "x", "C1", []string{"U7", "U8"}, func(u edge.User) {
+	sameTeam := func(t string) bool { return t == "T1" }
+	got := searchUsersRemote(context.Background(), fake, sameTeam, "x", "C1", []string{"U7", "U8"}, func(u edge.User) {
 		recorded = append(recorded, u.ID)
 	})
 
@@ -66,12 +67,13 @@ func TestSearchUsersRemote_MapsRowsAndRecordsEveryResult(t *testing.T) {
 }
 
 func TestSearchUsersRemote_EmptyQueryOrFailureGivesNil(t *testing.T) {
+	sameTeam := func(t string) bool { return t == "T1" }
 	fake := &fakeUserSearch{}
-	if got := searchUsersRemote(context.Background(), fake, "T1", "", "", nil, nil); got != nil || fake.calls != 0 {
+	if got := searchUsersRemote(context.Background(), fake, sameTeam, "", "", nil, nil); got != nil || fake.calls != 0 {
 		t.Errorf("empty query: got %+v after %d calls; want nil and no request", got, fake.calls)
 	}
 	fake.err = errors.New("boom")
-	if got := searchUsersRemote(context.Background(), fake, "T1", "x", "", nil, nil); got != nil {
+	if got := searchUsersRemote(context.Background(), fake, sameTeam, "x", "", nil, nil); got != nil {
 		t.Errorf("failed request: got %+v; want nil", got)
 	}
 }

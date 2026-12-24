@@ -15,11 +15,14 @@ type userSearcher interface {
 	UsersSearch(ctx context.Context, query, currentChannel string, topUsers []string) ([]edge.User, error)
 }
 
-// searchUsers runs the new-message picker's people search on this
-// workspace and records every user it returns, so a name found here
-// is known to the rest of slk (panes, the @ picker, the cache).
-func (wctx *WorkspaceContext) searchUsers(ctx context.Context, query, currentChannel string, topUsers []string) []core.UserMatch {
-	if wctx.Edge == nil {
+// searchUsers runs the new-message picker's people search and records
+// every user it returns, so a name found here is known to the rest of
+// slk (panes, the @ picker, the cache). e is the edgeapi client to run
+// on — a Grid member workspace's search runs through the same user's
+// org session, whose token edgeapi accepts — and isInternalTeam is the
+// external-flag test for the rows (see searchUsersRemote).
+func (wctx *WorkspaceContext) searchUsers(ctx context.Context, e *edge.Client, isInternalTeam func(string) bool, query, currentChannel string, topUsers []string) []core.UserMatch {
+	if e == nil {
 		return nil
 	}
 	var record func(edge.User)
@@ -29,7 +32,7 @@ func (wctx *WorkspaceContext) searchUsers(ctx context.Context, query, currentCha
 		// found user's avatar loads when a pane first draws them.
 		record = func(u edge.User) { r.recordEdgeUser(u, false) }
 	}
-	return searchUsersRemote(ctx, wctx.Edge, wctx.TeamID, query, currentChannel, topUsers, record)
+	return searchUsersRemote(ctx, e, isInternalTeam, query, currentChannel, topUsers, record)
 }
 
 // searchUsersRemote asks the server which people match query and
@@ -46,7 +49,7 @@ func (wctx *WorkspaceContext) searchUsers(ctx context.Context, query, currentCha
 //
 // Returns nil on any failure, which leaves the picker on its local
 // matches.
-func searchUsersRemote(ctx context.Context, s userSearcher, teamID, query, currentChannel string, topUsers []string, record func(edge.User)) []core.UserMatch {
+func searchUsersRemote(ctx context.Context, s userSearcher, isInternalTeam func(string) bool, query, currentChannel string, topUsers []string, record func(edge.User)) []core.UserMatch {
 	if s == nil || query == "" {
 		return nil
 	}
@@ -67,7 +70,7 @@ func searchUsersRemote(ctx context.Context, s userSearcher, teamID, query, curre
 			ID:          u.ID,
 			DisplayName: edgeUserName(u),
 			Username:    u.Name,
-			IsExternal:  u.TeamID != "" && u.TeamID != teamID,
+			IsExternal:  u.TeamID != "" && !isInternalTeam(u.TeamID),
 		})
 	}
 	return matches
