@@ -302,11 +302,13 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 		return toastWithClear(a, "Upload in progress", 2*time.Second), true
 	}
 	// A new jump supersedes any delayed result from an older one, a
-	// link join still bringing in a channel, and any around-fetch that
-	// never answered.
+	// link join still bringing in a channel, any around-fetch that
+	// never answered, and any `/` search reply still in flight: its
+	// jump would bump linkSeq and strand the join this jump started.
 	a.linkSeq++
 	a.joiningChannel = ""
 	a.cancelAroundFetch()
+	a.searchGen++
 	name, chType, found := a.channels.Lookup(loc.ChannelID)
 	if !found {
 		return nil, false
