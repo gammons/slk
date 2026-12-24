@@ -2146,3 +2146,19 @@ func TestComposeFallbackRow(t *testing.T) {
 		t.Errorf("wide fallback row width = %d, want 32", w)
 	}
 }
+
+// A row built before its author resolved carries the raw user ID as its
+// name. The roster knows the user by draw time, so the header must draw
+// the roster's name, not the ID.
+func TestRenderFallsBackToRosterName(t *testing.T) {
+	m := New([]MessageItem{{TS: "1.0", UserID: "U1", UserName: "U1", Text: "hello"}}, "general")
+	m.SetUserNames(map[string]string{"U1": "Alice Chen"})
+
+	view := ansi.Strip(m.View(10, 80))
+	if !strings.Contains(view, "Alice Chen") {
+		t.Fatalf("header does not use the roster's name:\n%s", view)
+	}
+	if strings.Contains(view, "U1") {
+		t.Fatalf("header still shows the raw user ID:\n%s", view)
+	}
+}
