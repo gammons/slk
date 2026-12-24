@@ -25,6 +25,7 @@ import (
 //   - threshold <= 0 (feature disabled)
 //   - hasUnread (active conversation)
 //   - item.Section != "" (matches a user-curated [sections.*] glob)
+//   - item.IsStarred (explicitly favourited, e.g. a Matrix m.favourite room)
 //   - lastReadTS is malformed or in the future (defensive defaults)
 //
 // Empty lastReadTS is type-aware:
@@ -52,6 +53,9 @@ func IsStale(item ChannelItem, hasUnread bool, lastReadTS string, threshold time
 	if item.Section != "" {
 		return false
 	}
+	if item.IsStarred {
+		return false
+	}
 	if lastReadTS == "" {
 		// dm/group_dm without a last_read = closed conversation.
 		// Other types: defensive, prefer to show.
@@ -77,6 +81,7 @@ const activeOnlyWindow = 30 * 24 * time.Hour
 // this hides a subset of what Slack hides, never more.
 func isInactive(item ChannelItem, state core.ReadState, now time.Time) bool {
 	item.Section = ""
+	item.IsStarred = false
 	return IsStale(item, state.HasUnread, state.LastReadTS, activeOnlyWindow, now)
 }
 

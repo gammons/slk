@@ -648,10 +648,13 @@ func goldenMessages() []messages.MessageItem {
 //   - Row text, section grouping, section ordering and the DM presence
 //     glyphs (● active / ○ away) are pinned.
 //
-//   - IsStarred is read by the channel header's star glyph (C2 carries
-//     it true, so the window_split golden pins a filled ★ on the
-//     engineering pane). The sidebar row itself still renders the
-//     same either way: grouping comes from Section.
+//   - IsStarred is treated as inert here only because every fixture
+//     row carries an explicit Section, which wins over the config-mode
+//     Starred grouping (a starred item with Section == "" renders under
+//     the built-in Starred header). The channel header's star glyph
+//     reads the flag (C2 carries it true, so the window_split golden
+//     pins a filled ★ on the engineering pane); the row itself stays in
+//     its Section group.
 //
 //   - IsMuted IS live, but only in combination with goldenReadState.
 //     It selects styles.ChannelMuted over styles.ChannelNormal
@@ -972,12 +975,12 @@ func TestNewGoldenApp_SidebarRendersEveryFixtureRow(t *testing.T) {
 			"expandGoldenChannelsSection proves nothing; band was:\n%s", csb)
 	}
 
-	// IsStarred is inert: sidebar.ChannelItem.IsStarred is a carrier
-	// field that nothing in internal/ui reads (only internal/cache
-	// does). Pinned as inert so that wiring it up later surfaces here,
-	// and in a golden diff, instead of silently changing what the
-	// goldens mean. A failure below is not necessarily a bug: update
-	// goldenChannels' doc comment and re-bless.
+	// IsStarred stays inert for this fixture because every goldenChannels
+	// row carries an explicit Section, which wins over the config-mode
+	// Starred grouping (see sectionForLegacy). Pinned as inert here so
+	// that a change to that precedence surfaces in a golden diff instead
+	// of silently reshaping the fixture. A failure below is not
+	// necessarily a bug: update goldenChannels' doc comment and re-bless.
 	//
 	// IsMuted used to be listed here too. It no longer is: since
 	// newGoldenApp installs goldenReadState, C3 is unread-and-muted and
