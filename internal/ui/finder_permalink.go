@@ -39,26 +39,31 @@ type finderPermalinkDroppedMsg struct {
 func (a *App) openFinderPermalink(rawURL string) tea.Cmd {
 	rawURL = strings.TrimSpace(rawURL)
 	// A new jump supersedes a paste still waiting for another
-	// workspace's switch, and any delayed result from an older jump:
-	// when that switch lands it must not navigate the older link over
-	// this one.
+	// workspace's switch, and any delayed result from an older jump (a
+	// join or a server lookup): when that switch lands it must not
+	// navigate the older link over this one.
 	a.clearFinderPermalink()
 	a.linkSeq++
+	// A link that only opens externally leaves no channel to open, so
+	// an in-flight join it cancelled must be replaced by a real one.
+	browser := func() tea.Cmd {
+		return tea.Batch(a.browserOpener(rawURL), a.cancelJoinForBrowser())
+	}
 	pl, ok := slackurl.Parse(rawURL)
 	if !ok {
 		// A plain web link still opens in the browser during an upload:
 		// the upload only forbids in-app navigation.
-		return a.browserOpener(rawURL)
+		return browser()
 	}
 	teamID, ok := a.teamForPermalink(pl)
 	if !ok {
-		return a.browserOpener(rawURL)
+		return browser()
 	}
 	if teamID == a.activeTeamID {
 		return a.routeLink(rawURL)
 	}
 	if a.workspaceSvc == nil {
-		return a.browserOpener(rawURL)
+		return browser()
 	}
 	// Switching workspaces mid-upload is not safe.
 	if a.compose.Uploading() || a.threadCompose.Uploading() {
@@ -158,4 +163,19 @@ func (a *App) clearFinderPermalink() {
 	// if it has not run yet it does not switch the user away from the
 	// jump that replaced it.
 	a.finderSwitchGen.Add(1)
+}
+
+// cancelJoinForBrowser drops an archive-link join still bringing in a
+// channel when the link that replaced it only opens externally. A
+// cross-workspace jump has already cleared the active channel, so the
+// pane would otherwise be left empty; this restores a conversation.
+// The caller has already bumped linkSeq, which makes the join's own
+// result stale.
+func (a *App) cancelJoinForBrowser() tea.Cmd {
+	if a.joiningChannel == "" {
+		return nil
+	}
+	a.joiningChannel = ""
+	a.pendingLinkNav = nil
+	return a.restoreChannelAfterFailedJoin()
 }

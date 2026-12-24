@@ -1068,13 +1068,23 @@ type UploadResultMsg struct {
 type ChannelJoinedMsg struct {
 	ID   string
 	Name string
+	// TeamID is the workspace the join was started in. A result for a
+	// workspace the user has since left is dropped, so it cannot add a
+	// row to another workspace's sidebar or open its channel there.
+	TeamID string
+	// LinkSeq numbers the link jump that started the join. A superseded
+	// join still folds its channel into the sidebar, but must not open
+	// it over the newer destination.
+	LinkSeq uint64
 }
 
 // ChannelJoinFailedMsg is sent when the join API call fails.
 type ChannelJoinFailedMsg struct {
-	ID   string
-	Name string
-	Err  error
+	ID      string
+	Name    string
+	TeamID  string
+	LinkSeq uint64
+	Err     error
 }
 
 // ChannelStarSetMsg is the answer to a /star or /unstar (the

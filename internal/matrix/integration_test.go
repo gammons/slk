@@ -156,7 +156,7 @@ func TestIntegration(t *testing.T) {
 
 	// bob sees the invite and accepts it through the channel service.
 	bob.await("invite", func(m tea.Msg) bool { return bob.b.hasInvite(room) })
-	if msg := bob.b.join(ch, "test"); msg == nil {
+	if msg := bob.b.join("", ch, "test"); msg == nil {
 		t.Fatal("join returned nil")
 	} else if f, ok := msg.(ui.ChannelJoinFailedMsg); ok {
 		t.Fatalf("join: %v", f.Err)
@@ -336,7 +336,7 @@ func TestIntegration(t *testing.T) {
 	if inv := bob.b.pendingInvites(""); len(inv) != 1 || inv[0].ID != string(dm) {
 		t.Errorf("pending invites = %+v", inv)
 	}
-	if j, ok := bob.b.join(ids.ChannelID(dm), "").(ui.ChannelJoinedMsg); !ok {
+	if j, ok := bob.b.join("", ids.ChannelID(dm), "").(ui.ChannelJoinedMsg); !ok {
 		t.Fatalf("join DM failed")
 	} else if j.Name == "" {
 		t.Errorf("joined DM has no name")
