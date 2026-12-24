@@ -38,7 +38,11 @@ type User struct {
 	DisplayName string
 	Username    string
 	IsExternal  bool
-	Recency     int64
+	// Presence is "active", "away" or "dnd" when the workspace knows the
+	// person's presence. The finder row draws it; the new-message picker
+	// keeps its name-only rows.
+	Presence string
+	Recency  int64
 }
 
 // Result is returned by HandleKey when the user submits the picker.
@@ -65,13 +69,19 @@ type Model struct {
 	// typedIDs offers a row for a complete user ID typed into the query
 	// even when the picker does not know that user (SetTypedUserIDs).
 	typedIDs bool
+	// finder is the "Find a DM" variant: no recipient pills, a single
+	// result on Enter, presence and an initial avatar on each row.
+	finder bool
 	// remote maps the IDs the server returned for remoteQuery to their
 	// position in its answer. While the query is still remoteQuery
 	// they are listed even when the local match rules reject them
 	// (the server also matches email and fuzzy spellings), and keep
-	// the server's order (rank).
+	// the server's order (rank). remoteUsers holds the last answer, so
+	// a presence refresh that replaces the roster can put the server's
+	// matches back instead of losing them.
 	remote      map[string]int
 	remoteQuery string
+	remoteUsers []User
 }
 
 // New constructs an empty picker. SetUsers and (optionally)
@@ -88,6 +98,52 @@ func New() Model {
 func (m *Model) SetUsers(users []User) {
 	m.users = users
 	m.typed = -1
+}
+
+// RefreshUsers replaces the user list while the picker is open, keeping
+// the query and the person under the highlight. Presences and DND change
+// while a finder is up; re-filtering can reorder the list (equal names,
+// a newly resolved name), so the highlighted row is found again by user
+// ID rather than assumed to keep its number. Remote search results are
+// dropped with the roster they extended — except the server's matches
+// for the query still typed, which a plain name map does not know
+// (email addresses, alternate handles, fuzzy spellings) and are put
+// back so a presence change cannot make a found person disappear.
+func (m *Model) RefreshUsers(users []User) {
+	highlighted := ""
+	if m.visible && m.highlight >= 0 && m.highlight < len(m.filtered) {
+		highlighted = m.users[m.filtered[m.highlight]].ID
+	}
+	m.users = users
+	m.typed = -1
+	keepRemote := m.visible && m.remoteQuery != "" && m.remoteQuery == m.query
+	if !keepRemote {
+		m.remote, m.remoteQuery, m.remoteUsers = nil, "", nil
+	}
+	if !m.visible {
+		return
+	}
+	if keepRemote && len(m.remoteUsers) > 0 {
+		// Clip so the append never writes into the caller's array.
+		m.users = slices.Clip(m.users)
+		for _, u := range m.remoteUsers {
+			if !slices.ContainsFunc(m.users, func(k User) bool { return k.ID == u.ID }) {
+				m.users = append(m.users, u)
+			}
+		}
+	}
+	m.filter()
+	if highlighted != "" {
+		for i, idx := range m.filtered {
+			if m.users[idx].ID == highlighted {
+				m.highlight = i
+				return
+			}
+		}
+	}
+	if m.highlight >= len(m.filtered) {
+		m.highlight = max(0, len(m.filtered)-1)
+	}
 }
 
 // Query returns the text typed into the filter line.
@@ -111,6 +167,7 @@ func (m *Model) AddRemote(query string, users []User) {
 	m.dropTyped()
 	m.remote = make(map[string]int, len(users))
 	m.remoteQuery = query
+	m.remoteUsers = users
 	// Clip so the append never writes into the caller's array.
 	m.users = slices.Clip(m.users)
 	for i, u := range users {
@@ -137,6 +194,14 @@ func (m *Model) Users() []User {
 	return m.users
 }
 
+// SetFinder selects the "Find a DM" variant. The next Open uses the
+// finder title, single-result submit, presence rows and spaces in the
+// query. Ctrl+N sets it back to false before opening.
+func (m *Model) SetFinder(on bool) { m.finder = on }
+
+// IsFinder reports whether the picker is in the Find a DM variant.
+func (m *Model) IsFinder() bool { return m.finder }
+
 // SetCurrentUserID configures which user ID represents "self" so the
 // picker can hide it from the list (a user cannot start a DM with
 // themselves via this flow). May be called once at app start.
@@ -151,7 +216,7 @@ func (m *Model) Open() {
 	m.query = ""
 	m.selected = map[string]struct{}{}
 	m.highlight = 0
-	m.remote, m.remoteQuery = nil, ""
+	m.remote, m.remoteQuery, m.remoteUsers = nil, "", nil
 	m.filter()
 }
 
@@ -236,7 +301,21 @@ func (m *Model) HandleKey(keyStr string) *Result {
 			m.highlight--
 		}
 		return nil
-	case " ", "tab":
+	case " ":
+		if m.finder {
+			m.query += " "
+			m.highlight = 0
+			m.filter()
+			return nil
+		}
+		m.toggleHighlightedSelection()
+		return nil
+	case "tab":
+		if m.finder {
+			// The scope chip will use Tab when scopes land; for now it
+			// is a no-op rather than adding a recipient pill.
+			return nil
+		}
 		m.toggleHighlightedSelection()
 		return nil
 	case "backspace":
