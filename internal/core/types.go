@@ -210,6 +210,7 @@ type PresenceAction int
 const (
 	PresenceSetActive PresenceAction = iota
 	PresenceSetAway
+	PresenceSetOffline   // Matrix-only presence; slk's own UI has no offline row
 	PresenceSnooze       // SnoozeMinutes is set
 	PresenceCustomSnooze // opens the custom-snooze input; never reaches the engine
 	PresenceEndDND

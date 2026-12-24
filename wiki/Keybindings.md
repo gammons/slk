@@ -19,6 +19,7 @@
 | `Ctrl+P`, `Ctrl+N`, `Ctrl+A`, … | Insert (empty composer) | With `[compose] stay_in_insert_after_send` on and no text, no attachment and no edit in progress, the app's Ctrl shortcuts leave insert mode and act as in normal mode; otherwise they edit the text as before. `Ctrl+W`, `Ctrl+H` and `Ctrl+K` always edit the text, so repeating them to delete never changes mode |
 | `Shift+Enter` | Insert | Newline |
 | `Ctrl+V` | Insert | Smart paste — image / file path / text (use `Ctrl+V`, not the terminal's `Ctrl+Shift+V`) |
+| `:moon` (or any emoji name fragment) | Insert | Emoji autocomplete opens on `:` at a word boundary (start of a line or after whitespace) followed by at least two valid shortcode characters (`a-z`, `A-Z`, `0-9`, `_`, `+`, `-`), and matches anywhere in a name. Use `↑` / `↓` to scroll through matches and `Tab` or `Enter` to insert the highlighted emoji. |
 | `Ctrl+U` | Insert | Clear compose (text + pending attachments) |
 | `Ctrl+E` | Insert | Edit the draft in `$VISUAL` / `$EDITOR` (or `compose.editor`) |
 | `Ctrl+E` | Normal | Show the currently selected message in `$VISUAL` / `$EDITOR` (or `compose.editor`) |
@@ -59,6 +60,7 @@
 | `:activity` | Normal | Open the Activity view |
 | `u` | Normal (activity) | Toggle the Activity view's unread-only filter |
 | `U` | Normal (activity) | Toggle the selected Activity item read/unread |
+| `c` | Normal (activity) | Clear the selected Activity item: it leaves the feed in every Slack client, and stays under "Cleared notifications" in the official one |
 | `Ctrl+t` / `Ctrl+p` | Normal | Fuzzy channel finder |
 | `P` | Normal | Open a pasted Slack message link: a one-line dialog. Paste with the terminal or `Ctrl+V`; Enter opens an archive permalink (including `?thread_ts=` and an Enterprise Grid alias), Esc cancels |
 | `:ws` | Normal | Workspace picker (`[general] workspace_picker_vim_keys = true` opens it with `j`/`k` to move and `/` to filter) |
@@ -76,6 +78,8 @@
 | `x` | Normal (message) | Remove a link preview from your own message (with confirmation; a choice of previews when there are several) |
 | `U` | Normal (message) | Mark selected message and everything newer as unread |
 | `S` | Normal (thread) | Save thread to markdown file (`~/.local/share/slk/exports/` or `$XDG_DATA_HOME/slk/exports/`) |
+| `M` / `:unfollow` | Normal | Turn off reply notifications for the thread on screen, in every Slack client: the focused thread pane, the highlighted Threads/Activity row, or the selected message's thread. @-mentions still notify |
+| `:follow` | Normal | Turn them back on |
 | `y` | Normal (message) | Copy message text |
 | `Y` / `C` | Normal (message) | Copy message permalink |
 | `H` / `:huddle` | Normal | Copy the huddle link of the conversation on screen (channels, DMs, group DMs; the focused thread pane, or the highlighted Threads/Activity row, names the channel) |

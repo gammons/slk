@@ -111,3 +111,32 @@ func (a *App) selectedThreadTS() ids.ThreadTS {
 	}
 	return ids.ThreadTS(msg.ThreadTS)
 }
+
+// selectedThread is the thread an action on "this thread" means: the
+// focused thread pane's, the highlighted Threads or Activity row's, or
+// the one the selected channel message is in or would start. Both results
+// are empty when none of those is on screen.
+func (a *App) selectedThread() (ids.ChannelID, ids.ThreadTS) {
+	switch {
+	case a.focusedPanel == PanelThread:
+		return ids.ChannelID(a.threadPanel.ChannelID()), ids.ThreadTS(a.threadPanel.ThreadTS())
+	case a.focusedPanel != PanelMessages:
+		return "", ""
+	case a.view == ViewThreads:
+		sum, _ := a.threadsView.SelectedSummary()
+		return ids.ChannelID(sum.ChannelID), ids.ThreadTS(sum.ThreadTS)
+	case a.view == ViewActivity:
+		it, _ := a.activityView.SelectedItem()
+		return ids.ChannelID(it.ChannelID), ids.ThreadTS(it.ThreadTS)
+	case a.view != ViewChannels:
+		return "", ""
+	}
+	msg, ok := a.messagepane.SelectedMessage()
+	if !ok || msg.Ephemeral {
+		return "", ""
+	}
+	if msg.ThreadTS != "" {
+		return ids.ChannelID(a.activeChannelID), ids.ThreadTS(msg.ThreadTS)
+	}
+	return ids.ChannelID(a.activeChannelID), ids.ThreadTS(msg.TS)
+}

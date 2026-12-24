@@ -177,6 +177,11 @@ func (db *DB) migrate() error {
 		last_used INTEGER NOT NULL DEFAULT 0
 	);
 
+	CREATE TABLE IF NOT EXISTS sidebar_sections (
+		section   TEXT PRIMARY KEY,
+		collapsed INTEGER NOT NULL
+	);
+
 	CREATE TABLE IF NOT EXISTS channel_visits (
 		workspace_id TEXT NOT NULL,
 		channel_id TEXT NOT NULL,
@@ -287,6 +292,10 @@ func (db *DB) migrate() error {
 	}
 	if err := db.addColumnIfMissing("thread_subscriptions", "latest_reply",
 		"ALTER TABLE thread_subscriptions ADD COLUMN latest_reply TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := db.addColumnIfMissing("thread_subscriptions", "active_set_us",
+		"ALTER TABLE thread_subscriptions ADD COLUMN active_set_us INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	if err := db.addColumnIfMissing("marks", "channel_type",

@@ -6,6 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/gammons/slk/internal/bubbles/ansi"
 	"github.com/gammons/slk/internal/bubbles/chrome"
 	"github.com/gammons/slk/internal/emoji"
 	imgpkg "github.com/gammons/slk/internal/image"
@@ -18,6 +19,9 @@ var _ chrome.Dialog = (*Model)(nil)
 // MaxVisible caps how many emoji rows are shown in the picker.
 // Independent of mentionpicker.MaxVisible.
 const MaxVisible = 5
+
+// maxResults bounds the scrollable results independently of the visible rows.
+const maxResults = 50
 
 type Model struct {
 	entries  []emoji.EmojiEntry
@@ -119,13 +123,17 @@ func (m *Model) MoveDown() {
 	}
 }
 
-// SelectRow highlights the filtered row at index, returning false for
-// an index outside the list. Mouse clicks use it before inserting.
+func (m Model) window() (start, end int) {
+	return chrome.Window(m.selected, len(m.filtered), MaxVisible)
+}
+
+// SelectRow highlights a visible popup row, relative to the scrolled window.
 func (m *Model) SelectRow(row int) bool {
-	if row < 0 || row >= len(m.filtered) {
+	start, end := m.window()
+	if row < 0 || row >= end-start {
 		return false
 	}
-	m.selected = row
+	m.selected = start + row
 	return true
 }
 
@@ -151,18 +159,30 @@ func (m *Model) SetFrecency(f emoji.Frecency) {
 	}
 }
 
-// filter keeps the first MaxVisible entries whose name starts with the
-// query, the user's frecent ones first (see emoji.Match). Callers must
-// pass alphabetically-sorted entries (emoji.BuildEntries already does);
-// the rest keep that order.
+// filter matches text anywhere in the emoji name, using the same
+// ranking as the reaction picker.
 func (m *Model) filter() {
 	m.filtered = emoji.Match(m.entries, func(e emoji.EmojiEntry) string { return e.Name }, m.query,
-		emoji.MatchOptions{Limit: MaxVisible, Frecency: m.frecency, Customs: m.emojiCtx.Customs})
+		emoji.MatchOptions{Substring: true, Limit: maxResults, Frecency: m.frecency, Customs: m.emojiCtx.Customs})
 	if m.selected >= len(m.filtered) {
 		m.selected = 0
 		if len(m.filtered) > 0 {
 			m.selected = len(m.filtered) - 1
 		}
+	}
+}
+
+func popupMarker(s chrome.Styles, selected bool, width int) string {
+	switch {
+	case width >= 2:
+		return chrome.PopupMarker(s, selected)
+	case width == 1:
+		if selected {
+			return s.PopupMarker.Render("▌")
+		}
+		return " "
+	default:
+		return ""
 	}
 }
 
@@ -173,25 +193,45 @@ func (m Model) View(width int) string {
 		return ""
 	}
 	s := messages.ChromeStyles()
+	start, end := m.window()
+	visible := m.filtered[start:end]
+	// Match chrome.Popup's outer width, then measure the usable row width
+	// inside its border/padding. One visible row must remain one click target.
+	innerWidth := width - 2 - s.Popup.GetHorizontalFrameSize()
+	if innerWidth < 0 {
+		innerWidth = 0
+	}
 
 	// Compute the widest display preview so name columns line up.
 	previewWidth := 1
-	for _, e := range m.filtered {
+	for _, e := range visible {
 		w := lipgloss.Width(e.Display)
 		if w > previewWidth {
 			previewWidth = w
 		}
 	}
 
+	// Shrink the default 2-cell marker only when needed to keep the preview
+	// on a single physical row in narrow panes.
+	markerWidth := 2
+	if innerWidth < markerWidth+previewWidth {
+		markerWidth = innerWidth - previewWidth
+		if markerWidth < 0 {
+			markerWidth = 0
+		}
+	}
+
 	// Image-aware emoji-as-image path: active only when the
 	// process-global ImageMode is on AND a fetcher has been installed
-	// via SetEmojiContext. Otherwise the legacy `e.Display` branch
-	// renders (byte-identical to pre-Phase-9).
-	imageOK := (emoji.ImageModeActive() || emoji.SixelInlineActive()) && m.emojiCtx.PlaceCtx.Fetcher != nil
+	// via SetEmojiContext AND the image footprint fits inside the row.
+	// Otherwise the legacy `e.Display` branch renders.
 	cells := m.emojiCtx.Cells
 	if cells <= 0 {
 		cells = 2
 	}
+	imageOK := (emoji.ImageModeActive() || emoji.SixelInlineActive()) &&
+		m.emojiCtx.PlaceCtx.Fetcher != nil &&
+		cells <= innerWidth
 	// Collect any kitty-upload callbacks Place produced into this
 	// per-View local slice and fire them against imgpkg.KittyOutput
 	// just before returning. Most are no-ops in steady state (the
@@ -200,8 +240,9 @@ func (m Model) View(width int) string {
 	// first/only surface to reference a given emoji this session.
 	var pendingFlushes []func(io.Writer) error
 
-	var rows []string
-	for i, e := range m.filtered {
+	rows := make([]string, 0, len(visible))
+	for row, e := range visible {
+		i := start + row
 		nameStyle := lipgloss.NewStyle().Foreground(styles.TextPrimary)
 		if i == m.selected {
 			nameStyle = nameStyle.Bold(true)
@@ -210,7 +251,7 @@ func (m Model) View(width int) string {
 		var preview string
 		if imageOK {
 			if url, ok := emoji.URLForShortcode(e.Name, m.emojiCtx.Customs); ok {
-				if placement, flush, ok := emoji.Place(m.emojiCtx.PlaceCtx, url, cells); ok {
+				if placement, flush, ok := emoji.Place(m.emojiCtx.PlaceCtx, url, cells); ok && ansi.Cells(placement) <= innerWidth {
 					preview = placement
 					if flush != nil {
 						pendingFlushes = append(pendingFlushes, flush)
@@ -220,15 +261,42 @@ func (m Model) View(width int) string {
 		}
 		if preview == "" {
 			preview = e.Display
+			if ansi.Cells(preview) > innerWidth {
+				preview = ansi.Truncate(preview, innerWidth)
+			}
+		}
+
+		rowPreviewCells := ansi.Cells(preview)
+		rowMarkerWidth := markerWidth
+		if rowMarkerWidth+rowPreviewCells > innerWidth {
+			rowMarkerWidth = innerWidth - rowPreviewCells
+			if rowMarkerWidth < 0 {
+				rowMarkerWidth = 0
+			}
 		}
 
 		// Pad preview cell so all names start at the same column.
-		pad := previewWidth - lipgloss.Width(preview)
+		targetPreviewWidth := previewWidth
+		if maxPreview := innerWidth - rowMarkerWidth; targetPreviewWidth > maxPreview {
+			targetPreviewWidth = maxPreview
+		}
+		pad := targetPreviewWidth - rowPreviewCells
 		if pad < 0 {
 			pad = 0
 		}
 		preview = preview + strings.Repeat(" ", pad)
-		row := chrome.PopupMarker(s, i == m.selected) + preview + "  " + nameStyle.Render(":"+e.Name+":")
+
+		remaining := innerWidth - rowMarkerWidth - ansi.Cells(preview)
+		gap := ""
+		shortcode := ""
+		if remaining > 2 {
+			gap = "  "
+			shortcode = ansi.Truncate(":"+e.Name+":", remaining-len(gap))
+		}
+		row := popupMarker(s, i == m.selected, rowMarkerWidth) + preview
+		if shortcode != "" {
+			row += gap + nameStyle.Render(shortcode)
+		}
 		rows = append(rows, row)
 	}
 

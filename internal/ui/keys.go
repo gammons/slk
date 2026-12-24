@@ -62,6 +62,8 @@ type KeyMap struct {
 	DraftsList          key.Binding
 	ScheduleDraft       key.Binding
 	TodoAdd             key.Binding
+	UnfollowThread      key.Binding
+	FollowThread        key.Binding
 	TodosList           key.Binding
 	NextUnread          key.Binding
 	PrevUnread          key.Binding
@@ -69,6 +71,7 @@ type KeyMap struct {
 	PrevMention         key.Binding
 	ActivityView        key.Binding
 	ActivityUnread      key.Binding
+	ActivityClear       key.Binding
 	AppHome             key.Binding
 	WorkspaceFinder     key.Binding
 	NewMessage          key.Binding
@@ -166,6 +169,8 @@ func DefaultKeyMap() KeyMap {
 		DraftsList:     key.NewBinding(key.WithHelp(":drafts", "list Slack drafts")),
 		ScheduleDraft:  key.NewBinding(key.WithHelp(":schedule [RFC3339]", "send time picker")),
 		TodoAdd:        key.NewBinding(key.WithHelp(":todo", "add selected message to Slack to-dos")),
+		UnfollowThread: key.NewBinding(key.WithKeys("M"), key.WithHelp("M / :unfollow", "turn off notifications for thread")),
+		FollowThread:   key.NewBinding(key.WithHelp(":follow", "turn on notifications for thread")),
 		TodosList:      key.NewBinding(key.WithHelp(":todos", "open Slack to-dos")),
 		NextUnread:     key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "next unread channel")),
 		PrevUnread:     key.NewBinding(key.WithKeys("A"), key.WithHelp("A", "prev unread channel")),
@@ -173,6 +178,7 @@ func DefaultKeyMap() KeyMap {
 		PrevMention:    key.NewBinding(key.WithKeys("Z"), key.WithHelp("Z", "prev channel with mentions")),
 		ActivityView:   key.NewBinding(key.WithKeys("ctrl+a"), key.WithHelp("ctrl+a / :activity", "open activity")),
 		ActivityUnread: key.NewBinding(key.WithKeys("u"), key.WithHelp("u", "Activity: toggle unread-only")),
+		ActivityClear:  key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "Activity: clear item")),
 		AppHome:        key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "app: home tab / messages")),
 		// Keyless: ctrl+w is reserved as the window-command prefix
 		// (window-management design §4). The keyless binding never

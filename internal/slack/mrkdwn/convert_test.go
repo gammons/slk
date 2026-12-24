@@ -633,6 +633,7 @@ func TestConvert_TypedURLSchemes(t *testing.T) {
 		{"without proto", "example.com", []string{"http://example.com"}},
 		{"with hyphen", "http://foo-bar.com/path", []string{"http://foo-bar.com/path"}},
 		{"email", "person@example.com", []string{"mailto:person@example.com"}},
+		{"email with an uppercase domain", "Person@Example.COM", []string{"mailto:Person@Example.COM"}},
 		{"phone", "+123456789", []string{"tel:+123456789"}},
 		{"path with dot", "see https://example.com/foo.txt, http://example.com/résumé.txt", []string{"https://example.com/foo.txt", "http://example.com/résumé.txt"}},
 		{"https ip host", "https://192.0.2.3:8443/a", []string{"https://192.0.2.3:8443/a"}},

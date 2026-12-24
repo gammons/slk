@@ -56,7 +56,7 @@ type workspaceChoice struct {
 func desktopChoices(ws []slackdesktop.Workspace, saved []slackclient.Token) ([]workspaceChoice, []string) {
 	browser := map[string]bool{}
 	for _, tok := range saved {
-		if tok.Source == slackclient.TokenSourceBrowser {
+		if tok.SelfManaged() {
 			browser[tok.TeamID] = true
 		}
 	}

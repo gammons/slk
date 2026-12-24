@@ -282,7 +282,7 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		// panel does with a literal space (typically nothing in
 		// normal mode).
 		if a.focusedPanel == PanelSidebar {
-			if a.sidebar.ToggleCollapseSelected() {
+			if a.toggleSelectedSection() {
 				return nil
 			}
 		}
@@ -368,6 +368,9 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	case key.Matches(msg, a.keys.Huddle):
 		return cmdHuddle(a, commandArgs{})
 
+	case key.Matches(msg, a.keys.UnfollowThread):
+		return cmdUnfollow(a, commandArgs{})
+
 	case key.Matches(msg, a.keys.SaveThread):
 		return a.saveThreadToFile()
 
@@ -437,6 +440,9 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		}
 		return a.setActivityItemRead(it, it.IsUnread)
 
+	case a.view == ViewActivity && a.focusedPanel == PanelMessages && key.Matches(msg, a.keys.ActivityClear):
+		return a.clearSelectedActivity()
+
 	case key.Matches(msg, a.keys.MarkUnread):
 		return a.markUnreadOfSelected()
 
@@ -462,10 +468,10 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		return nil
 
 	case key.Matches(msg, a.keys.NextUnread):
-		return a.jumpToUnread(1)
+		return a.jumpToUnread(1, false)
 
 	case key.Matches(msg, a.keys.PrevUnread):
-		return a.jumpToUnread(-1)
+		return a.jumpToUnread(-1, false)
 
 	case key.Matches(msg, a.keys.NextMention):
 		return a.jumpToMention(1)
@@ -517,13 +523,14 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 // tier logic in reducer_channels), so repeated presses walk-and-clear the
 // unread set -- the TUI analogue of the native "all unreads" skim: glance,
 // press again, the previous one is already marked read. A no-op with a
-// transient status toast when nothing else is unread.
-func (a *App) jumpToUnread(dir int) tea.Cmd {
+// transient status toast when nothing else is unread. keepFocus is as on
+// ChannelSelectedMsg.
+func (a *App) jumpToUnread(dir int, keepFocus bool) tea.Cmd {
 	id, name, chType, ok := a.sidebar.NextUnread(a.activeChannelID, dir)
 	if !ok {
 		return toastWithClear(a, "No other unread channels", 2*time.Second)
 	}
-	return a.openSidebarChannel(id, name, chType)
+	return a.openSidebarChannel(id, name, chType, keepFocus)
 }
 
 // jumpToMention is jumpToUnread for channels with a mention badge
@@ -534,13 +541,13 @@ func (a *App) jumpToMention(dir int) tea.Cmd {
 	if !ok {
 		return toastWithClear(a, "No other channels with mentions", 2*time.Second)
 	}
-	return a.openSidebarChannel(id, name, chType)
+	return a.openSidebarChannel(id, name, chType, false)
 }
 
 // openSidebarChannel selects id in the sidebar and opens it.
-func (a *App) openSidebarChannel(id, name, chType string) tea.Cmd {
+func (a *App) openSidebarChannel(id, name, chType string, keepFocus bool) tea.Cmd {
 	a.sidebar.SelectByID(id)
 	return func() tea.Msg {
-		return ChannelSelectedMsg{ID: id, Name: name, Type: chType}
+		return ChannelSelectedMsg{ID: id, Name: name, Type: chType, KeepFocus: keepFocus}
 	}
 }

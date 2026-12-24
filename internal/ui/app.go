@@ -342,10 +342,24 @@ type App struct {
 	// call sites can dispatch without nil-checks.
 	activity core.ActivityService
 
+	// threadFollows holds what the user last chose for each thread with a
+	// follow or unfollow request under way. The second choice waits for
+	// the first answer: Slack could take two requests in either order.
+	threadFollows map[threadKey]bool
+
 	// activityReads holds the Activity items with a read-state request
 	// to Slack under way, keyed by activityReadKey. Update goroutine
 	// only.
 	activityReads map[string]*activityRead
+
+	// activityCleared holds the Activity items the user cleared, keyed by
+	// activityReadKey, while a list Slack answered before the clear can
+	// still arrive. See dropClearedActivity.
+	activityCleared map[string]clearedActivity
+
+	// activityRequests counts the Activity list requests made, and
+	// activityShown is the number of the one on screen.
+	activityRequests, activityShown int
 
 	// starSnapshots holds the sidebar row state (starred flag and
 	// section) from BEFORE a star request's optimistic move, keyed by
@@ -810,6 +824,9 @@ type App struct {
 	sortChannels      string
 	slackChannelSort  string
 	slackBoostUnreads bool
+
+	// saveFoldedSection persists a sidebar section's folding. Nil: not kept.
+	saveFoldedSection func(section string, folded bool)
 
 	// settings persists the theme choice and sidebar width. Nil until wired.
 	settings core.SettingsService
@@ -2514,11 +2531,14 @@ func (a *App) handleEnter() tea.Cmd {
 		if a.sidebar.IsActivitySelected() {
 			return func() tea.Msg { return ActivityViewActivatedMsg{KeepFocus: keep} }
 		}
+		if a.sidebar.IsCatchUpSelected() {
+			return a.jumpToUnread(1, keep)
+		}
 		// A section header? Toggle its collapse state and stay in
 		// place. Section headers are also navigable via j/k so the
 		// user can expand/collapse the firehose Channels section
 		// (collapsed by default) without leaving the keyboard.
-		if a.sidebar.ToggleCollapseSelected() {
+		if a.toggleSelectedSection() {
 			return nil
 		}
 		item, ok := a.sidebar.SelectedItem()
@@ -4518,9 +4538,36 @@ func (a *App) applyChannelSort() {
 	a.sidebar.SetChannelSort(recent, a.slackBoostUnreads)
 }
 
+// SetFoldedSections restores the sidebar sections folded or unfolded in an
+// earlier session and installs save, which is called for each one the user
+// toggles from now on.
+func (a *App) SetFoldedSections(folded map[string]bool, save func(section string, folded bool)) {
+	a.sidebar.SetCollapsedSections(folded)
+	a.saveFoldedSection = save
+}
+
+// toggleSelectedSection folds or unfolds the section whose header is
+// selected in the sidebar, and saves that. False when no header is.
+func (a *App) toggleSelectedSection() bool {
+	section, _ := a.sidebar.IsSectionHeaderSelected()
+	if !a.sidebar.ToggleCollapseSelected() {
+		return false
+	}
+	if a.saveFoldedSection != nil {
+		a.saveFoldedSection(section, a.sidebar.IsCollapsed(section))
+	}
+	return true
+}
+
 // SetSidebarStartCollapsed starts every sidebar section collapsed.
 func (a *App) SetSidebarStartCollapsed(on bool) {
 	a.sidebar.SetStartCollapsed(on)
+}
+
+// SetSidebarCatchUp shows a "Catch up" row in the sidebar while other
+// conversations are unread.
+func (a *App) SetSidebarCatchUp(on bool) {
+	a.sidebar.SetCatchUp(on)
 }
 
 // SetSidebarShowUnreadInCollapsed keeps unread channels of collapsed
