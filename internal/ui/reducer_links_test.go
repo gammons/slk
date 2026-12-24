@@ -1333,49 +1333,6 @@ func TestOpenLink_GridOrgDomain_StaysInMemberWorkspace(t *testing.T) {
 	}
 }
 
-// A DM opened by ID from a permalink is not in the workspace's
-// conversation list; navigation that runs through applyLocation must
-// still reopen it from what the App learned when it was selected.
-func TestOpenLink_UnknownDMReopensAfterLeaving(t *testing.T) {
-	app, _ := linkTestApp(t)
-	app.setChannelInfoForTest(func(context.Context, ids.TeamID, ids.ChannelID) (core.ChannelInfo, error) {
-		return core.ChannelInfo{Type: "dm"}, nil
-	})
-	app.activeChannelID = "C054JFCBN69"
-
-	// Open the unknown DM by ID.
-	_, cmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/D0FAKE12345/p1779284733270139"})
-	for _, m := range drainCmd(cmd) {
-		app.Update(m)
-	}
-	if app.activeChannelID != "D0FAKE12345" {
-		t.Fatalf("active channel = %q, want the DM", app.activeChannelID)
-	}
-
-	// Leave it for a channel the list knows.
-	app.Update(ChannelSelectedMsg{ID: "C054JFCBN69", Name: "general", Type: "channel", TeamID: "T1"})
-
-	// Back to the DM through applyLocation (the Back/Forward and thread-p
-	// path): Lookup still cannot resolve it, but the App remembers it.
-	backCmd, ok := app.applyLocation(Location{
-		TeamID:    "T1",
-		ChannelID: "D0FAKE12345",
-		MessageTS: "1779284733.270139",
-	}, false)
-	if !ok {
-		t.Fatal("applyLocation refused the by-ID DM after it had been opened")
-	}
-	var selected *ChannelSelectedMsg
-	for _, m := range drainCmd(backCmd) {
-		if cs, ok := m.(ChannelSelectedMsg); ok {
-			selected = &cs
-		}
-	}
-	if selected == nil || selected.ID != "D0FAKE12345" || selected.Type != "dm" {
-		t.Fatalf("reopened = %+v, want the DM", selected)
-	}
-}
-
 // Opening a thread while an archive-link join is in flight cancels that
 // join: its result must not replace the user's thread.
 func TestThreadOpenCancelsPendingJoin(t *testing.T) {
@@ -1416,9 +1373,10 @@ func TestThreadOpenCancelsPendingJoin(t *testing.T) {
 	}
 }
 
-// Jumping to a search match while an archive-link join is in flight
-// cancels that join: its result must not replace the match.
-func TestSearchJumpCancelsPendingJoin(t *testing.T) {
+// Starting a link join with a `/` search active ends the search: its
+// status line goes, its reply would be dropped, and no later search
+// jump can strand the join that link jump started.
+func TestLinkJoinEndsActiveSearch(t *testing.T) {
 	app, _ := linkTestApp(t)
 	fns := channelFuncsForTest(app)
 	fns.Join = func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
@@ -1426,11 +1384,9 @@ func TestSearchJumpCancelsPendingJoin(t *testing.T) {
 	}
 	setChannelFuncsForTest(app, fns)
 	app.activeChannelID = "C054JFCBN69"
-	app.messagepane.SetMessages([]messages.MessageItem{
-		{TS: "9.0", Text: "match"},
-		{TS: "1.0", Text: "old"},
-	})
 	app.search = &activeSearch{query: "needle", matches: []string{"9.0"}, idx: 0}
+	searchGen := app.searchGen
+	app.statusbar.SetSearch("/needle  1/1")
 
 	_, joinCmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/C0FAKEAAAA/p1779284733270139"})
 	var joined ChannelJoinedMsg
@@ -1443,19 +1399,30 @@ func TestSearchJumpCancelsPendingJoin(t *testing.T) {
 		t.Fatal("the join command produced no ChannelJoinedMsg")
 	}
 
-	if cmd := app.jumpToCurrentMatch(); cmd != nil {
-		t.Fatal("an already-loaded match returned a fetch command")
+	if app.search != nil {
+		t.Error("the active search survived the link jump")
+	}
+	if got := statusbarText(app); strings.Contains(got, "/needle") {
+		t.Errorf("status bar = %q, want the search status cleared", got)
 	}
 
+	// The earlier search's reply is dropped, not jumped.
+	app.Update(ChannelSearchResultsMsg{
+		ChannelID: "C054JFCBN69",
+		Query:     "needle",
+		TSes:      []string{"9.0"},
+		Gen:       searchGen,
+	})
+
+	// The join still opens its channel.
 	_, cmd := app.Update(joined)
 	for _, m := range drainCmd(cmd) {
-		if cs, ok := m.(ChannelSelectedMsg); ok && cs.ID == "C0FAKEAAAA" {
-			t.Fatalf("a join superseded by a search jump opened its channel: %+v", cs)
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			app.Update(cs)
 		}
 	}
-	sel, _ := app.messagepane.SelectedMessage()
-	if sel.TS != "9.0" {
-		t.Fatalf("selected = %q, want the search match", sel.TS)
+	if app.activeChannelID != "C0FAKEAAAA" {
+		t.Fatalf("active channel = %q, want the joined channel", app.activeChannelID)
 	}
 }
 
@@ -1505,5 +1472,44 @@ func TestSearchReplyAfterLinkJumpDoesNotCancelJoin(t *testing.T) {
 	}
 	if app.activeChannelID != "C0FAKEAAAA" {
 		t.Fatalf("active channel = %q, want the joined channel", app.activeChannelID)
+	}
+}
+func TestOpenLink_UnknownDMReopensAfterLeaving(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.setChannelInfoForTest(func(context.Context, ids.TeamID, ids.ChannelID) (core.ChannelInfo, error) {
+		return core.ChannelInfo{Type: "dm"}, nil
+	})
+	app.activeChannelID = "C054JFCBN69"
+
+	// Open the unknown DM by ID.
+	_, cmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/D0FAKE12345/p1779284733270139"})
+	for _, m := range drainCmd(cmd) {
+		app.Update(m)
+	}
+	if app.activeChannelID != "D0FAKE12345" {
+		t.Fatalf("active channel = %q, want the DM", app.activeChannelID)
+	}
+
+	// Leave it for a channel the list knows.
+	app.Update(ChannelSelectedMsg{ID: "C054JFCBN69", Name: "general", Type: "channel", TeamID: "T1"})
+
+	// Back to the DM through applyLocation (the Back/Forward and thread-p
+	// path): Lookup still cannot resolve it, but the App remembers it.
+	backCmd, ok := app.applyLocation(Location{
+		TeamID:    "T1",
+		ChannelID: "D0FAKE12345",
+		MessageTS: "1779284733.270139",
+	}, false)
+	if !ok {
+		t.Fatal("applyLocation refused the by-ID DM after it had been opened")
+	}
+	var selected *ChannelSelectedMsg
+	for _, m := range drainCmd(backCmd) {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			selected = &cs
+		}
+	}
+	if selected == nil || selected.ID != "D0FAKE12345" || selected.Type != "dm" {
+		t.Fatalf("reopened = %+v, want the DM", selected)
 	}
 }

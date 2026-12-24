@@ -360,13 +360,15 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 	}
 	// A new jump supersedes any delayed result from an older one, a
 	// link join still bringing in a channel, any around-fetch that
-	// never answered, and any `/` search reply still in flight: its
-	// jump would bump linkSeq and strand the join this jump started.
+	// never answered, and any `/` search still in flight: its jump
+	// would bump linkSeq and strand the join this jump started, and
+	// its reply would keep the status bar busy after this jump moved
+	// the user. clearActiveSearch bumps the search generation itself.
 	a.linkSeq++
 	a.clearFinderPermalink()
 	a.joiningChannel = ""
 	a.cancelAroundFetch()
-	a.searchGen++
+	a.clearActiveSearch()
 	name, chType, found := a.channels.Lookup(loc.ChannelID)
 	if !found {
 		// A conversation opened by ID from a permalink (a Grid-shared DM)
