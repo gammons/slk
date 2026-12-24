@@ -2257,13 +2257,11 @@ func (m *Model) rebuildNav() {
 		readState = m.readStateReader()
 	}
 
-	nav := make([]navItem, 0, 4+len(sectionOrder))
+	nav := make([]navItem, 0, 5+len(sectionOrder))
 	nav = append(nav, navItem{kind: navThreads})
 	nav = append(nav, navItem{kind: navDrafts})
 	nav = append(nav, navItem{kind: navActivity})
-	if !m.hasDMSection(sectionOrder) {
-		nav = append(nav, navItem{kind: navFindDM})
-	}
+	// Catch up belongs directly under Activity, like Slack's mobile app.
 	m.catchUpCount = 0
 	if m.catchUp {
 		for _, idx := range m.filtered {
@@ -2275,6 +2273,9 @@ func (m *Model) rebuildNav() {
 	}
 	if m.catchUpCount > 0 {
 		nav = append(nav, navItem{kind: navCatchUp})
+	}
+	if !m.hasDMSection(sectionOrder) {
+		nav = append(nav, navItem{kind: navFindDM})
 	}
 	for _, name := range sectionOrder {
 		if m.isDMSection(name) {
