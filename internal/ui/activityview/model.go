@@ -306,7 +306,8 @@ func (m *Model) ToggleUnreadOnly() bool {
 
 // SetItems replaces the list of activity items. If the previously-selected
 // item (by Key) is still present, the selection follows it to its new
-// position; otherwise the selection resets to the top.
+// position; otherwise the cursor stays where it is, on whatever took the
+// item's place, as when a reload drops the item just read.
 //
 // Identical contents are a no-op (no version bump, no re-snap): every
 // activation of the view refetches the feed, usually unchanged.
@@ -317,7 +318,7 @@ func (m *Model) SetItems(items []core.ActivityItem) {
 	prevKey, hadSel := m.selectedKey()
 	m.items = items
 
-	newSel := 0
+	newSel := m.selected
 	if hadSel {
 		for i, it := range items {
 			if it.Key == prevKey {

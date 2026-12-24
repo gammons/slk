@@ -286,11 +286,21 @@ var reduceActivity reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if a.activityBadgeTotals == nil {
 			a.activityBadgeTotals = make(map[string]int)
 		}
+		// slk's own reads adjust the total before Slack echoes it, so a
+		// different total is a change the list on screen does not show.
+		changed := a.activityBadgeTotals[m.TeamID] != m.Total
 		a.activityBadgeTotals[m.TeamID] = m.Total
-		if m.TeamID == a.activeTeamID {
-			a.sidebar.SetActivityUnreadCount(m.Total)
+		if m.TeamID != a.activeTeamID {
+			return nil, true
 		}
-		return nil, true
+		a.sidebar.SetActivityUnreadCount(m.Total)
+		if !changed || a.view != ViewActivity {
+			return nil, true
+		}
+		activity, unreadOnly := a.activity, a.activityView.UnreadOnly()
+		return func() tea.Msg {
+			return activity.Fetch(ids.TeamID(m.TeamID), activityFeedPageLimit, unreadOnly)
+		}, true
 
 	case ActivityBodiesLoadedMsg:
 		if m.TeamID != a.activeTeamID {

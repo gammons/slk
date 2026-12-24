@@ -659,3 +659,23 @@ func TestSetItemRead(t *testing.T) {
 		t.Error(`SetItemRead("gone", true) = true for a key not in the list`)
 	}
 }
+
+// With the unread-only filter on, a reload drops the item the user just
+// read. The cursor stays in place instead of jumping to the top.
+func TestSetItems_KeepsPositionWhenTheSelectedItemIsGone(t *testing.T) {
+	a, b, c, d := core.ActivityItem{Key: "a"}, core.ActivityItem{Key: "b"}, core.ActivityItem{Key: "c"}, core.ActivityItem{Key: "d"}
+	m := New(nil, "")
+	m.SetItems([]core.ActivityItem{a, b, c, d})
+	m.MoveDown()
+	m.MoveDown()
+
+	m.SetItems([]core.ActivityItem{a, b, d})
+	if it, _ := m.SelectedItem(); it.Key != "d" {
+		t.Errorf("selected = %q, want d, which took c's place", it.Key)
+	}
+
+	m.SetItems([]core.ActivityItem{a})
+	if it, _ := m.SelectedItem(); it.Key != "a" {
+		t.Errorf("selected = %q, want a, the only item left", it.Key)
+	}
+}
