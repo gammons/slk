@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/slack/edge"
 )
 
@@ -67,4 +68,25 @@ func isInternalTeamForSearch(router *workspaceRouter, wctx *WorkspaceContext, e 
 	}
 	internal := gridTeamIDs(router, wctx)
 	return func(teamID string) bool { return internal[teamID] }
+}
+
+// gridExternalUsers subtracts the grid's own people from a workspace's
+// external set. ExternalUsers marks anyone whose home team differs
+// from the workspace; on a grid that includes colleagues in every
+// other member workspace, and the picker would show them as guests.
+func gridExternalUsers(db *cache.DB, router *workspaceRouter, wctx *WorkspaceContext, external map[string]bool) map[string]bool {
+	if wctx.Client == nil || wctx.Client.EnterpriseID() == "" {
+		return external
+	}
+	internal := gridTeamIDs(router, wctx)
+	if len(internal) <= 1 {
+		return external
+	}
+	homes := db.UsersHomeTeams()
+	for id := range external {
+		if internal[homes[id]] {
+			delete(external, id)
+		}
+	}
+	return external
 }

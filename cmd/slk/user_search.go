@@ -30,7 +30,12 @@ func (wctx *WorkspaceContext) searchUsers(ctx context.Context, e *edge.Client, i
 		// No avatar preload: the picker draws none, and up to 30
 		// image fetches per search is traffic nobody asked for. A
 		// found user's avatar loads when a pane first draws them.
-		record = func(u edge.User) { r.recordEdgeUser(u, false) }
+		// The recorded external flag matches the rows below, so the
+		// cache and the picker's next seed agree with what the
+		// search just showed.
+		record = func(u edge.User) {
+			r.recordEdgeUserAs(u, false, u.TeamID != "" && !isInternalTeam(u.TeamID))
+		}
 	}
 	return searchUsersRemote(ctx, e, isInternalTeam, query, currentChannel, topUsers, record)
 }

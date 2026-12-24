@@ -1740,6 +1740,7 @@ func run() error {
 		// workspace being displayed, not the profile's first cache owner.
 		// Best-effort: nil on error (the picker shows no external flags).
 		external, _ := db.ExternalUsers(wctx.TeamID)
+		external = gridExternalUsers(db, router, wctx, external)
 		// Global, not per workspace: the cache's whole set plus this
 		// workspace's IM peers Slack flagged.
 		deactivated, deactivatedAsOf := deactivatedUsers(db)
@@ -2063,6 +2064,7 @@ func run() error {
 			// including profiles first cached by a different workspace.
 			// Best-effort: nil on error, until live resolution fills the flags.
 			external, _ := db.ExternalUsers(wctx.TeamID)
+			external = gridExternalUsers(db, router, wctx, external)
 			// Bootstrap revalidation has already refreshed the cache's
 			// deactivated flags by now.
 			deactivated, deactivatedAsOf := deactivatedUsers(db)
