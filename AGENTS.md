@@ -651,3 +651,15 @@ implementation plans to `docs/superpowers/plans/`.
 
 Before opening a PR: `go build ./...`, `go vet ./...`, `go test ./... -race`,
 `gofmt -l .` empty.
+
+For each fix or feature:
+
+- Start a fresh branch from updated `origin/main`; do not add unrelated work to
+  an existing PR branch.
+- Implement with tests and docs where needed, run the checks above (with
+  Matrix tags for `internal/matrix` work), and commit in digestible commits
+  with no `Co-authored-by` lines.
+- Push to your fork and open a separate PR.
+- After opening the PR, create an automation that watches it every 6 hours for
+  reviews, comments, CI results and mergeability; act only on new actionable
+  feedback, and delete the automation once the PR is merged or closed.
