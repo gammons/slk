@@ -42,6 +42,12 @@ type pendingLinkNav struct {
 	fromTodo     bool // invalidated with the to-do list's workspace scope
 }
 
+// openConversationInfo is one entry of App.openedConversations.
+type openConversationInfo struct {
+	name   string
+	chType string
+}
+
 // Only permalink loads carry this envelope; ordinary thread refreshes must
 // not inherit a pending target. nav also identifies superseded requests.
 type permalinkThreadResultMsg struct {
@@ -321,7 +327,14 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 	a.cancelAroundFetch()
 	name, chType, found := a.channels.Lookup(loc.ChannelID)
 	if !found {
-		return nil, false
+		// A conversation opened by ID from a permalink (a Grid-shared DM)
+		// is never in the workspace's list; what the App learned when it
+		// was selected still lets navigation reopen it.
+		known, seen := a.openedConversations[string(loc.ChannelID)]
+		if !seen || known.name == "" {
+			return nil, false
+		}
+		name, chType = known.name, known.chType
 	}
 	a.pendingLinkNav = &pendingLinkNav{Location: loc}
 	// A channel-only location (a channel mark) always reopens: the buffer
