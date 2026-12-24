@@ -59,6 +59,10 @@ type Backend struct {
 	// RecentEmojiPath persists the reaction picker's recently used list.
 	RecentEmojiPath string
 
+	// background is set while another account's workspace is on screen
+	// (SetBackground).
+	background atomic.Bool
+
 	sendMu sync.RWMutex
 	send   func(tea.Msg)
 
@@ -185,12 +189,35 @@ func (b *Backend) SetSender(send func(tea.Msg)) {
 }
 
 func (b *Backend) emit(msg tea.Msg) {
+	if b.background.Load() && !reachesBackground(msg) {
+		return
+	}
 	b.sendMu.RLock()
 	send := b.send
 	b.sendMu.RUnlock()
 	if send != nil && msg != nil {
 		send(msg)
 	}
+}
+
+// SetBackground puts the account in the background (on) while another
+// account's workspace is on screen, or brings it back (off). In the
+// background the TUI gets only the messages reachesBackground lets
+// through, the way an inactive Slack workspace sends only read-state
+// changes: the panes and sidebar show the other account, and the rows,
+// typing and connection state of this one would land in them. A switch
+// back to one of this account's workspaces reloads what it shows.
+// Desktop notifications go on either way.
+func (b *Backend) SetBackground(on bool) { b.background.Store(on) }
+
+// reachesBackground reports whether a backgrounded account still sends
+// msg: the rail (its own entries and unread dots) and invitation toasts.
+func reachesBackground(msg tea.Msg) bool {
+	switch msg.(type) {
+	case ui.WorkspacesChangedMsg, ui.ReadStateChangedMsg, ui.ToastMsg:
+		return true
+	}
+	return false
 }
 
 // HasRooms reports whether the database already holds rooms, i.e. this
@@ -583,7 +610,9 @@ func (b *Backend) notify(n jsoncmd.SyncNotification) {
 	active := b.activeRoom
 	room := b.rooms[n.Event.RoomID]
 	b.mu.Unlock()
-	if (!b.NotifyActiveRoom && n.Event.RoomID == active) || (!n.Highlight && b.muted(n.Event.RoomID)) {
+	// The room last opened is on screen only while this account is.
+	onScreen := n.Event.RoomID == active && !b.background.Load()
+	if (!b.NotifyActiveRoom && onScreen) || (!n.Highlight && b.muted(n.Event.RoomID)) {
 		return
 	}
 	title := b.displayName(n.Event.Sender)
