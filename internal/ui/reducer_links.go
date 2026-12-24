@@ -371,11 +371,11 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 		// A conversation opened by ID from a permalink (a Grid-shared DM)
 		// is never in the workspace's list; what the App learned when it
 		// was selected still lets navigation reopen it.
-		if known, seen := a.openedConversations[string(loc.ChannelID)]; seen && known.name != "" {
-			name, chType, found = known.name, known.chType, true
-		} else {
+		known, seen := a.openedConversations[string(loc.ChannelID)]
+		if !seen || known.name == "" {
 			return nil, false
 		}
+		name, chType = known.name, known.chType
 	}
 	a.pendingLinkNav = &pendingLinkNav{Location: loc}
 	// A channel-only location (a channel mark) always reopens: the buffer
