@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -100,6 +101,151 @@ func TestOpenLink_UnknownChannel_OpensBrowser(t *testing.T) {
 	drainCmd(cmd)
 	if *opened != url {
 		t.Errorf("browser opened %q, want %q", *opened, url)
+	}
+}
+
+// A DM permalink can name a conversation the sidebar and cache do not
+// know (a Grid-shared DM). Open it by ID rather than sending the user
+// to a browser that cannot show it.
+func TestOpenLink_UnknownDM_OpensByID(t *testing.T) {
+	app, opened := linkTestApp(t)
+	url := "https://myteam.slack.com/archives/D0FAKE12345/p1779284733270139"
+	_, cmd := app.Update(OpenLinkMsg{URL: url})
+	msgs := drainCmd(cmd)
+	var sel *ChannelSelectedMsg
+	for _, m := range msgs {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			sel = &cs
+		}
+	}
+	if sel == nil {
+		t.Fatalf("no ChannelSelectedMsg in %#v", msgs)
+	}
+	if sel.ID != "D0FAKE12345" || sel.Name != "D0FAKE12345" || sel.Type != "dm" || sel.TeamID != "T1" {
+		t.Errorf("ChannelSelectedMsg = %+v, want the ID as its fallback name", sel)
+	}
+	if *opened != "" {
+		t.Errorf("browser opened %q", *opened)
+	}
+}
+
+// A G ID can be a private channel, not only a group DM. The opener asks
+// the server for the kind instead of labelling every unknown G a DM.
+func TestOpenLink_UnknownGID_ResolvesPrivateChannel(t *testing.T) {
+	app, opened := linkTestApp(t)
+	app.setChannelInfoForTest(func(_ context.Context, _ ids.TeamID, channelID ids.ChannelID) (core.ChannelInfo, error) {
+		if channelID != "G0FAKEPRIV" {
+			return core.ChannelInfo{}, errors.New("not found")
+		}
+		return core.ChannelInfo{Type: "private"}, nil
+	})
+	url := "https://myteam.slack.com/archives/G0FAKEPRIV/p1779284733270139"
+	_, cmd := app.Update(OpenLinkMsg{URL: url})
+	msgs := drainCmd(cmd)
+	var sel *ChannelSelectedMsg
+	for _, m := range msgs {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			sel = &cs
+		}
+	}
+	if sel == nil {
+		t.Fatalf("no ChannelSelectedMsg in %#v", msgs)
+	}
+	if sel.ID != "G0FAKEPRIV" || sel.Type != "private" || sel.TeamID != "T1" {
+		t.Errorf("ChannelSelectedMsg = %+v, want the resolved private channel", sel)
+	}
+	if *opened != "" {
+		t.Errorf("browser opened %q", *opened)
+	}
+}
+
+// The conversation lookup for an unknown DM can answer after the user
+// opened something else. Its result must not drag them back.
+func TestOpenLink_StaleDMInfoDropped(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.setChannelInfoForTest(func(context.Context, ids.TeamID, ids.ChannelID) (core.ChannelInfo, error) {
+		return core.ChannelInfo{Type: "dm"}, nil
+	})
+	app.activeChannelID = "CURRENT"
+
+	_, cmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/D0FAKEAAAA/p1779284733270139"})
+	// A newer jump to another conversation starts before the lookup
+	// answers; its target must survive the stale answer's completion.
+	app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/D0FAKEBBBB/p1779284733270139"})
+
+	var stale *ChannelSelectedMsg
+	for _, m := range drainCmd(cmd) {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			stale = &cs
+		}
+	}
+	if stale == nil {
+		t.Fatal("the conversation lookup produced no selection")
+	}
+	app.Update(*stale)
+	if app.activeChannelID != "CURRENT" {
+		t.Fatalf("stale lookup switched to %q", app.activeChannelID)
+	}
+	if app.pendingLinkNav == nil || string(app.pendingLinkNav.ChannelID) != "D0FAKEBBBB" {
+		t.Fatalf("pendingLinkNav = %+v, want the newer target kept", app.pendingLinkNav)
+	}
+}
+
+// The conversation lookup for an unknown DM runs while the previous
+// channel may still load. That load clears the pending target; the
+// lookup result carries the target itself and must re-arm it.
+func TestOpenLink_DMTargetSurvivesInterveningLoad(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.setChannelInfoForTest(func(context.Context, ids.TeamID, ids.ChannelID) (core.ChannelInfo, error) {
+		return core.ChannelInfo{Type: "dm"}, nil
+	})
+	app.activeChannelID = "CURRENT"
+	app.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", Text: "current"}})
+
+	_, cmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/D0FAKE12345/p1779284733270139"})
+	// The channel on screen finishes loading while the lookup runs.
+	app.Update(MessagesLoadedMsg{
+		ChannelID: "CURRENT",
+		Messages:  []messages.MessageItem{{TS: "1.0"}},
+	})
+	if app.pendingLinkNav != nil {
+		t.Fatal("precondition: the old channel's load should have cleared the target")
+	}
+
+	// The lookup answers, and its target is installed again.
+	for _, m := range drainCmd(cmd) {
+		app.Update(m)
+	}
+	if app.pendingLinkNav == nil ||
+		string(app.pendingLinkNav.ChannelID) != "D0FAKE12345" ||
+		string(app.pendingLinkNav.MessageTS) != "1779284733.270139" {
+		t.Fatalf("pendingLinkNav = %+v, want the DM target re-armed", app.pendingLinkNav)
+	}
+
+	app.Update(MessagesLoadedMsg{
+		ChannelID: "D0FAKE12345",
+		Messages:  []messages.MessageItem{{TS: "1779284733.270139", Text: "linked"}},
+	})
+	sel, ok := app.messagepane.SelectedMessage()
+	if !ok || sel.TS != "1779284733.270139" {
+		t.Fatalf("selected = %+v, want the linked DM message", sel)
+	}
+}
+
+// An upload only forbids in-app navigation, not opening a plain web
+// link in the browser.
+func TestOpenLink_BrowserLinkDuringUploadOpens(t *testing.T) {
+	app, opened := linkTestApp(t)
+	app.compose.SetUploading(true)
+	defer app.compose.SetUploading(false)
+
+	url := "https://example.com/page"
+	app.Update(OpenLinkMsg{URL: url})
+	if *opened != url {
+		t.Fatalf("browser opened %q, want %q", *opened, url)
+	}
+	if got := statusbarText(app); strings.Contains(got, "Upload in progress") {
+		t.Errorf("status bar = %q, want no upload toast for a browser link", got)
 	}
 }
 

@@ -107,6 +107,12 @@ func (a *App) setChannelLookupFuncForTest(fn core.ChannelLookupFunc) {
 	setChannelFuncsForTest(a, fns)
 }
 
+func (a *App) setChannelInfoForTest(fn func(ctx context.Context, teamID ids.TeamID, channelID ids.ChannelID) (core.ChannelInfo, error)) {
+	fns := channelFuncsForTest(a)
+	fns.Info = fn
+	setChannelFuncsForTest(a, fns)
+}
+
 func (a *App) setChannelVisitRecorderForTest(fn core.ChannelVisitRecorder) {
 	fns := channelFuncsForTest(a)
 	fns.RecordVisit = fn

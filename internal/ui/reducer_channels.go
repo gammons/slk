@@ -70,9 +70,32 @@ import (
 var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	switch m := msg.(type) {
 	case ChannelSelectedMsg:
+		// A server lookup answers a link jump long after it started. A
+		// newer jump may have replaced it: drop the whole selection
+		// before any completion hook can clear the newer target.
+		if m.LinkSeq != 0 && m.LinkSeq != a.linkSeq {
+			debuglog.General("channel-selected: dropping stale link selection %s seq=%d current=%d", m.ID, m.LinkSeq, a.linkSeq)
+			return nil, true
+		}
 		if m.TeamID != "" && m.TeamID != a.activeTeamID {
 			// Queued in a workspace the user has since left.
 			return nil, true
+		}
+		if m.LinkSeq != 0 && (m.LinkMessageTS != "" || m.LinkThreadTS != "") {
+			// The lookup result carries its target: an unrelated
+			// channel load may have cleared the pending navigation
+			// while the server was asked, so install it again (current
+			// LinkSeq checked above).
+			team := m.TeamID
+			if team == "" {
+				team = a.activeTeamID
+			}
+			a.pendingLinkNav = &pendingLinkNav{Location: Location{
+				TeamID:    ids.TeamID(team),
+				ChannelID: ids.ChannelID(m.ID),
+				MessageTS: ids.MessageTS(m.LinkMessageTS),
+				ThreadTS:  ids.ThreadTS(m.LinkThreadTS),
+			}}
 		}
 		// A channel selection is a new position: an around-fetch still
 		// running for the channel left behind must not later open its
