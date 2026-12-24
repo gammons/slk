@@ -716,6 +716,19 @@ type App struct {
 	// walks) records its target here via applyLocation.
 	pendingLinkNav *pendingLinkNav
 
+	// linkSeq numbers in-app link jumps. A jump's delayed result (a
+	// join, a server lookup) carries the number it was started with; a
+	// result whose number is no longer current belongs to a jump the
+	// user has since replaced, so it may still update the sidebar but
+	// is dropped instead of overriding the newer destination.
+	linkSeq uint64
+
+	// joiningChannel is the channel an archive-link join is bringing in.
+	// Until that join answers, a load for another channel must not cancel
+	// the pending navigation that selects the linked message once the
+	// joined channel arrives. Empty when no link join is in flight.
+	joiningChannel string
+
 	// permalinkAroundChannel and permalinkAroundTS identify the
 	// FetchAround one jump started. If that fetch finds no target, the
 	// cached row may name a thread parent, and the jump opens that
@@ -2070,8 +2083,14 @@ func (a *App) linkOpensInApp(rawURL string) bool {
 	if !ok || !a.permalinkBelongsToActiveWorkspace(pl) {
 		return false
 	}
-	_, _, found := a.channels.Lookup(pl.ChannelID)
-	return found
+	if _, _, found := a.channels.Lookup(pl.ChannelID); found {
+		return true
+	}
+	// routeLink joins an unknown public channel the link names, so the
+	// picker must badge it in-app too. An unknown DM is not this path's
+	// business; it opens in the browser.
+	id := string(pl.ChannelID)
+	return id != "" && id[0] == 'C'
 }
 
 func (a *App) saveThreadToFile() tea.Cmd {
@@ -2689,8 +2708,12 @@ func (a *App) openThreadPanel(parent messages.MessageItem, channelID, threadTS s
 	}
 	// A user-requested thread open supersedes an around-fetch still in
 	// flight: its late result must not reopen the old thread over this
-	// one and take focus away.
+	// one and take focus away. It also supersedes an archive-link join
+	// still bringing in a channel, whose result must not replace this
+	// thread once it lands.
 	a.cancelAroundFetch()
+	a.linkSeq++
+	a.joiningChannel = ""
 	a.cancelEdit()
 	a.threadVisible = true
 	a.statusbar.SetInThread(true)
