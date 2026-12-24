@@ -54,16 +54,15 @@ var reducePaneResize reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, false
 		}
 		a.resize = paneResize{}
-		w := a.drawnThreadWidth()
-		if r.pane == PanelThread && w == r.from {
+		if r.pane == PanelThread && a.threadWidth == r.from {
 			a.threadWidth = r.chosen // dragged back: nothing was chosen
 		}
 		if a.settings == nil {
 			return nil, true
 		}
 		if r.pane == PanelThread {
-			if w != 0 && w != r.from {
-				a.settings.SaveThreadWidth(a.activeTeamID, w)
+			if a.threadWidth != r.chosen {
+				a.settings.SaveThreadWidth(a.activeTeamID, a.threadWidth)
 			}
 		} else if a.sidebar.Width() != r.from {
 			a.settings.SaveSidebarWidth(a.activeTeamID, a.sidebar.Width())

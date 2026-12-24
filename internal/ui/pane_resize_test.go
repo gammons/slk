@@ -359,3 +359,31 @@ func TestPaneResize_SwitchEndsTheDrag(t *testing.T) {
 		t.Errorf("width %d, saved %v after the switch, want 60 and nothing saved", a.threadWidth, saved)
 	}
 }
+
+// TestThreadResize_FullscreenDuringADrag: going full screen before the
+// release changes the drawn width, which nobody chose.
+func TestThreadResize_FullscreenDuringADrag(t *testing.T) {
+	for _, moved := range []int{0, 7} {
+		a := newThreadResizeApp(t, true)
+		a.focusedPanel = PanelThread
+		var saved, want []int
+		wireThreadWidthSaver(a, func(w int) { saved = append(saved, w) })
+		border, before := a.layout.MsgEnd(), a.computeFrame().ThreadWidth
+		if moved != 0 {
+			want = []int{before - moved}
+		}
+		a.Update(tea.MouseClickMsg{X: border, Y: 5, Button: tea.MouseLeft})
+		if moved != 0 {
+			a.Update(tea.MouseMotionMsg{X: border + moved, Y: 5, Button: tea.MouseLeft})
+		}
+		press(a, 'f')
+		if !a.fullscreen {
+			t.Fatal("precondition: f did not go full screen")
+		}
+		_ = a.View()
+		a.Update(tea.MouseReleaseMsg{X: border + moved, Y: 5, Button: tea.MouseLeft})
+		if !slices.Equal(saved, want) {
+			t.Errorf("moved %d columns: saved %v, want %v", moved, saved, want)
+		}
+	}
+}

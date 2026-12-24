@@ -43,14 +43,7 @@ func saveWorkspaceWidth(configPath, tomlKey, teamID, teamName, widthKey string, 
 	}
 
 	if sectionStart >= 0 {
-		end := len(lines)
-		for j := sectionStart + 1; j < len(lines); j++ {
-			t := strings.TrimSpace(lines[j])
-			if t == "" || strings.HasPrefix(t, "[") {
-				end = j
-				break
-			}
-		}
+		end := tableEnd(lines, sectionStart)
 		updated := false
 		for j := sectionStart + 1; j < end; j++ {
 			t := strings.TrimSpace(lines[j])
