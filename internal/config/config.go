@@ -296,6 +296,9 @@ type Sidebar struct {
 	// ShowUnreadInCollapsed keeps a collapsed section's unread channels
 	// (and the open channel) visible under its header. Default off.
 	ShowUnreadInCollapsed bool `toml:"show_unread_in_collapsed"`
+	// CatchUp shows a "Catch up" row while there are unread
+	// conversations, like Slack's mobile app. Default off.
+	CatchUp bool `toml:"catch_up"`
 	// EnterKeepsFocus leaves focus where it is when Enter opens a
 	// conversation, the Threads or Activity row, or (in the workspace
 	// rail) a workspace, so j/k and Enter can skim them; l moves on.

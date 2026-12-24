@@ -61,6 +61,16 @@ func (b *Backend) pushRules() *pushrules.PushRuleset {
 	return b.cli.PushRules.Load()
 }
 
+// EnableNotifications clears Matrix's master push rule, which mutes
+// every room when enabled. It is best effort: a homeserver that refuses
+// the write still lets the rest of the engine start.
+func (b *Backend) EnableNotifications(ctx context.Context) {
+	if b.cli == nil || b.cli.Client == nil {
+		return
+	}
+	_ = b.cli.Client.SetPushRuleEnabled(ctx, "global", pushrules.OverrideRule, ".m.rule.master", false)
+}
+
 // pushRuleMuted reports whether rs mutes roomID: an enabled room rule,
 // or an override rule on the room ID alone, that does not notify.
 func pushRuleMuted(rs *pushrules.PushRuleset, roomID id.RoomID) bool {

@@ -14,6 +14,7 @@ import (
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/ui/wintree"
 )
 
 func linkTestApp(t *testing.T) (*App, *string) {
@@ -723,6 +724,266 @@ func TestCompletePendingNav_OffBufferTriggersFetchAround(t *testing.T) {
 	}
 	if app.pendingLinkNav != nil {
 		t.Fatal("pendingLinkNav not cleared")
+	}
+}
+
+// A permalink can name a thread reply without ?thread_ts=, but channel
+// history never contains replies. The cached thread parent opens the
+// thread instead of reporting the message missing.
+func TestMessagesAroundLoaded_LinkJumpToReplyOpensThread(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.activeChannelID = "C0FAKE12345"
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "1795758938.692249"
+	_, cmd := app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "1795758938.692249",
+		ThreadTS:  "1795720872.104439",
+		Messages:  []messages.MessageItem{{TS: "1795758877.710699", Text: "adjacent"}},
+	})
+	drainCmd(cmd)
+	if !app.threadVisible || app.threadPanel.ThreadTS() != "1795720872.104439" {
+		t.Fatalf("threadVisible=%v threadTS=%q, want the reply's thread open",
+			app.threadVisible, app.threadPanel.ThreadTS())
+	}
+	if app.permalinkAroundChannel != "" || app.permalinkAroundTS != "" {
+		t.Errorf("permalinkAround marker = %q/%q, want cleared", app.permalinkAroundChannel, app.permalinkAroundTS)
+	}
+}
+
+// A `/` jump is not a permalink jump. While a permalink fetch is
+// pending it must still replace that pending marker, or its result is
+// dropped as a replaced permalink fetch and the match never opens.
+func TestMessagesAroundLoaded_SearchJumpAfterPermalinkApplies(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.activeChannelID = "C0FAKE12345"
+	app.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", Text: "old"}})
+	app.search = &activeSearch{query: "needle", matches: []string{"9.0"}, idx: 0}
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "5.0"
+	setChannelFetchAroundForTest(app, func(ids.ChannelID, ids.MessageTS) core.Msg { return nil })
+
+	if cmd := app.jumpToCurrentMatch(); cmd != nil {
+		_ = cmd()
+	}
+	if app.permalinkAroundChannel != "" || app.permalinkAroundTS != "" {
+		t.Fatalf("search jump left the permalink marker %q/%q", app.permalinkAroundChannel, app.permalinkAroundTS)
+	}
+
+	app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "9.0",
+		Messages:  []messages.MessageItem{{TS: "9.0", Text: "match"}},
+	})
+	sel, ok := app.messagepane.SelectedMessage()
+	if !ok || sel.TS != "9.0" {
+		t.Fatalf("selected = %+v, want the search match", sel)
+	}
+}
+
+// While a newer jump is still resolving it has no around-fetch marker
+// yet; a late result for the jump it replaced must not touch the pane.
+func TestMessagesAroundLoaded_StaleFetchWhileJumpPendingDropped(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.activeChannelID = "C0FAKE12345"
+	app.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", Text: "kept"}})
+	app.pendingLinkNav = &pendingLinkNav{Location: Location{
+		ChannelID: "C0FAKE12345",
+		MessageTS: "1795759999.000000",
+	}}
+
+	_, cmd := app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "1795758938.692249",
+		ThreadTS:  "1795720872.104439",
+		Messages:  []messages.MessageItem{{TS: "1795758877.710699", Text: "jump A window"}},
+	})
+	drainCmd(cmd)
+
+	if app.threadVisible {
+		t.Fatalf("a replaced jump opened thread %q", app.threadPanel.ThreadTS())
+	}
+	sel, _ := app.messagepane.SelectedMessage()
+	if sel.Text != "kept" {
+		t.Fatalf("a replaced jump's result replaced the pane buffer with %q", sel.Text)
+	}
+	if app.pendingLinkNav == nil || string(app.pendingLinkNav.MessageTS) != "1795759999.000000" {
+		t.Fatalf("pendingLinkNav = %+v, want the newer target kept", app.pendingLinkNav)
+	}
+}
+
+// A `/` jump to an already-loaded match must cancel a cached-reply
+// permalink fetch still in flight: its late result must not open the
+// old reply's thread or move the selection.
+func TestSearchJumpCancelsPendingReplyFetch(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.activeChannelID = "C0FAKE12345"
+	app.messagepane.SetMessages([]messages.MessageItem{
+		{TS: "9.0", Text: "match"},
+		{TS: "1.0", Text: "old"},
+	})
+	app.search = &activeSearch{query: "needle", matches: []string{"9.0"}, idx: 0}
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "5.0"
+	app.aroundSeq = 7
+
+	if cmd := app.jumpToCurrentMatch(); cmd != nil {
+		t.Fatal("an already-loaded match returned a fetch command")
+	}
+
+	// The old reply fetch answers late with its original sequence.
+	app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "5.0",
+		ThreadTS:  "4.0",
+		Seq:       7,
+		Messages:  []messages.MessageItem{{TS: "1.0", Text: "old"}},
+	})
+	if app.threadVisible {
+		t.Fatalf("cancelled reply fetch opened thread %q", app.threadPanel.ThreadTS())
+	}
+	sel, _ := app.messagepane.SelectedMessage()
+	if sel.TS != "9.0" {
+		t.Fatalf("selected = %q, want the search match", sel.TS)
+	}
+}
+
+// Opening another thread while a reply permalink's around-fetch runs
+// cancels that fetch: its late result must not replace the newer thread.
+func TestThreadOpenCancelsPendingReplyFetch(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.activeChannelID = "C0FAKE12345"
+	app.setThreadFetcherForTest(func(ids.ChannelID, ids.ThreadTS) core.Msg { return nil })
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "5.0"
+	app.aroundSeq = 7
+
+	app.openThreadPanel(messages.MessageItem{TS: "2.0", ThreadTS: "2.0", ReplyCount: 1, Text: "newer"}, "C0FAKE12345", "2.0")
+	if got := app.threadPanel.ThreadTS(); got != "2.0" {
+		t.Fatalf("thread TS = %q, want the user-opened thread 2.0", got)
+	}
+
+	// The old reply fetch answers with its original sequence.
+	app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "5.0",
+		ThreadTS:  "4.0",
+		Seq:       7,
+		Messages:  []messages.MessageItem{{TS: "1.0", Text: "old"}},
+	})
+	if got := app.threadPanel.ThreadTS(); got != "2.0" {
+		t.Fatalf("cancelled reply fetch replaced the newer thread with %q", got)
+	}
+}
+
+// Leaving and returning to the channel while a reply permalink fetch
+// runs cancels that fetch: its late result must not open the old reply
+// and take focus from the user's new position.
+func TestChannelSelectionCancelsPendingReplyFetch(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.activeChannelID = "C0FAKE12345"
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "5.0"
+	app.aroundSeq = 7
+
+	app.Update(ChannelSelectedMsg{ID: "C2", Name: "other", Type: "channel", TeamID: "T1"})
+	app.Update(ChannelSelectedMsg{ID: "C0FAKE12345", Name: "general", Type: "channel", TeamID: "T1"})
+
+	app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "5.0",
+		ThreadTS:  "4.0",
+		Seq:       7,
+		Messages:  []messages.MessageItem{{TS: "1.0", Text: "old"}},
+	})
+	if app.threadVisible {
+		t.Fatalf("an old jump opened thread %q after the user changed channels", app.threadPanel.ThreadTS())
+	}
+}
+
+// Focusing another split window, even one showing the same channel,
+// swaps the pane an in-flight reply fetch would write. The late result
+// must not open the old reply's thread over the newly focused window.
+func TestFocusWindowCancelsPendingReplyFetch(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.width, app.height = 200, 50
+	app.Update(ChannelSelectedMsg{ID: "C0FAKE12345", Name: "general", Type: "channel", TeamID: "T1"})
+	first := app.focusedWin
+	if cmd := app.splitWindow(wintree.SplitSideBySide); cmd != nil {
+		t.Fatal("split failed")
+	}
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "5.0"
+	app.aroundSeq = 7
+
+	app.focusWindow(first)
+
+	app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "5.0",
+		ThreadTS:  "4.0",
+		Seq:       7,
+		Messages:  []messages.MessageItem{{TS: "1.0", Text: "old"}},
+	})
+	if app.threadVisible {
+		t.Fatalf("an old jump opened thread %q after the user focused another window", app.threadPanel.ThreadTS())
+	}
+}
+
+// Splitting focuses a new pane on the same channel. A reply fetch still
+// in flight must not open its thread in that new pane.
+func TestSplitWindowCancelsPendingReplyFetch(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.width, app.height = 200, 50
+	app.Update(ChannelSelectedMsg{ID: "C0FAKE12345", Name: "general", Type: "channel", TeamID: "T1"})
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "5.0"
+	app.aroundSeq = 7
+
+	if cmd := app.splitWindow(wintree.SplitSideBySide); cmd != nil {
+		t.Fatal("split failed")
+	}
+
+	app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "5.0",
+		ThreadTS:  "4.0",
+		Seq:       7,
+		Messages:  []messages.MessageItem{{TS: "1.0", Text: "old"}},
+	})
+	if app.threadVisible {
+		t.Fatalf("an old jump opened thread %q in the new window", app.threadPanel.ThreadTS())
+	}
+}
+
+// Two reply jumps in one channel: a late result for the first must not
+// replace the second's window or open the first target's thread.
+func TestMessagesAroundLoaded_ReplacedJumpDropped(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.activeChannelID = "C0FAKE12345"
+	app.messagepane.SetMessages([]messages.MessageItem{{TS: "1779284700.000100", Text: "kept"}})
+	// The newer jump is the one waiting.
+	app.permalinkAroundChannel = "C0FAKE12345"
+	app.permalinkAroundTS = "1795759999.000000"
+
+	// The replaced jump's result arrives late.
+	_, cmd := app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C0FAKE12345",
+		TargetTS:  "1795758938.692249",
+		ThreadTS:  "1795720872.104439",
+		Messages:  []messages.MessageItem{{TS: "1795758877.710699", Text: "jump A window"}},
+	})
+	drainCmd(cmd)
+
+	if app.threadVisible {
+		t.Fatalf("late result for a replaced jump opened thread %q", app.threadPanel.ThreadTS())
+	}
+	sel, _ := app.messagepane.SelectedMessage()
+	if sel.Text != "kept" {
+		t.Fatalf("replaced jump replaced the pane buffer with %q", sel.Text)
+	}
+	if app.permalinkAroundChannel != "C0FAKE12345" || app.permalinkAroundTS != "1795759999.000000" {
+		t.Fatalf("pending jump = %q/%q, want the newer target", app.permalinkAroundChannel, app.permalinkAroundTS)
 	}
 }
 

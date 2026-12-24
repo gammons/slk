@@ -21,6 +21,7 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 	emojiutil "github.com/gammons/slk/internal/emoji"
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/searchresults"
@@ -123,7 +124,18 @@ type (
 		ChannelID string
 		TargetTS  string
 		Messages  []messages.MessageItem // ascending by TS, like MessagesLoadedMsg
-		Err       error
+		// ThreadTS is the target's thread parent when the cache knows
+		// the target is a reply. Channel history never contains a
+		// reply, so a permalink that names one without ?thread_ts=
+		// opens the thread instead of reporting the message missing.
+		ThreadTS string
+		// Seq numbers the jump that requested this around-fetch. Zero
+		// means an untracked result (a test fixture or another caller)
+		// and is always applied; a non-zero stale number means a newer
+		// jump cancelled the fetch, and the result is dropped instead of
+		// swapping the pane or opening the old thread.
+		Seq uint64
+		Err error
 	}
 	// ChannelSearchResultsMsg delivers in-channel FTS results for the `/`
 	// search. TSes are match timestamps newest-first; Terms are the folded
@@ -269,6 +281,9 @@ type (
 	ActivityListLoadedMsg struct {
 		TeamID string
 		Items  []core.ActivityItem
+		// request numbers the list requests in the order they were made
+		// (App.fetchActivity).
+		request int
 	}
 	// ActivitySelectedMsg is dispatched when the user presses Enter on
 	// (or clicks) an Activity row. The App opens the underlying thread
@@ -361,6 +376,14 @@ type (
 		TeamID string
 		Total  int
 	}
+	// ActivityClearedMsg reports the result of asking Slack to clear
+	// Item, which the list has already dropped.
+	ActivityClearedMsg struct {
+		TeamID string
+		Item   core.ActivityItem
+		Err    error
+	}
+
 	// ActivityReadSetMsg reports the result of asking Slack to mark one
 	// Activity item read (Read=true) or unread. The App changed the
 	// item before asking; a non-nil Err makes it undo that change.
@@ -712,6 +735,14 @@ type (
 		Gen    uint64
 		Items  []core.ChannelFinderItem
 	}
+	// RemoteUsersFoundMsg is RemoteChannelsFoundMsg for the
+	// new-message picker's people search.
+	RemoteUsersFoundMsg struct {
+		TeamID string
+		Query  string
+		Gen    uint64
+		Users  []core.UserMatch
+	}
 	SpinnerTickMsg    struct{}
 	LoadingTimeoutMsg struct{}
 	UserTypingMsg     struct {
@@ -979,6 +1010,17 @@ type ThreadMarkedLocalMsg struct {
 	Err       error
 }
 
+// ThreadFollowSetMsg reports the outcome of following (Follow) or
+// unfollowing a thread. Err is nil when Slack accepted it, in which case
+// thread_subscriptions already agrees.
+type ThreadFollowSetMsg struct {
+	TeamID    string
+	ChannelID ids.ChannelID
+	ThreadTS  ids.ThreadTS
+	Follow    bool
+	Err       error
+}
+
 // WSMessageDeletedMsg is dispatched by the RTM event handler when a
 // message_deleted event arrives. App.Update handles it by removing the
 // message from both panes and the cache.
@@ -1142,6 +1184,13 @@ type ChannelMessagingCapabilityMsg struct {
 // four-second typing session, and a per-keystroke finder would emit a
 // request pattern no human hand produces.
 type channelSearchDebounceMsg struct {
+	query string
+	gen   uint64
+}
+
+// userSearchDebounceMsg is channelSearchDebounceMsg for the
+// new-message picker (App.scheduleUserSearch).
+type userSearchDebounceMsg struct {
 	query string
 	gen   uint64
 }

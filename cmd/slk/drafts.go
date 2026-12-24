@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/gammons/slk/internal/debuglog"
 	"github.com/gammons/slk/internal/export"
 	slackclient "github.com/gammons/slk/internal/slack"
+	"github.com/gammons/slk/internal/slack/mrkdwn"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/messages/blockkit"
 )
@@ -37,6 +39,18 @@ type draftEntry struct {
 	handsOff bool
 }
 
+// draftWriteEvidence survives reloads, which can replace the index with a
+// different device's draft. Only saves, not listings, grant this ownership.
+type draftWriteEvidence struct {
+	confirmed draftEntry
+	uncertain *draftWriteAttempt
+}
+
+type draftWriteAttempt struct {
+	id, clientMsgID, text string
+	edited                time.Time
+}
+
 // draftEngine is one workspace's side of draft sync: which attached
 // draft each conversation has, whether to create or update it, and one
 // Slack call at a time per conversation, so saves and the send that
@@ -46,8 +60,9 @@ type draftEngine struct {
 	teamID string
 	now    func() time.Time
 
-	mu    sync.Mutex
-	index map[draftDest]draftEntry
+	mu     sync.Mutex
+	index  map[draftDest]draftEntry
+	writes map[draftDest]draftWriteEvidence
 	// locks: a 1-slot semaphore per conversation, so lock can give up on
 	// a cancelled/expired ctx instead of blocking on a plain Mutex.Lock.
 	locks map[draftDest]chan struct{}
@@ -82,6 +97,7 @@ func newDraftEngine(api draftAPI, teamID string) *draftEngine {
 	return &draftEngine{
 		api: api, teamID: teamID, now: time.Now,
 		index:    map[draftDest]draftEntry{},
+		writes:   map[draftDest]draftWriteEvidence{},
 		locks:    map[draftDest]chan struct{}{},
 		busy:     map[draftDest]int{},
 		touched:  map[draftDest]uint64{},
@@ -131,7 +147,9 @@ func (e *draftEngine) entry(dest draftDest) (draftEntry, bool) {
 func (e *draftEngine) put(dest draftDest, d slackclient.Draft) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.index[dest] = draftEntry{id: d.ID, lastUpdatedTS: d.LastUpdatedTS, handsOff: !d.Writable()}
+	ent := draftEntry{id: d.ID, lastUpdatedTS: d.LastUpdatedTS, handsOff: !d.Writable()}
+	e.index[dest] = ent
+	e.writes[dest] = draftWriteEvidence{confirmed: ent}
 	e.seq++
 	e.touched[dest] = e.seq
 }
@@ -140,6 +158,7 @@ func (e *draftEngine) drop(dest draftDest) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	delete(e.index, dest)
+	delete(e.writes, dest)
 	e.seq++
 	e.touched[dest] = e.seq
 }
@@ -153,6 +172,7 @@ func (e *draftEngine) dropIfMatches(dest draftDest, id string) {
 	defer e.mu.Unlock()
 	if cur, ok := e.index[dest]; ok && cur.id == id {
 		delete(e.index, dest)
+		delete(e.writes, dest)
 		e.seq++
 		e.touched[dest] = e.seq
 	}
@@ -283,6 +303,7 @@ func (e *draftEngine) create(ctx context.Context, dest draftDest, w slackclient.
 		e.put(dest, d)
 		return core.DraftSaveResult{Draft: coreDraft(e.teamID, d)}, nil
 	}
+	e.rememberUnconfirmed(dest, draftWriteAttempt{clientMsgID: d.ClientMsgID, text: w.Text}, err)
 	if slackclient.DraftRejectionCode(err) != "attached_draft_exists" {
 		return core.DraftSaveResult{}, err
 	}
@@ -318,6 +339,7 @@ func (e *draftEngine) update(ctx context.Context, dest draftDest, id string, w s
 	switch slackclient.DraftRejectionCode(err) {
 	case "":
 		if err != nil {
+			e.rememberUnconfirmed(dest, draftWriteAttempt{id: id, text: w.Text, edited: w.Edited}, err)
 			return core.DraftSaveResult{}, err
 		}
 	case "draft_not_found", "draft_already_deleted", "draft_already_sent":
@@ -365,6 +387,95 @@ func (e *draftEngine) Discard(ctx context.Context, dest draftDest) error {
 	}
 	e.drop(dest)
 	return nil
+}
+
+// rememberUnconfirmed tracks a write whose response did not establish its
+// outcome. A Slack refusal is definitive and does not change the evidence.
+func (e *draftEngine) rememberUnconfirmed(dest draftDest, attempt draftWriteAttempt, err error) {
+	if slackclient.DraftRejectionCode(err) != "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	ev := e.writes[dest]
+	ev.uncertain = &attempt
+	e.writes[dest] = ev
+}
+
+func (a *draftWriteAttempt) matches(d slackclient.Draft, text string) bool {
+	if a == nil {
+		return false
+	}
+	updated, ok := export.TimeFromTS(d.LastUpdatedTS)
+	if !ok {
+		return false
+	}
+	if a.id == "" {
+		// Slack echoes the create's unique client_msg_id in drafts.list.
+		// Match that, not a local clock window or another client's text.
+		// Later edits keep the same client_msg_id, so check the revision too.
+		if a.clientMsgID == "" || d.ClientMsgID != a.clientMsgID || d.DateCreated != updated.Unix() || d.ClientLastUpdatedTS != "" {
+			return false
+		}
+	} else {
+		// Updated drafts keep the original client_msg_id. The update
+		// capture echoes the edit's Unix milliseconds as "<ms>.000000".
+		// If no such evidence is available, don't delete this revision.
+		if d.ID != a.id || d.ClientLastUpdatedTS != strconv.FormatInt(a.edited.UnixMilli(), 10)+".000000" {
+			return false
+		}
+	}
+	block := mrkdwn.Convert(a.text)
+	return block != nil && text == messages.EditSource(messages.MessageItem{
+		Blocks: blockkit.Parse(slack.Blocks{BlockSet: []slack.Block{block}}),
+	})
+}
+
+// CleanScheduledDraft reconciles only the attached autosave for a cleared
+// schedule. A normal list may have skipped indexing it while a save held
+// this lock, and the index alone cannot distinguish a newer remote revision.
+func (e *draftEngine) CleanScheduledDraft(ctx context.Context, dest draftDest, cleanup core.DraftCleanup) (core.Draft, error) {
+	unlock, err := e.lock(ctx, dest)
+	if err != nil {
+		return core.Draft{}, err
+	}
+	defer unlock()
+	if cleanup.Current != nil && !cleanup.Current() {
+		return core.Draft{}, core.ErrDraftStale
+	}
+	rows, err := e.reload(ctx, &dest)
+	if err != nil {
+		return core.Draft{}, err
+	}
+	e.mu.Lock()
+	ev := e.writes[dest]
+	e.mu.Unlock()
+	var remaining core.Draft
+	for _, row := range rows {
+		if !row.Writable() || row.ID == "" || row.ID == cleanup.ScheduledID || row.IsDeleted || row.IsSent || destOf(row) != dest {
+			continue
+		}
+		confirmed := row.LastUpdatedTS != "" && row.ID == ev.confirmed.id && row.LastUpdatedTS == ev.confirmed.lastUpdatedTS
+		observed := row.LastUpdatedTS != "" && row.ID == cleanup.ObservedID && row.LastUpdatedTS == cleanup.ObservedRevision
+		if !confirmed && !observed {
+			dr := coreDraft(e.teamID, row)
+			if !ev.uncertain.matches(row, dr.Text) {
+				remaining = dr
+				break
+			}
+		}
+		err := e.api.DeleteDraft(ctx, row.ID)
+		code := slackclient.DraftRejectionCode(err)
+		if err != nil && !draftGoneCodes[code] {
+			return core.Draft{}, err
+		}
+		e.dropIfMatches(dest, row.ID)
+		break
+	}
+	e.mu.Lock()
+	delete(e.writes, dest)
+	e.mu.Unlock()
+	return remaining, nil
 }
 
 // Delete deletes one draft by id, any kind (the Drafts list).
@@ -526,6 +637,33 @@ func draftService(router *workspaceRouter) core.DraftService {
 			defer cancel()
 			return e.Delete(ctx, id)
 		},
+		Schedule: func(k core.DraftKey, text string, at time.Time, broadcast bool) (core.Draft, error) {
+			w := router.ByID(k.TeamID)
+			if w == nil || w.Client == nil {
+				return core.Draft{}, fmt.Errorf("drafts: workspace %q is unavailable", k.TeamID)
+			}
+			ctx, cancel := call()
+			defer cancel()
+			d, err := w.Client.ScheduleDraft(ctx, slackclient.DraftWrite{
+				ChannelID: k.ChannelID, ThreadTS: k.ThreadTS, Text: text,
+			}, at, broadcast)
+			if code := slackclient.DraftRejectionCode(err); code != "" {
+				return core.Draft{}, &core.DraftScheduleRefusedError{Code: code}
+			}
+			if err != nil {
+				return core.Draft{}, err
+			}
+			return coreDraft(k.TeamID, d), nil
+		},
+		CleanScheduledDraft: func(k core.DraftKey, cleanup core.DraftCleanup) (core.Draft, error) {
+			e, err := engine(k.TeamID)
+			if err != nil {
+				return core.Draft{}, err
+			}
+			ctx, cancel := call()
+			defer cancel()
+			return e.CleanScheduledDraft(ctx, draftDest{k.ChannelID, k.ThreadTS}, cleanup)
+		},
 	})
 }
 
@@ -539,9 +677,12 @@ func flushDrafts(ctx context.Context, router *workspaceRouter, changes []core.Dr
 		}
 		dest := draftDest{c.Key.ChannelID, c.Key.ThreadTS}
 		var err error
-		if c.Text == "" {
+		switch {
+		case c.Cleanup != nil:
+			_, err = w.Drafts.CleanScheduledDraft(ctx, dest, *c.Cleanup)
+		case c.Text == "":
 			err = w.Drafts.Discard(ctx, dest)
-		} else {
+		default:
 			_, err = w.Drafts.Save(ctx, dest, c.Text, c.Edited, nil)
 		}
 		if err != nil {
@@ -557,6 +698,7 @@ func coreDraft(teamID string, d slackclient.Draft) core.Draft {
 		ID:        d.ID,
 		Key:       core.DraftKey{TeamID: teamID},
 		Text:      messages.EditSource(messages.MessageItem{Blocks: blockkit.Parse(d.Blocks)}),
+		Revision:  d.LastUpdatedTS,
 		FileCount: len(d.FileIDs),
 		Saved:     d.IsFromComposer,
 	}

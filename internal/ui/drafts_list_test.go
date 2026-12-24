@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/ui/messages"
 )
 
 func listDrafts() []core.Draft {
@@ -50,6 +51,27 @@ func TestCmdDrafts_OpensAndReloads(t *testing.T) {
 		if !strings.Contains(v, want) {
 			t.Errorf("list lacks %q", want)
 		}
+	}
+}
+
+func TestCmdDrafts_ScheduledMarkersFollowTimestampLayout(t *testing.T) {
+	t.Cleanup(func() { messages.SetDateTokenTimeLayout("3:04 PM") })
+	for _, tt := range []struct{ layout, want string }{
+		{"15:04", "scheduled Dec 1 17:26"},
+		{"3:04:05 PM", "scheduled Dec 1 5:26:07 PM"},
+	} {
+		t.Run(tt.layout, func(t *testing.T) {
+			messages.SetDateTokenTimeLayout(tt.layout)
+			a, _, _ := draftSyncApp(t, nil)
+			drafts := listDrafts()
+			drafts[1].Scheduled = time.Date(2027, 12, 1, 17, 26, 7, 0, time.Local)
+			a.drafts.rows["T1"] = drafts
+			executeCommand(a, "drafts")
+			view := ansi.Strip(a.draftList.View(a.width, a.height))
+			if !strings.Contains(view, tt.want) {
+				t.Fatalf("list lacks %q:\n%s", tt.want, view)
+			}
+		})
 	}
 }
 

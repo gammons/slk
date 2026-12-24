@@ -1,6 +1,7 @@
 package newmessagepicker
 
 import (
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -13,9 +14,12 @@ import (
 //     0 = prefix on display name OR username
 //     1 = substring on display name OR username
 //     2 = subsequence on display name OR username
-//     Non-matchers are dropped.
+//     3 = no local match, but the server returned the user for
+//     exactly this query (AddRemote)
+//     Other non-matchers are dropped.
 //  2. Recency DESC.
-//  3. DisplayName ASC (case-insensitive).
+//  3. The server's order, for users it returned for this query.
+//  4. DisplayName ASC (case-insensitive).
 //
 // Empty query: include all users (minus self) sorted by Recency DESC
 // then DisplayName ASC.
@@ -49,7 +53,10 @@ func (m *Model) filter() {
 		}
 		tier, ok := matchTier(u, q)
 		if !ok {
-			continue
+			if m.rank(u.ID) == math.MaxInt {
+				continue
+			}
+			tier = 3
 		}
 		matches = append(matches, match{idx: i, tier: tier})
 	}
@@ -63,12 +70,24 @@ func (m *Model) filter() {
 		if ua.Recency != ub.Recency {
 			return ua.Recency > ub.Recency
 		}
+		if ra, rb := m.rank(ua.ID), m.rank(ub.ID); ra != rb {
+			return ra < rb
+		}
 		return strings.ToLower(ua.DisplayName) < strings.ToLower(ub.DisplayName)
 	})
 
 	for _, mm := range matches {
 		m.filtered = append(m.filtered, mm.idx)
 	}
+}
+
+// rank is a user's position in the server's answer for the current
+// query. A user the server did not return ranks after all it did.
+func (m *Model) rank(id string) int {
+	if r, ok := m.remote[id]; ok && m.query == m.remoteQuery {
+		return r
+	}
+	return math.MaxInt
 }
 
 // matchTier returns (tier, true) if u matches q on either its

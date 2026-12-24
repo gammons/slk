@@ -135,10 +135,12 @@ func (c commandAdapter) Run(teamID string, channelID ids.ChannelID, threadTS ids
 // DraftServiceFuncs bundles the closures behind a DraftService. A nil
 // func makes its method return errors.ErrUnsupported.
 type DraftServiceFuncs struct {
-	Load    func(teamID string) ([]Draft, error)
-	Save    func(key DraftKey, text string, edited time.Time, current func() bool) (DraftSaveResult, error)
-	Discard func(key DraftKey) error
-	Delete  func(teamID, draftID string) error
+	Load                func(teamID string) ([]Draft, error)
+	Save                func(key DraftKey, text string, edited time.Time, current func() bool) (DraftSaveResult, error)
+	Discard             func(key DraftKey) error
+	Delete              func(teamID, draftID string) error
+	Schedule            func(key DraftKey, text string, at time.Time, broadcast bool) (Draft, error)
+	CleanScheduledDraft func(key DraftKey, cleanup DraftCleanup) (Draft, error)
 }
 
 // NewDraftService builds a DraftService from fns. Used by
@@ -175,6 +177,20 @@ func (d draftAdapter) Delete(teamID, draftID string) error {
 	return d.fns.Delete(teamID, draftID)
 }
 
+func (d draftAdapter) Schedule(key DraftKey, text string, at time.Time, broadcast bool) (Draft, error) {
+	if d.fns.Schedule == nil {
+		return Draft{}, errors.ErrUnsupported
+	}
+	return d.fns.Schedule(key, text, at, broadcast)
+}
+
+func (d draftAdapter) CleanScheduledDraft(key DraftKey, cleanup DraftCleanup) (Draft, error) {
+	if d.fns.CleanScheduledDraft == nil {
+		return Draft{}, errors.ErrUnsupported
+	}
+	return d.fns.CleanScheduledDraft(key, cleanup)
+}
+
 func (c commandAdapter) List() []SlashCommand {
 	if c.fns.List == nil {
 		return nil
@@ -189,6 +205,7 @@ type ThreadServiceFuncs struct {
 	Fetch               ThreadFetchFunc
 	CacheRead           ThreadCacheReadFunc
 	Mark                ThreadMarkFunc
+	SetFollowed         ThreadFollowFunc
 	SendReply           ThreadReplySendFunc
 	ListFetch           ThreadsListFetchFunc
 	EnsureSubscriptions func(teamID ids.TeamID)
@@ -227,6 +244,13 @@ func (t threadAdapter) Mark(channelID ids.ChannelID, threadTS ids.ThreadTS, ts i
 	return t.fns.Mark(channelID, threadTS, ts)
 }
 
+func (t threadAdapter) SetFollowed(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd {
+	if t.fns.SetFollowed == nil {
+		return nil
+	}
+	return t.fns.SetFollowed(teamID, channelID, threadTS, follow)
+}
+
 func (t threadAdapter) SendReply(channelID ids.ChannelID, threadTS ids.ThreadTS, text string, broadcast bool) Msg {
 	if t.fns.SendReply == nil {
 		return nil
@@ -262,6 +286,7 @@ type ActivityServiceFuncs struct {
 	Fetch   ActivityFetchFunc
 	Hydrate ActivityHydrateFunc
 	SetRead ActivitySetReadFunc
+	Clear   ActivityClearFunc
 }
 
 // NewActivityService builds an ActivityService from an
@@ -293,6 +318,13 @@ func (a activityAdapter) SetRead(teamID ids.TeamID, item ActivityItem, read bool
 		return nil
 	}
 	return a.fns.SetRead(teamID, item, read)
+}
+
+func (a activityAdapter) Clear(teamID ids.TeamID, item ActivityItem) Cmd {
+	if a.fns.Clear == nil {
+		return nil
+	}
+	return a.fns.Clear(teamID, item)
 }
 
 // MessageServiceFuncs is the closure bundle accepted by
@@ -385,6 +417,7 @@ type ChannelServiceFuncs struct {
 	MembershipFetch     func(channelID ids.ChannelID)
 	OpenConversation    func(userIDs []string, requestID uint64) Cmd
 	SearchRemote        func(query string) []ChannelFinderItem
+	SearchUsers         func(query, currentChannel string, topUsers []string) []UserMatch
 	MessagingCapability func(channelID ids.ChannelID) Cmd
 	SetStarred          func(teamID ids.TeamID, channelID ids.ChannelID, starred bool) Cmd
 	Info                func(ctx context.Context, teamID ids.TeamID, channelID ids.ChannelID) (ChannelInfo, error)
@@ -482,6 +515,13 @@ func (c channelAdapter) SearchRemote(query string) []ChannelFinderItem {
 		return nil
 	}
 	return c.fns.SearchRemote(query)
+}
+
+func (c channelAdapter) SearchUsers(query, currentChannel string, topUsers []string) []UserMatch {
+	if c.fns.SearchUsers == nil {
+		return nil
+	}
+	return c.fns.SearchUsers(query, currentChannel, topUsers)
 }
 
 func (c channelAdapter) OpenConversation(userIDs []string, requestID uint64) Cmd {
@@ -941,6 +981,12 @@ type ThreadCacheReadFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS) []
 // ThreadMarkedLocalMsg, or nil when no workspace is active.
 type ThreadMarkFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS, ts ids.MessageTS) Cmd
 
+// ThreadFollowFunc is called to follow or unfollow a thread on Slack's
+// servers and, on success, in the local thread_subscriptions table.
+// Returns a Cmd yielding ThreadFollowSetMsg, or nil when the workspace is
+// not connected.
+type ThreadFollowFunc func(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd
+
 // ThreadReplySendFunc is called when the user sends a thread reply.
 // broadcast is Slack's "Also send to #channel" (reply_broadcast=true).
 type ThreadReplySendFunc func(channelID ids.ChannelID, threadTS ids.ThreadTS, text string, broadcast bool) Msg
@@ -957,6 +1003,10 @@ type ActivityFetchFunc func(teamID ids.TeamID, limit int, unreadOnly bool) Msg
 // ActivityHydrateFunc fetches message bodies for a page's refs.
 // Returns the resulting Msg (typically ActivityBodiesLoadedMsg).
 type ActivityHydrateFunc func(teamID ids.TeamID, refs map[string][]string) Msg
+
+// ActivityClearFunc takes one Activity item off a workspace's feed.
+// Returns a Cmd yielding ActivityClearedMsg.
+type ActivityClearFunc func(teamID ids.TeamID, item ActivityItem) Cmd
 
 // ActivitySetReadFunc marks one Activity item read (read=true) or
 // unread in teamID's feed.

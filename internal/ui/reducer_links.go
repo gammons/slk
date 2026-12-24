@@ -272,6 +272,20 @@ func unknownConversationType(id string) string {
 	return "dm"
 }
 
+// reopenLinkAsThread completes a permalink jump whose target is a thread
+// reply: channel history never contains replies, so the cached thread
+// parent (MessagesAroundLoadedMsg.ThreadTS) opens the thread instead of
+// reporting the message missing.
+func (a *App) reopenLinkAsThread(m MessagesAroundLoadedMsg) tea.Cmd {
+	a.pendingLinkNav = &pendingLinkNav{Location: Location{
+		TeamID:    ids.TeamID(a.activeTeamID),
+		ChannelID: ids.ChannelID(m.ChannelID),
+		MessageTS: ids.MessageTS(m.TargetTS),
+		ThreadTS:  ids.ThreadTS(m.ThreadTS),
+	}}
+	return a.completePendingLinkNav(m.ChannelID, true)
+}
+
 // applyLocation is the single applier every in-app jump flows through
 // — a permalink, a mark, or a history walk. It records loc as the
 // pending navigation and dispatches the channel switch, so
@@ -299,11 +313,12 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 	if a.compose.Uploading() || a.threadCompose.Uploading() {
 		return toastWithClear(a, "Upload in progress", 2*time.Second), true
 	}
-	// A new jump supersedes any delayed result from an older one.
+	// A new jump supersedes any delayed result from an older one, a
+	// paste still waiting for another workspace's switch, and any
+	// around-fetch that never answered.
 	a.linkSeq++
-	// It also supersedes a paste still waiting for another workspace's
-	// switch.
 	a.clearFinderPermalink()
+	a.cancelAroundFetch()
 	name, chType, found := a.channels.Lookup(loc.ChannelID)
 	if !found {
 		return nil, false
@@ -346,6 +361,16 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 	return func() tea.Msg {
 		return ChannelSelectedMsg{ID: id, Name: n, Type: t, FromHistory: fromHistory, TeamID: team}
 	}, true
+}
+
+// cancelAroundFetch drops any around-fetch still in flight. Clearing
+// the marker and bumping the sequence makes a late result get dropped
+// instead of swapping the pane or opening an old thread, whoever
+// superseded the jump.
+func (a *App) cancelAroundFetch() {
+	a.permalinkAroundChannel = ""
+	a.permalinkAroundTS = ""
+	a.aroundSeq++
 }
 
 // completePendingLinkNav finishes (or drops) the pending permalink
@@ -433,10 +458,19 @@ func (a *App) completePendingLinkNav(channelID string, authoritative bool) tea.C
 	}
 	if authoritative {
 		a.pendingLinkNav = nil
+		a.permalinkAroundChannel = string(p.ChannelID)
+		a.permalinkAroundTS = string(p.MessageTS)
+		a.aroundSeq++
+		seq := a.aroundSeq
 		channels := a.channels
 		chID, ts := p.ChannelID, p.MessageTS
 		cmd := func() tea.Msg {
-			return channels.FetchAround(chID, ts)
+			msg := channels.FetchAround(chID, ts)
+			if m, ok := msg.(MessagesAroundLoadedMsg); ok {
+				m.Seq = seq
+				return m
+			}
+			return msg
 		}
 		if p.fromTodo {
 			return scopeTodoJump(a.todoScope(), cmd)

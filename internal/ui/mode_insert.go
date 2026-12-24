@@ -211,17 +211,21 @@ func handleInsertMode(a *App, msg tea.KeyMsg) tea.Cmd {
 			return cmd
 		}
 		if isSend {
+			draftKey := core.DraftKey{TeamID: a.activeTeamID, ChannelID: a.threadPanel.ChannelID(), ThreadTS: a.threadPanel.ThreadTS()}
+			if a.drafts.scheduling[draftKey] {
+				return toastWithClear(a, schedulePending, 3*time.Second)
+			}
 			// A channel that takes no messages takes no thread replies
 			// either.
 			if !a.editing.IsActive() {
-				if r := a.sendBlockedReason(a.threadPanel.ChannelID()); r != "" {
+				if r := a.sendBlockedReason(draftKey.ChannelID); r != "" {
 					return toastWithClear(a, r, 2*time.Second)
 				}
 			}
-			if cmd, ok := a.trySlashCommand(PanelThread, &a.threadCompose, a.threadPanel.ChannelID(), a.threadPanel.ThreadTS()); ok {
+			if cmd, ok := a.trySlashCommand(PanelThread, &a.threadCompose, draftKey.ChannelID, draftKey.ThreadTS); ok {
 				return cmd
 			}
-			if len(a.threadCompose.Attachments()) > 0 {
+			if a.threadCompose.HasAttachments() {
 				cmd := a.submitWithAttachments(&a.threadCompose)
 				if a.threadCompose.Uploading() {
 					// An upload keeps the composer busy until its
@@ -239,14 +243,12 @@ func handleInsertMode(a *App, msg tea.KeyMsg) tea.Cmd {
 				text = a.threadCompose.TranslateMentionsForSend(text)
 				broadcast := a.threadCompose.Broadcast() || isAltEnter
 				a.threadCompose.Reset()
-				threadTS := a.threadPanel.ThreadTS()
-				channelID := a.threadPanel.ChannelID()
-				a.noteDraftSent(core.DraftKey{TeamID: a.activeTeamID, ChannelID: channelID, ThreadTS: threadTS})
+				a.noteDraftSent(draftKey)
 				a.exitInsertAfterSend()
 				send := func() tea.Msg {
 					return SendThreadReplyMsg{
-						ChannelID: channelID,
-						ThreadTS:  threadTS,
+						ChannelID: draftKey.ChannelID,
+						ThreadTS:  draftKey.ThreadTS,
 						Text:      text,
 						Broadcast: broadcast,
 					}
@@ -276,15 +278,19 @@ func handleInsertMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		return cmd
 	}
 	if isSend {
+		draftKey := core.DraftKey{TeamID: a.activeTeamID, ChannelID: a.activeChannelID}
+		if a.drafts.scheduling[draftKey] {
+			return toastWithClear(a, schedulePending, 3*time.Second)
+		}
 		// Backstop: the channel cannot receive messages (the probe may
 		// land after insert mode was entered by a path other than `i`).
 		if a.composeDisabled && !a.editing.IsActive() {
 			return toastWithClear(a, a.composeBlockedText(), 2*time.Second)
 		}
-		if cmd, ok := a.trySlashCommand(PanelMessages, &a.compose, a.activeChannelID, ""); ok {
+		if cmd, ok := a.trySlashCommand(PanelMessages, &a.compose, draftKey.ChannelID, ""); ok {
 			return cmd
 		}
-		if len(a.compose.Attachments()) > 0 {
+		if a.compose.HasAttachments() {
 			cmd := a.submitWithAttachments(&a.compose)
 			if a.compose.Uploading() {
 				// Same as the thread branch: an in-flight upload
@@ -299,16 +305,13 @@ func handleInsertMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		text := a.compose.Value()
 		if text != "" {
 			text = a.compose.TranslateMentionsForSend(text)
-			// Capture the target channel before the reset/closure:
-			// a.activeChannelID may mutate before the deferred cmd
-			// runs, so the send must use this local snapshot.
-			channelID := a.activeChannelID
+			// The draft key holds the target before the deferred send runs.
 			a.compose.Reset()
-			a.noteDraftSent(core.DraftKey{TeamID: a.activeTeamID, ChannelID: channelID})
+			a.noteDraftSent(draftKey)
 			a.exitInsertAfterSend()
 			send := func() tea.Msg {
 				return SendMessageMsg{
-					ChannelID: channelID,
+					ChannelID: draftKey.ChannelID,
 					Text:      text,
 				}
 			}
@@ -335,7 +338,7 @@ func (a *App) insertComposerEmpty() bool {
 	if a.focusedPanel == PanelThread && a.threadVisible {
 		c = &a.threadCompose
 	}
-	return c.Value() == "" && len(c.Attachments()) == 0
+	return c.Value() == "" && !c.HasAttachments()
 }
 
 // isAppHotkey reports whether msg is one of the app's Ctrl shortcuts that

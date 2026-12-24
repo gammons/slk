@@ -96,7 +96,7 @@ type DraftService interface {
 	// when the text was last changed. ErrDraftHandsOff when the
 	// conversation's draft is one slk won't overwrite. current, checked
 	// under the engine's per-conversation lock before any API call, is
-	// an escape hatch for a save built before a later send or delete
+	// an escape hatch for a save built before a send, delete or schedule
 	// for the same conversation: when current reports false the call
 	// makes no API call and answers ErrDraftStale. nil means always
 	// current (the quit flush passes nil).
@@ -105,6 +105,12 @@ type DraftService interface {
 	Discard(key DraftKey) error
 	// Delete deletes one draft by id (the Drafts list).
 	Delete(teamID, draftID string) error
+	// Schedule queues text (wire form) separately from the attached draft.
+	// It returns a confirmed schedule or an error; do not retry an uncertain outcome.
+	Schedule(key DraftKey, text string, at time.Time, broadcast bool) (Draft, error)
+	// CleanScheduledDraft rechecks the attached autosave before discarding it.
+	// It returns any newer writable draft that was left untouched.
+	CleanScheduledDraft(key DraftKey, cleanup DraftCleanup) (Draft, error)
 }
 
 // ThreadService is the App's interface to Slack's thread surfaces:
@@ -133,6 +139,12 @@ type ThreadService interface {
 	// threadTS is the parent message ts, ts is the latest reply ts the
 	// user has now seen. Returns a Cmd yielding ThreadMarkedLocalMsg.
 	Mark(channelID ids.ChannelID, threadTS ids.ThreadTS, ts ids.MessageTS) Cmd
+
+	// SetFollowed follows or unfollows a teamID thread on Slack's servers
+	// (subscriptions.thread.add / .remove), which decides whether its
+	// replies notify the user in any client. Returns a Cmd yielding
+	// ThreadFollowSetMsg, or nil when the backend cannot do it.
+	SetFollowed(teamID ids.TeamID, channelID ids.ChannelID, threadTS ids.ThreadTS, follow bool) Cmd
 
 	// SendReply posts a reply to threadTS in channelID. When broadcast
 	// is true the reply is also posted to the parent channel feed
@@ -189,6 +201,11 @@ type ActivityService interface {
 	// Activity feed. Returns a Msg (typically ActivityReadSetMsg,
 	// carrying any error so the caller can undo an optimistic change).
 	SetRead(teamID ids.TeamID, item ActivityItem, read bool) Msg
+
+	// Clear takes item off teamID's Activity feed. Returns a Cmd
+	// yielding ActivityClearedMsg, or nil when the backend cannot do it,
+	// so the caller knows before it takes the item off the screen.
+	Clear(teamID ids.TeamID, item ActivityItem) Cmd
 }
 
 // MessageService is the App's interface to Slack's per-message
@@ -340,6 +357,15 @@ type ChannelService interface {
 	// the finder showing local matches only, which is what it showed
 	// before this existed.
 	SearchRemote(query string) []ChannelFinderItem
+
+	// SearchUsers asks the server which people match query, including
+	// ones this client has never resolved, and blocks until it answers.
+	// currentChannel is the conversation on screen and topUsers the
+	// people the user talks to, most recent first; both are ranking
+	// hints and may be empty. Callers run it from a Cmd, debounced —
+	// see App.scheduleUserSearch. Nil (no client, a failed request, an
+	// engine with no such search) leaves the picker on its local list.
+	SearchUsers(query, currentChannel string, topUsers []string) []UserMatch
 
 	// MessagingCapability probes whether channelID can be sent a
 	// message at all. Returns a Cmd whose resolved Msg is

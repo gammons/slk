@@ -64,8 +64,9 @@ func (p *matrixPrompter) yes(prompt string, def bool) (bool, error) {
 }
 
 // matrixLogin runs the interactive login: through the browser (OAuth device
-// code) when the homeserver offers it, otherwise with a password. The
-// password is returned for verify, empty after a browser login.
+// code) when the homeserver offers it, otherwise with a password, which is
+// also the fallback when the browser login cannot start. The password is
+// returned for verify, empty after a browser login.
 func matrixLogin(ctx context.Context, b *matrix.Backend, p *matrixPrompter) (password string, err error) {
 	fmt.Println("Log in to Matrix.")
 	raw, err := p.line("User ID (e.g. @you:example.com)", "")
@@ -90,7 +91,16 @@ func matrixLogin(ctx context.Context, b *matrix.Backend, p *matrixPrompter) (pas
 	}
 	switch {
 	case methods.OAuthDeviceCode:
-		return "", matrixDeviceLogin(ctx, b, hsURL, userID)
+		d, err := b.StartDeviceLogin(ctx, hsURL, userID)
+		if err == nil {
+			return "", matrixDeviceLogin(ctx, b, d)
+		}
+		// Some servers advertise the device code flow but refuse to register
+		// a client that only uses it (Tuwunel answers 422).
+		if !methods.Password {
+			return "", err
+		}
+		fmt.Printf("Browser login is not available (%v).\nLogging in with your password instead.\n", err)
 	case methods.Password:
 	case methods.OAuth || methods.SSO:
 		return "", errors.New("this homeserver only offers browser login without a device code (SSO), which slk does not support yet")
@@ -108,13 +118,9 @@ func matrixLogin(ctx context.Context, b *matrix.Backend, p *matrixPrompter) (pas
 	return password, nil
 }
 
-// matrixDeviceLogin logs in through the homeserver's authorization server:
-// the user approves the login in any browser, on any device.
-func matrixDeviceLogin(ctx context.Context, b *matrix.Backend, hsURL string, userID id.UserID) error {
-	d, err := b.StartDeviceLogin(ctx, hsURL, userID)
-	if err != nil {
-		return err
-	}
+// matrixDeviceLogin finishes a login started through the homeserver's
+// authorization server: the user approves it in any browser, on any device.
+func matrixDeviceLogin(ctx context.Context, b *matrix.Backend, d *matrix.DeviceLogin) error {
 	fmt.Println()
 	fmt.Println("Approve this login in a browser (on any device):")
 	fmt.Println()
@@ -136,7 +142,8 @@ func matrixDeviceLogin(ctx context.Context, b *matrix.Backend, hsURL string, use
 }
 
 // matrixVerify makes this device trusted: it unlocks secret storage with the
-// recovery key, or sets up encryption for an account that has none.
+// recovery key, or sets up encryption for an account that has none. An
+// identity without a recovery key is replaced only if the user says so.
 // password is empty when the session was restored rather than logged in.
 func matrixVerify(ctx context.Context, b *matrix.Backend, p *matrixPrompter, password string) error {
 	state := b.Verification()
@@ -145,8 +152,22 @@ func matrixVerify(ctx context.Context, b *matrix.Backend, p *matrixPrompter, pas
 	}
 	if !state.HasSSSS {
 		fmt.Println()
-		fmt.Println("This account has no encryption backup (secret storage) set up yet.")
-		ok, err := p.yes("Set up cross-signing and key backup now", true)
+		question := "Set up cross-signing and key backup now"
+		if state.HasCrossSigning {
+			fmt.Println("This account already has an encryption identity (cross-signing), set up by")
+			fmt.Println("another client, but no recovery key that slk could verify this device with.")
+			fmt.Println()
+			fmt.Println("To keep it, answer no, set up recovery in that client (in Element: Settings →")
+			fmt.Println("Encryption), then start slk again and enter the recovery key.")
+			fmt.Println()
+			fmt.Println("Replacing it creates a new identity and an empty key backup. You will have to")
+			fmt.Println("verify your other devices again, and older encrypted messages stay unreadable")
+			fmt.Println("here until one of those devices shares their keys.")
+			question = "Replace the existing encryption identity"
+		} else {
+			fmt.Println("This account has no encryption backup (secret storage) set up yet.")
+		}
+		ok, err := p.yes(question, !state.HasCrossSigning)
 		if err != nil {
 			return err
 		}
