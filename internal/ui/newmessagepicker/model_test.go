@@ -554,3 +554,32 @@ func TestHandleKey_NonASCIIQuery(t *testing.T) {
 		t.Errorf("after backspace query = %q, want %q", m.query, "中")
 	}
 }
+
+// A presence refresh replaces the roster while the picker is open; the
+// server's matches for the query still typed must survive it, because a
+// name map alone does not know email and fuzzy matches.
+func TestRefreshUsersKeepsRemoteMatches(t *testing.T) {
+	m := New()
+	m.SetUsers(testUsers())
+	m.Open()
+	m.setQuery("cohuck")
+	m.AddRemote("cohuck", []User{
+		{ID: "U9", DisplayName: "Cornelia Huck", Username: "cohuck"},
+	})
+
+	// The roster refresh happens without the remote user in it.
+	m.RefreshUsers(testUsers())
+
+	if got := m.Query(); got != "cohuck" {
+		t.Fatalf("query = %q, want it kept", got)
+	}
+	found := false
+	for _, i := range m.filtered {
+		if m.users[i].ID == "U9" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the remote match did not survive the presence refresh")
+	}
+}
