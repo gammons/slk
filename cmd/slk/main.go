@@ -892,7 +892,7 @@ func run() error {
 				if wctx == nil {
 					return nil
 				}
-				return searchChannelsRemote(ctx, wctx.Edge, wctx.LastVisitedByChannel, query)
+				return searchChannelsRemote(ctx, orgOrOwnEdge(router, wctx), wctx.LastVisitedByChannel, query)
 			},
 			// The new-message picker's people search. Debounced by the
 			// App (see scheduleUserSearch), like SearchRemote above.
@@ -901,7 +901,8 @@ func run() error {
 				if wctx == nil {
 					return nil
 				}
-				return wctx.searchUsers(ctx, query, currentChannel, topUsers)
+				e := orgOrOwnEdge(router, wctx)
+				return wctx.searchUsers(ctx, e, isInternalTeamForSearch(router, wctx, e), query, currentChannel, topUsers)
 			},
 			MembershipFetch: func(channelID ids.ChannelID) {
 				wctx := router.Active()
