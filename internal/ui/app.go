@@ -2708,8 +2708,12 @@ func (a *App) openThreadPanel(parent messages.MessageItem, channelID, threadTS s
 	}
 	// A user-requested thread open supersedes an around-fetch still in
 	// flight: its late result must not reopen the old thread over this
-	// one and take focus away.
+	// one and take focus away. It also supersedes an archive-link join
+	// still bringing in a channel, whose result must not replace this
+	// thread once it lands.
 	a.cancelAroundFetch()
+	a.linkSeq++
+	a.joiningChannel = ""
 	a.cancelEdit()
 	a.threadVisible = true
 	a.statusbar.SetInThread(true)
