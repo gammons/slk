@@ -143,3 +143,68 @@ func TestVisibleBlocksRefreshEveryMessageSharingAnImage(t *testing.T) {
 		}
 	})
 }
+
+func TestVisibleBlocksEvictedBeforeDraw(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const url = "https://example.test/evicted-block.png"
+		items := []MessageItem{{
+			TS: "1.000001", UserID: "U1", UserName: "alice",
+			Blocks: []blocks.Block{blocks.ImageBlock{URL: url, Width: 160, Height: 80}},
+		}}
+		release := make(chan struct{})
+		close(release)
+		f := &visibleAttachmentFetcher{
+			galleryFetcher: newGalleryFetcher(), requests: make(chan imgpkg.FetchRequest, 8), release: release,
+		}
+		events := make(chan tea.Msg, 8)
+		pane := New(items, "general")
+		pane.SetImageContext(imgrender.ImageContext{
+			Protocol: imgpkg.ProtoHalfBlock, Fetcher: f, CellPixels: image.Pt(8, 16), MaxRows: 4,
+			SendMsg: func(msg tea.Msg) { events <- msg },
+		})
+		pane.ViewBare(10, 80)
+		synctest.Wait()
+		if len(f.requests) != 1 || len(events) != 1 {
+			t.Fatalf("initial fetches=%d ready=%d, want one each", len(f.requests), len(events))
+		}
+		req := <-f.requests
+		ready := (<-events).(blockkit.BlockImageReadyMsg)
+		variant := visibleAttachmentVariant{req.Key, req.CellTarget}
+		rendered, ok := f.memo.LoadAndDelete(variant)
+		if !ok {
+			t.Fatal("missing prerender to evict")
+		}
+		redraw := func() string {
+			pane.HandleImageReady(ready.Channel, ready.TS, ready.URL)
+			view := pane.ViewBare(10, 80)
+			synctest.Wait()
+			return view
+		}
+		for range 2 {
+			if view := redraw(); !strings.Contains(ansi.Strip(view), "loading…") || len(f.requests) != 0 || len(events) != 0 {
+				t.Fatalf("evicted before draw: fetches=%d ready=%d view=%q", len(f.requests), len(events), view)
+			}
+		}
+
+		// Another pane warms the same image. Once drawn, a later eviction
+		// must allow a fresh load, not leave the placeholder stuck.
+		f.memo.Store(variant, rendered)
+		if view := redraw(); !strings.Contains(view, "▀") {
+			t.Fatalf("image did not recover: %q", view)
+		}
+		f.memo.Delete(variant)
+		redraw()
+		if len(f.requests) != 1 || len(events) != 1 {
+			t.Fatalf("evicted after draw: fetches=%d ready=%d, want one each", len(f.requests), len(events))
+		}
+
+		f.memo.Delete(variant)
+		pane.SetChannelID("C2")
+		pane.SetMessages(items)
+		pane.ViewBare(10, 80)
+		synctest.Wait()
+		if len(f.requests) != 2 || len(events) != 2 {
+			t.Fatalf("new channel inherited suppression: fetches=%d ready=%d, want two each", len(f.requests), len(events))
+		}
+	})
+}

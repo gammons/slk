@@ -99,18 +99,19 @@ func NotLoadedLabel(host string) string {
 }
 
 // ImageFetches tracks visible Block Kit requests for one pane and image
-// context. Its zero value is ready to use. It retains failures only up
-// to a bounded budget; the host drops the tracker when changing channels.
+// context. Remember failures and undrawn successes so eviction between a
+// ready notification and the next frame cannot start a fetch loop. A warm
+// render consumes the record; changing channels drops the whole tracker.
 type ImageFetches struct {
 	mu      sync.Mutex
-	pending map[blockImageVariant]map[imageRecipient]func(any)
-	failed  *memcache.Cache[blockImageVariant, struct{}]
+	pending map[blockImageVariant]*pendingBlockImage
+	settled *memcache.Cache[blockImageVariant, struct{}]
 }
 
-const blockImageFailureLimit = 256
+const blockImageSettledLimit = 256
 
 // Standalone surfaces historically start cold fetches during render.
-// Only timeline panes opt into visibility gating and failure tracking.
+// Only timeline panes opt into visibility gating and settled tracking.
 var eagerImageFetches ImageFetches
 
 type blockImageVariant struct {
@@ -123,6 +124,11 @@ type imageRecipient struct {
 	channel, ts string
 }
 
+type pendingBlockImage struct {
+	waiters  map[imageRecipient]func(any)
+	consumed bool
+}
+
 type blockImageRequest struct {
 	variant   blockImageVariant
 	url       string
@@ -131,24 +137,53 @@ type blockImageRequest struct {
 	send      func(any)
 }
 
+func blockImageWarm(fetcher core.ImageFetcher, k blockImageVariant) bool {
+	if _, warm := fetcher.Prerendered(k.key, k.cells, k.protocol); warm {
+		return true
+	}
+	_, warm := fetcher.Cached(k.key, k.pixels)
+	return warm
+}
+
+// recordSettled runs with f.mu held.
+func (f *ImageFetches) recordSettled(k blockImageVariant) {
+	if f == &eagerImageFetches {
+		return
+	}
+	if f.settled == nil {
+		f.settled = memcache.New[blockImageVariant, struct{}](blockImageSettledLimit)
+	}
+	f.settled.Set(k, struct{}{}, 1)
+}
+
+func (f *ImageFetches) consume(k blockImageVariant) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if p := f.pending[k]; p != nil {
+		// The fetcher can publish its memo before Fetch returns.
+		p.consumed = true
+	}
+	if f.settled != nil {
+		f.settled.Delete(k)
+	}
+}
+
 func (f *ImageFetches) enqueue(req blockImageRequest) {
 	k := req.variant
 	f.mu.Lock()
-	if waiters, pending := f.pending[k]; pending {
+	if p := f.pending[k]; p != nil {
 		if req.send != nil {
-			waiters[req.recipient] = req.send
+			p.waiters[req.recipient] = req.send
 		}
 		f.mu.Unlock()
 		return
 	}
 
 	// A measured placeholder may become visible after another message
-	// already warmed its variant. Refresh it without another Fetch.
-	_, warm := req.fetcher.Prerendered(k.key, k.cells, k.protocol)
-	if !warm {
-		_, warm = req.fetcher.Cached(k.key, k.pixels)
-	}
-	if warm {
+	// or pane already warmed its variant. Refresh it without another
+	// Fetch, keeping the settled record until a warm render draws it.
+	if blockImageWarm(req.fetcher, k) {
+		f.recordSettled(k)
 		f.mu.Unlock()
 		if req.send != nil {
 			go req.send(BlockImageReadyMsg{
@@ -158,21 +193,21 @@ func (f *ImageFetches) enqueue(req blockImageRequest) {
 		}
 		return
 	}
-	if f.failed != nil {
-		if _, failed := f.failed.Get(k); failed {
+	if f.settled != nil {
+		if _, settled := f.settled.Get(k); settled {
 			f.mu.Unlock()
 			return
 		}
 	}
 
-	waiters := make(map[imageRecipient]func(any))
+	p := &pendingBlockImage{waiters: make(map[imageRecipient]func(any))}
 	if req.send != nil {
-		waiters[req.recipient] = req.send
+		p.waiters[req.recipient] = req.send
 	}
 	if f.pending == nil {
-		f.pending = make(map[blockImageVariant]map[imageRecipient]func(any))
+		f.pending = make(map[blockImageVariant]*pendingBlockImage)
 	}
-	f.pending[k] = waiters
+	f.pending[k] = p
 	f.mu.Unlock()
 	go f.fetch(req)
 }
@@ -189,13 +224,10 @@ func (f *ImageFetches) fetch(req blockImageRequest) {
 	})
 
 	f.mu.Lock()
-	waiters := f.pending[k]
+	p := f.pending[k]
 	delete(f.pending, k)
-	if err != nil && f != &eagerImageFetches {
-		if f.failed == nil {
-			f.failed = memcache.New[blockImageVariant, struct{}](blockImageFailureLimit)
-		}
-		f.failed.Set(k, struct{}{}, 1)
+	if !p.consumed || err != nil {
+		f.recordSettled(k)
 	}
 	f.mu.Unlock()
 
@@ -206,7 +238,7 @@ func (f *ImageFetches) fetch(req blockImageRequest) {
 	}
 	debuglog.ImgFetch("dispatch: key=%s req_id=%d total_ms=%d kind=ready (blockkit)",
 		k.key, reqID, time.Since(fetchStart).Milliseconds())
-	for recipient, send := range waiters {
+	for recipient, send := range p.waiters {
 		send(BlockImageReadyMsg{Channel: recipient.channel, TS: recipient.ts, URL: req.url, ReqID: reqID})
 	}
 }
@@ -279,9 +311,13 @@ func fetchOrPlaceholder(url string, target image.Point, ctx Context, rowStart in
 		ColEnd:   target.X,
 		URL:      url,
 	}
+	variant := blockImageVariant{key: key, cells: target, pixels: pixelTarget, protocol: ctx.Protocol}
 	// Encoded output may still be cached even when the decoded memo
 	// has evicted this variant.
 	if pr, ok := ctx.Fetcher.Prerendered(key, target, ctx.Protocol); ok {
+		if state := ctx.VisibleImageFetches; state != nil {
+			state.consume(variant)
+		}
 		fl, sxl := sideChannelOutput(key, ctx.Protocol, pr.OnFlush, pr.Fallback, rowStart, target)
 		return pr.Lines, fl, sxl, hit, true
 	}
@@ -297,7 +333,7 @@ func fetchOrPlaceholder(url string, target image.Point, ctx Context, rowStart in
 	}
 	if !cached {
 		req := blockImageRequest{
-			variant: blockImageVariant{key: key, cells: target, pixels: pixelTarget, protocol: ctx.Protocol},
+			variant: variant,
 			url:     url, fetcher: ctx.Fetcher,
 			recipient: imageRecipient{channel: ctx.Channel, ts: ctx.MessageTS},
 			send:      ctx.SendMsg,
@@ -324,6 +360,9 @@ func fetchOrPlaceholder(url string, target image.Point, ctx Context, rowStart in
 			perf.imgPlaceholderCount++
 		}
 		return ph, flushes, nil, hit, true
+	}
+	if state := ctx.VisibleImageFetches; state != nil {
+		state.consume(variant)
 	}
 
 	// Compatibility path for decoded images populated without a cell

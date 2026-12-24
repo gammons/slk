@@ -149,3 +149,45 @@ func TestBlockImageOutsideTimelineStillFetchesOnRender(t *testing.T) {
 		}
 	})
 }
+
+// A decoded image can be read by the pane before Fetch returns.
+type publishingBlockFetcher struct {
+	stubImageFetcher
+	release  <-chan struct{}
+	attempts int
+}
+
+func (f *publishingBlockFetcher) Fetch(context.Context, imgpkg.FetchRequest) (imgpkg.FetchResult, error) {
+	f.attempts++
+	f.img = stubImage()
+	<-f.release
+	return imgpkg.FetchResult{Img: f.img}, nil
+}
+
+func (f *publishingBlockFetcher) Cached(string, image.Point) (image.Image, bool) {
+	return f.img, f.img != nil
+}
+
+func TestVisibleBlockImageConsumedWhilePendingRefetchesAfterEviction(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		f := &publishingBlockFetcher{release: release}
+		ctx := imageCtx(imgpkg.ProtoHalfBlock)
+		ctx.Fetcher, ctx.VisibleImageFetches = f, &ImageFetches{}
+		blocks := []Block{ImageBlock{URL: "https://example.test/pending.png"}}
+		flushBlockImage(t, Render(blocks, ctx, 80))
+		synctest.Wait()
+		warm := Render(blocks, ctx, 80)
+		close(release)
+		synctest.Wait()
+		if !strings.Contains(strings.Join(warm.Lines, "\n"), "▀") {
+			t.Fatalf("expected decoded image while fetch was pending, got %q", warm.Lines)
+		}
+		f.img = nil
+		flushBlockImage(t, Render(blocks, ctx, 80))
+		synctest.Wait()
+		if f.attempts != 2 {
+			t.Fatalf("eviction after early draw: got %d fetches, want 2", f.attempts)
+		}
+	})
+}
