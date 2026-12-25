@@ -20,7 +20,7 @@
 | `Shift+Enter` | Insert | Newline |
 | `Ctrl+V` | Insert | Smart paste — image / file path / text (use `Ctrl+V`, not the terminal's `Ctrl+Shift+V`) |
 | `:moon` (or any emoji name fragment) | Insert | Emoji autocomplete opens on `:` at a word boundary (start of a line or after whitespace) followed by at least two valid shortcode characters (`a-z`, `A-Z`, `0-9`, `_`, `+`, `-`), and matches anywhere in a name. Use `↑` / `↓` to scroll through matches and `Tab` or `Enter` to insert the highlighted emoji. |
-| `Ctrl+U` | Insert | Clear compose (text + pending attachments) |
+| `Ctrl+U` / `Ctrl+C` | Insert | Clear compose (text + pending attachments); `Ctrl+C` does not open the quit prompt while typing |
 | `Ctrl+E` | Insert | Edit the draft in `$VISUAL` / `$EDITOR` (or `compose.editor`) |
 | `Ctrl+E` | Normal | Show the currently selected message in `$VISUAL` / `$EDITOR` (or `compose.editor`) |
 | `Ctrl+O` | Insert (thread) | Toggle "also send to channel" for the next thread reply |
@@ -99,7 +99,7 @@
 | `Enter` / `Esc` | Set a status | Set the status / cancel without changing it |
 | `q` | Normal | Close the thread pane (does nothing when none is open) |
 | `Q` | Normal | Quit (with confirmation) |
-| `Ctrl+c` | Any | Quit (with confirmation) |
+| `Ctrl+c` | Any except Insert | Quit (with confirmation); in Insert mode it clears the active compose |
 | `K` | Normal (message) | Show the selected message author's profile |
 | `K` | Normal (sidebar) | Show the selected DM's profile, or the selected channel's info (type, members, created date, topic, purpose) |
 | `e` | Profile dialog | Copy the email shown in the dialog (or click its 📋) |

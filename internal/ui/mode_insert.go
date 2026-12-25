@@ -20,8 +20,9 @@
 //     composer -> exit insert mode and run it as in normal mode.
 //   - Ctrl+V                     -> smartPaste (clipboard image /
 //     file path / verbatim text).
-//   - Ctrl+U                     -> clear compose (text +
+//   - Ctrl+U / Ctrl+C            -> clear compose (text +
 //     attachments + uploading flag); the draft preview stays.
+//     Ctrl+C does not open the quit prompt while in insert mode.
 //   - Ctrl+R                     -> show / hide the draft preview
 //     above the active compose (works with a picker open).
 //   - Ctrl+O (thread compose)    -> toggle "also send to channel" for
@@ -143,7 +144,7 @@ func handleInsertMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	}
 
 	// Insert-mode shortcuts that operate on the active compose:
-	//   Ctrl+U  -> clear compose (text + attachments + uploading flag)
+	//   Ctrl+U / Ctrl+C -> clear compose (text + attachments + uploading flag)
 	//   Up      -> if cursor on first line, jump to start of textarea
 	//   Down    -> if cursor on last line,  jump to end of textarea
 	target := &a.compose
@@ -154,7 +155,7 @@ func handleInsertMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		target.TogglePreview()
 		return nil
 	}
-	if code == 'u' && mod == tea.ModCtrl {
+	if (code == 'u' || code == 'c') && mod == tea.ModCtrl {
 		// Clearing the box is not a send: the draft preview stays.
 		preview := target.PreviewOn()
 		target.Reset()
