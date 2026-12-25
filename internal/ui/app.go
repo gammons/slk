@@ -3451,6 +3451,9 @@ func (a *App) setChannels(items []sidebar.ChannelItem, knownNames map[string]str
 	// Item swaps carry star state (a star echo's section refresh, a
 	// mute refresh); the header glyph follows the active channel.
 	a.syncHeaderStar()
+	// Room topics and renames also arrive through item swaps (live
+	// sync); keep every open window's header in step.
+	a.presence.syncChannelHeaders(a)
 	a.channelPickItems = items
 	names := maps.Clone(knownNames)
 	if names == nil {

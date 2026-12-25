@@ -51,6 +51,7 @@ func (b *Backend) Services() core.Services {
 			RecordVisit:      b.recordVisit,
 			OpenConversation: b.openConversation,
 			SearchRemote:     b.pendingInvites,
+			Info:             b.roomInfo,
 		}),
 		Message: core.NewMessageService(core.MessageServiceFuncs{
 			Send:      b.sendMessage,
@@ -282,6 +283,37 @@ func (b *Backend) lookup(channelID ids.ChannelID) (string, string, bool) {
 		return "", "", false
 	}
 	return roomName(r), roomType(r), true
+}
+
+// roomInfo answers the channel info dialog: the room's topic plus the
+// joined member count and creation time when hicli's database has them.
+// Spaces are rail entries, not channels, and are refused.
+func (b *Backend) roomInfo(ctx context.Context, _ ids.TeamID, channelID ids.ChannelID) (core.ChannelInfo, error) {
+	roomID := id.RoomID(channelID)
+	r := b.room(roomID)
+	if r == nil || isSpace(r) {
+		return core.ChannelInfo{}, fmt.Errorf("room %s not found", channelID)
+	}
+	var info core.ChannelInfo
+	if r.Topic != nil {
+		// ChannelInfo.Topic is Slack mrkdwn; the UI decodes wire
+		// escapes after flattening, so escape plain Matrix text to keep
+		// literal &, < and > (and <url|label>-shaped text) unchanged.
+		info.Topic = slackEscaper.Replace(*r.Topic)
+	}
+	if b.cli != nil {
+		if b.cli.ClientStore != nil {
+			if members, err := b.cli.ClientStore.GetRoomJoinedMembers(ctx, roomID); err == nil {
+				info.Members = len(members)
+			}
+		}
+		if b.cli.DB != nil && b.cli.DB.CurrentState != nil {
+			if evt, err := b.cli.DB.CurrentState.Get(ctx, roomID, event.StateCreate, ""); err == nil && evt != nil {
+				info.Created = evt.Timestamp.Time
+			}
+		}
+	}
+	return info, nil
 }
 
 func (b *Backend) recordVisit(channelID ids.ChannelID) {

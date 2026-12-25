@@ -53,9 +53,12 @@ func formatMentionBadge(n int) string {
 }
 
 type ChannelItem struct {
-	ID           string
-	Name         string
-	Type         string // channel, dm, group_dm, private, app
+	ID   string
+	Name string
+	Type string // channel, dm, group_dm, private, app
+	// Topic is the conversation's topic when the engine exposes one
+	// (Matrix room topic); the message pane's header draws it.
+	Topic        string
 	Section      string // section name for grouping (e.g. "Engineering", "Starred")
 	SectionOrder int    // sort order from config; lower = higher in sidebar (custom sections only)
 	// ChannelOrder is the per-channel sort position within a section,
@@ -1733,6 +1736,16 @@ func (m *Model) GoToBottom() {
 // Items returns all channel items.
 func (m *Model) Items() []ChannelItem {
 	return m.items
+}
+
+// Item returns the channel item with the given ID, if present.
+func (m *Model) Item(channelID string) (ChannelItem, bool) {
+	for _, it := range m.items {
+		if it.ID == channelID {
+			return it, true
+		}
+	}
+	return ChannelItem{}, false
 }
 
 // SetFilter narrows the list to items whose folded name contains the
