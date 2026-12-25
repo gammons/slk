@@ -363,13 +363,22 @@ func (b *Backend) handleSync(sc *jsoncmd.SyncComplete) {
 		b.emit(b.switchWorkspace(b.homeWorkspace()))
 	} else {
 		for _, room := range append(newRooms, changedRooms...) {
-			if item, ok := b.channelItem(room); ok && b.inWorkspace(room.ID, active) {
+			item, ok := b.channelItem(room)
+			if !ok {
+				continue
+			}
+			if b.inWorkspace(room.ID, active) {
 				item.IsMuted = b.muted(room.ID)
 				b.emit(ui.ConversationOpenedMsg{
 					TeamID:     active,
 					Item:       item,
 					FinderItem: finderItem(item, true),
 				})
+			} else {
+				// A room in another space still appears in the finder and
+				// may be open; keep its finder row and header topic fresh
+				// without adding it to the active sidebar.
+				b.emit(ui.ChannelFinderItemUpdatedMsg{Item: finderItem(item, true)})
 			}
 		}
 		if listChanged {
@@ -895,7 +904,14 @@ func (b *Backend) channelItemWith(r *database.Room, starred bool) (sidebar.Chann
 }
 
 func finderItem(item sidebar.ChannelItem, joined bool) core.ChannelFinderItem {
-	return core.ChannelFinderItem{ID: item.ID, Name: item.Name, Type: item.Type, Joined: joined}
+	return core.ChannelFinderItem{
+		ID:       item.ID,
+		Name:     item.Name,
+		Type:     item.Type,
+		Joined:   joined,
+		Topic:    item.Topic,
+		DMUserID: item.DMUserID,
+	}
 }
 
 // tagEventHasFavourite reads m.tag room account data. Malformed content

@@ -296,7 +296,10 @@ func (b *Backend) roomInfo(ctx context.Context, _ ids.TeamID, channelID ids.Chan
 	}
 	var info core.ChannelInfo
 	if r.Topic != nil {
-		info.Topic = *r.Topic
+		// ChannelInfo.Topic is Slack mrkdwn; the UI decodes wire
+		// escapes after flattening, so escape plain Matrix text to keep
+		// literal &, < and > (and <url|label>-shaped text) unchanged.
+		info.Topic = slackEscaper.Replace(*r.Topic)
 	}
 	if b.cli != nil {
 		if b.cli.ClientStore != nil {

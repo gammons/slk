@@ -577,6 +577,13 @@ type (
 		Item       sidebar.ChannelItem
 		FinderItem core.ChannelFinderItem
 	}
+	// ChannelFinderItemUpdatedMsg updates one channel-finder row without
+	// touching the active sidebar. Matrix uses it for a room in another
+	// space whose name or topic changed in a live sync; the App upserts
+	// the row and refreshes any open header showing that room.
+	ChannelFinderItemUpdatedMsg struct {
+		Item core.ChannelFinderItem
+	}
 	// SectionsRefreshedMsg is sent when a workspace's Slack-native
 	// section state has mutated (via channel_section_* WS events) and
 	// the channel list needs to be re-bucketed in the sidebar. Channels

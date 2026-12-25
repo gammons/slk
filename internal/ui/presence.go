@@ -383,16 +383,28 @@ func (p *presenceController) pushDMStatus(a *App, userID string, now time.Time) 
 // setChannelHeader names mp's header for channelID. A DM's header
 // also carries its peer's status (SetDMTopic: the summary, with its
 // emoji as images in image mode); any other channel's carries the
-// sidebar item's topic (Matrix room topic).
+// sidebar item's topic (Matrix room topic). A room opened from the
+// finder that is not in the active sidebar falls back to its finder
+// row.
 func (p *presenceController) setChannelHeader(a *App, mp *messages.Model, name, channelID string) {
-	item, ok := a.sidebar.Item(channelID)
-	if ok && item.DMUserID != "" {
-		now := time.Now()
-		mp.SetChannel(name, item.Status.Summary(now, messages.TimestampLayout()))
-		mp.SetDMTopic(item.Status, now, messages.TimestampLayout())
+	if item, ok := a.sidebar.Item(channelID); ok {
+		if item.DMUserID != "" {
+			now := time.Now()
+			mp.SetChannel(name, item.Status.Summary(now, messages.TimestampLayout()))
+			mp.SetDMTopic(item.Status, now, messages.TimestampLayout())
+			return
+		}
+		mp.SetChannel(name, item.Topic)
 		return
 	}
-	if ok {
+	if item, ok := a.channelFinder.Item(channelID); ok {
+		if item.DMUserID != "" {
+			now := time.Now()
+			st := a.channelFinder.StatusFor(channelID)
+			mp.SetChannel(name, st.Summary(now, messages.TimestampLayout()))
+			mp.SetDMTopic(st, now, messages.TimestampLayout())
+			return
+		}
 		mp.SetChannel(name, item.Topic)
 		return
 	}
@@ -421,6 +433,8 @@ func (p *presenceController) syncChannelHeaders(a *App) {
 			continue
 		}
 		if item, ok := a.sidebar.Item(chID); ok && item.Name != "" {
+			name = item.Name
+		} else if item, ok := a.channelFinder.Item(chID); ok && item.Name != "" {
 			name = item.Name
 		}
 		p.setChannelHeader(a, mp, name, chID)

@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/sidebar"
 	"github.com/gammons/slk/internal/ui/wintree"
@@ -76,5 +77,31 @@ func TestRoomTopicChangesUpdateOpenHeaders(t *testing.T) {
 	})
 	if got := a.messagepane.View(10, 80); strings.Contains(got, "Split topic") {
 		t.Fatalf("cleared topic still shown:\n%s", got)
+	}
+}
+
+// A room opened from the finder that lives in another space has no
+// sidebar row in the active workspace; its finder row still carries the
+// topic, and a live finder update refreshes an open header.
+func TestFinderRoomTopicShownAndUpdated(t *testing.T) {
+	a := newPeerStatusTestApp(t)
+	a.activeTeamID = "T1"
+	_, _ = a.Update(tea.WindowSizeMsg{Width: 200, Height: 60})
+	a.channelFinder.Upsert(core.ChannelFinderItem{
+		ID: "!other:example.com", Name: "other-space", Type: "channel", Topic: "Finder topic",
+	})
+	_, _ = a.Update(ChannelSelectedMsg{
+		ID: "!other:example.com", Name: "other-space", Type: "channel",
+	})
+	if got := a.messagepane.View(10, 80); !strings.Contains(got, "Finder topic") {
+		t.Fatalf("finder room header lacks topic:\n%s", got)
+	}
+
+	_, _ = a.Update(ChannelFinderItemUpdatedMsg{Item: core.ChannelFinderItem{
+		ID: "!other:example.com", Name: "other-space", Type: "channel", Topic: "Live finder topic",
+	}})
+	got := a.messagepane.View(10, 80)
+	if !strings.Contains(got, "Live finder topic") || strings.Contains(got, "Finder topic") {
+		t.Fatalf("finder topic update did not refresh open header:\n%s", got)
 	}
 }
