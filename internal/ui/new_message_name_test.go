@@ -60,11 +60,18 @@ func TestLoadedMessagesUseKnownAuthorName(t *testing.T) {
 			app.Update(c.msg)
 
 			rows := c.rows(app)
-			if len(rows) != 1 || rows[0].UserID != "U1" {
-				t.Fatalf("rows = %+v, want the one loaded message", rows)
+			var got *messages.MessageItem
+			for i := range rows {
+				if rows[i].UserID == "U1" {
+					got = &rows[i]
+					break
+				}
 			}
-			if rows[0].UserName != "Alice Chen" {
-				t.Fatalf("author = %q, want the resolved name", rows[0].UserName)
+			if got == nil {
+				t.Fatalf("rows = %+v, want the loaded message", rows)
+			}
+			if got.UserName != "Alice Chen" {
+				t.Fatalf("author = %q, want the resolved name", got.UserName)
 			}
 		})
 	}

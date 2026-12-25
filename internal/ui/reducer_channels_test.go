@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -126,6 +127,42 @@ func TestMessagesAroundLoaded_TargetMissingToasts(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("expected ToastMsg when TargetTS is missing from the loaded window")
+	}
+}
+
+// A jump window to an older message keeps already-loaded messages that
+// are newer than the fetched window, while older messages from the old
+// buffer are replaced.
+func TestMessagesAroundLoaded_KeepsNewerLoadedMessages(t *testing.T) {
+	app := NewApp()
+	app.activeChannelID = "C1"
+	app.messagepane.SetMessages([]messages.MessageItem{
+		{TS: "1.0", Text: "older old buffer"},
+		{TS: "2.0", Text: "older old buffer"},
+		{TS: "8.0", Text: "newer eight"},
+		{TS: "9.0", Text: "newer nine"},
+	})
+	app.Update(MessagesAroundLoadedMsg{
+		ChannelID: "C1",
+		TargetTS:  "5.0",
+		Messages: []messages.MessageItem{
+			{TS: "4.0", Text: "window four"},
+			{TS: "5.0", Text: "window five"},
+			{TS: "6.0", Text: "window six"},
+		},
+	})
+
+	sel, ok := app.messagepane.SelectedMessage()
+	if !ok || sel.TS != "5.0" {
+		t.Fatalf("selected %q ok=%v, want target 5.0", sel.TS, ok)
+	}
+	got := make([]string, 0, 5)
+	for _, m := range app.messagepane.Messages() {
+		got = append(got, m.TS)
+	}
+	want := "4.0,5.0,6.0,8.0,9.0"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("pane messages = %v, want %s", got, want)
 	}
 }
 
