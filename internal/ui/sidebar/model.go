@@ -24,6 +24,11 @@ import (
 // Default section names used when an item has no custom Section assigned.
 // These always sort after any user-defined custom sections.
 const (
+	// defaultStarredSection holds conversations flagged IsStarred when no
+	// Slack-native sections provider is active (Matrix, or Slack's
+	// config-glob fallback). Slack's own Starred section arrives through
+	// the provider with Type "stars".
+	defaultStarredSection  = "Starred"
 	defaultChannelsSection = "Channels"
 	defaultDMSection       = "Direct Messages"
 	// defaultAppsSection groups DMs whose peer is a Slack app or bot,
@@ -126,12 +131,6 @@ func sectionFor(item ChannelItem) string {
 	return sectionForLegacy(item)
 }
 
-// sectionForLegacy returns the config-mode section name an item belongs
-// to, applying default fallback rules for items that have no explicit
-// Section set. The Slack-mode dispatcher is the *Model.sectionFor
-// method; this function is the back-compat path for callers without a
-// Model and the implementation Slack-mode delegates to when no
-// provider is wired.
 // isDMRow reports whether item is a one-to-one or group DM, the rows
 // whose order follows activity rather than name.
 func isDMRow(item ChannelItem) bool {
@@ -142,9 +141,19 @@ func isChannelRow(item ChannelItem) bool {
 	return item.Type == "channel" || item.Type == "private"
 }
 
+// sectionForLegacy returns the config-mode section name an item belongs
+// to, applying default fallback rules for items that have no explicit
+// Section set. A configured Section wins; otherwise starred items land
+// in Starred, then type-default sections. The Slack-mode dispatcher is
+// the *Model.sectionFor method; this function is the back-compat path
+// for callers without a Model and the implementation Slack-mode
+// delegates to when no provider is wired.
 func sectionForLegacy(item ChannelItem) string {
 	if item.Section != "" {
 		return item.Section
+	}
+	if item.IsStarred {
+		return defaultStarredSection
 	}
 	if item.Type == "app" {
 		return defaultAppsSection
@@ -165,9 +174,9 @@ func orderedSections(items []ChannelItem, filtered []int) []string {
 
 // SectionDefault is what a [sections."<name>"] entry says about a
 // config-mode section beyond its patterns. A built-in section
-// ("Channels", "Direct Messages", "Apps") with an Order is placed among
-// the custom ones; without one it stays at the end. Collapsed, when set,
-// is the section's state until the user toggles it.
+// ("Starred", "Channels", "Direct Messages", "Apps") with an Order is
+// placed among the custom ones; without one it stays at the end.
+// Collapsed, when set, is the section's state until the user toggles it.
 type SectionDefault struct {
 	Order     *int
 	Collapsed *bool
@@ -177,9 +186,9 @@ type SectionDefault struct {
 // currently filtered items. Custom (user-defined) sections, and built-in
 // sections that have an order in defaults, come first, sorted by order
 // ascending then by first-appearance for ties. The remaining built-in
-// fallback sections are appended at the end in this order: "Direct
-// Messages" (humans you talk to one-on-one), "Apps" (Slack apps and bots),
-// then "Channels" (the firehose).
+// fallback sections are appended at the end in this order: "Starred",
+// "Direct Messages" (humans you talk to one-on-one), "Apps" (Slack apps
+// and bots), then "Channels" (the firehose).
 func orderedSectionsLegacy(items []ChannelItem, filtered []int, defaults map[string]SectionDefault) []string {
 	type placedInfo struct {
 		name      string
@@ -219,11 +228,11 @@ func orderedSectionsLegacy(items []ChannelItem, filtered []int, defaults map[str
 		return placed[i].firstSeen < placed[j].firstSeen
 	})
 
-	out := make([]string, 0, len(placed)+3)
+	out := make([]string, 0, len(placed)+4)
 	for _, p := range placed {
 		out = append(out, p.name)
 	}
-	for _, name := range []string{defaultDMSection, defaultAppsSection, defaultChannelsSection} {
+	for _, name := range []string{defaultStarredSection, defaultDMSection, defaultAppsSection, defaultChannelsSection} {
 		if _, isPlaced := placedSeen[name]; trailing[name] && !isPlaced {
 			out = append(out, name)
 		}
@@ -1421,17 +1430,19 @@ func (m *Model) UpsertItem(item ChannelItem) {
 // SetItemStarred moves channelID's row into or out of the Starred
 // section: the optimistic half of /star and /unstar, applied before
 // Slack answers and reverted by the ChannelStarSetMsg arm when it
-// refuses. Starring sets the item's Section to the provider's stars
-// section (Slack-native sections mode; the engine side updates the
-// same membership in its SectionStore). Un-starring clears the
-// Section, which drops the row into its type's default section — a
-// channel that was in a custom section before it was starred lands
-// there instead, until the next section refresh re-resolves it.
-// Without a stars section (config-glob sections, or a workspace whose
-// Slack sections have not loaded) the Section is left alone: there is
-// no Starred group to move the row into, and erasing a configured
-// section would silently ungroup it. Reports whether the item was
-// found.
+// refuses. Starring sets the item's IsStarred flag always. In
+// Slack-native sections mode it also sets the item's Section to the
+// provider's stars section (the engine side updates the same
+// membership in its SectionStore); config mode (Matrix, glob sections)
+// groups an unsectioned starred row under the built-in "Starred"
+// header from the flag. Un-starring clears the Section in Slack mode
+// and drops the row into its type's default section — a channel that
+// was in a custom section before it was starred lands there instead,
+// until the next section refresh re-resolves it. Without a provider a
+// configured Section is left alone, so starring it does not erase the
+// configured section and silently ungroup the row; an unsectioned row
+// still moves to the built-in Starred group. Reports whether the item
+// was found.
 func (m *Model) SetItemStarred(channelID string, starred bool) bool {
 	found := false
 	key, hadKey := m.currentCursorKey()
@@ -1985,7 +1996,7 @@ func (m *Model) rebuildFilter() {
 func (m *Model) sortFiltered(readState map[string]core.ReadState) {
 	// Sort filtered indices to match the visual section display order so that
 	// j/k navigation traverses items in the same order they're rendered.
-	// Within the real Slack stars section, channels form one block before
+	// Within the stars section, channels form one block before
 	// people/app/group conversations. Within each block (and other sections):
 	//   1. Channels with ChannelOrder > 0 come first, sorted ascending
 	//      (from SectionDef "<pattern>:<N>" suffixes; config-mode only).
@@ -1995,14 +2006,17 @@ func (m *Model) sortFiltered(readState map[string]core.ReadState) {
 	//      unpinned channel slots when sortChannelsByRecency is on.
 	//      Section order is preserved.
 	// Snapshot star identities once per rebuild, not inside the comparator.
-	// Names are presentation only: a custom section named Starred is ordinary.
+	// Slack mode takes them from the provider's stars section; config mode
+	// (Matrix, glob sections) has the built-in Starred section.
 	stars := make(map[string]bool)
-	if m.sectionsProvider != nil && m.sectionsProvider.Ready() {
+	if m.useSlackSections() {
 		for _, sec := range m.sectionsProvider.OrderedSlackSections() {
 			if sec.Type == "stars" {
 				stars[sec.ID] = true
 			}
 		}
+	} else {
+		stars[defaultStarredSection] = true
 	}
 	sectionOrder := m.modelOrderedSections(m.filtered)
 	rank := make(map[string]int, len(sectionOrder))
