@@ -101,10 +101,29 @@ func TestSlashPickerStaysClosedWhenTheWorkspaceListIsEmpty(t *testing.T) {
 	_ = a.compose.Focus()
 	typeInsert(a, "/away")
 	if a.compose.IsCommandActive() {
-		t.Fatal("an empty command list should not open the picker")
+		t.Fatal("a nil command list should not open the picker")
 	}
 	if got := a.compose.Value(); got != "/away" {
 		t.Fatalf("value = %q, want /away", got)
+	}
+}
+
+// An engine with no remote commands of its own still reports a loaded,
+// empty list (Matrix): the picker offers slk's built-ins instead of
+// staying closed.
+func TestSlashPickerOffersBuiltinsForAnEmptyLoadedList(t *testing.T) {
+	a := newTestApp(t, append(insertOpts(), withMode(ModeInsert))...)
+	a.SetCommandService(core.NewCommandService(core.CommandServiceFuncs{
+		List: func() []core.SlashCommand { return []core.SlashCommand{} },
+	}))
+	got := a.slashCommandsForPicker()
+	if !slashNamed(got, "/away") || !slashNamed(got, "/star") {
+		t.Fatalf("empty loaded list = %v, want built-ins", slashNames(got))
+	}
+	_ = a.compose.Focus()
+	typeInsert(a, "/")
+	if !a.compose.IsCommandActive() {
+		t.Fatal("`/` with an empty loaded list should open the built-in picker")
 	}
 }
 
