@@ -38,10 +38,17 @@ const maxTopChannels = 25
 // opened — 4 requests on a measured two-workspace start, growing with
 // the workspace. Now nothing is fetched until somebody types.
 //
+// openableBy, when not nil, drops results the active workspace cannot
+// open. A grid member's search runs on the org session, which returns
+// channels from every workspace on the grid; one owned by another
+// workspace would appear as a usable row and then fail to join.
+// nil means every result is openable (the workspace's own search).
+type openableChannelFilter func(edge.Channel) bool
+
 // Returns nil on any failure, which leaves the finder showing its
 // local matches: the same thing it showed before the server answered,
 // and before this function existed at all.
-func searchChannelsRemote(ctx context.Context, s channelSearcher, lastVisited map[string]int64, query string) []core.ChannelFinderItem {
+func searchChannelsRemote(ctx context.Context, s channelSearcher, lastVisited map[string]int64, query string, openableBy openableChannelFilter) []core.ChannelFinderItem {
 	if s == nil || query == "" {
 		return nil
 	}
@@ -60,6 +67,9 @@ func searchChannelsRemote(ctx context.Context, s channelSearcher, lastVisited ma
 	items := make([]core.ChannelFinderItem, 0, len(channels))
 	for _, ch := range channels {
 		if ch.IsArchived {
+			continue
+		}
+		if openableBy != nil && !openableBy(ch) {
 			continue
 		}
 		items = append(items, core.ChannelFinderItem{

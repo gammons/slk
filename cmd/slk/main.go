@@ -33,6 +33,7 @@ import (
 	"github.com/gammons/slk/internal/notify"
 	"github.com/gammons/slk/internal/service"
 	slackclient "github.com/gammons/slk/internal/slack"
+	"github.com/gammons/slk/internal/slack/edge"
 	"github.com/gammons/slk/internal/slackdesktop"
 	"github.com/gammons/slk/internal/slackhttp"
 	"github.com/gammons/slk/internal/text"
@@ -892,7 +893,17 @@ func run() error {
 				if wctx == nil {
 					return nil
 				}
-				return searchChannelsRemote(ctx, orgOrOwnEdge(router, wctx), wctx.LastVisitedByChannel, query)
+				e := orgOrOwnEdge(router, wctx)
+				var openable openableChannelFilter
+				if e != nil && e != wctx.Edge {
+					// Org-routed: only this workspace's channels
+					// (context team unknown counts as openable; the
+					// member search never saw another team's rows).
+					openable = func(ch edge.Channel) bool {
+						return ch.ContextTeam == "" || ch.ContextTeam == wctx.TeamID
+					}
+				}
+				return searchChannelsRemote(ctx, e, wctx.LastVisitedByChannel, query, openable)
 			},
 			// The new-message picker's people search. Debounced by the
 			// App (see scheduleUserSearch), like SearchRemote above.

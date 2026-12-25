@@ -583,3 +583,19 @@ func TestRefreshUsersKeepsRemoteMatches(t *testing.T) {
 		t.Fatal("the remote match did not survive the presence refresh")
 	}
 }
+
+// A remote answer corrects the labels of a row the picker already
+// holds: the seed's flags must not outlive the server's word.
+func TestAddRemote_UpdatesHeldRowLabels(t *testing.T) {
+	m := New()
+	m.SetUsers(append(testUsers(), User{ID: "U9", DisplayName: "Colleague", Username: "colleague", IsExternal: true}))
+	m.Open()
+
+	m.AddRemote("", []User{{ID: "U9", DisplayName: "Colleague", Username: "colleague"}})
+
+	for _, u := range m.Users() {
+		if u.ID == "U9" && u.IsExternal {
+			t.Fatal("the seed's external flag survived the server's answer")
+		}
+	}
+}

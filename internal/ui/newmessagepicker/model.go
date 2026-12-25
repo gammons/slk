@@ -172,9 +172,14 @@ func (m *Model) AddRemote(query string, users []User) {
 	m.users = slices.Clip(m.users)
 	for i, u := range users {
 		m.remote[u.ID] = i
-		if !slices.ContainsFunc(m.users, func(k User) bool { return k.ID == u.ID }) {
-			m.users = append(m.users, u)
+		if idx := slices.IndexFunc(m.users, func(k User) bool { return k.ID == u.ID }); idx >= 0 {
+			// The server's answer is authoritative for the row's
+			// labels: a seed built before a correction (an external
+			// flag the grid filter later withdrew) must not stick.
+			m.users[idx] = u
+			continue
 		}
+		m.users = append(m.users, u)
 	}
 	m.filter()
 	m.highlight = max(0, slices.IndexFunc(m.filtered, func(i int) bool { return m.users[i].ID == held }))
