@@ -159,6 +159,11 @@ func runMatrix() error {
 		return fmt.Errorf("loading account: %w", err)
 	}
 	p := newMatrixPrompter()
+	if userID == "" {
+		printMatrixOnboardingHeader(p.st, "Sign in with your Matrix account. slk verifies this device to read encrypted rooms.")
+	} else if !b.Verification().IsVerified {
+		printMatrixOnboardingHeader(p.st, "Verify this device to read encrypted rooms.")
+	}
 	password := ""
 	if userID == "" {
 		if password, err = matrixLogin(ctx, b, p); err != nil {
