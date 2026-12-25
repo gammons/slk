@@ -23,6 +23,7 @@ import (
 	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/styles"
 	"github.com/gammons/slk/internal/usergroups"
+	"github.com/rivo/uniseg"
 )
 
 // The message data types live in internal/core so the engine can build
@@ -893,6 +894,62 @@ func (m *Model) topicWithImages() (topic string, images []string, flushes []func
 // is not one Slack text carries.
 func imageSlot(cells int) string {
 	return strings.Repeat("\U0010EEED", cells)
+}
+
+// maxHeaderTopicLines caps the header topic so even a very long room
+// topic (or one with many newlines) cannot push the message area off
+// screen. The last visible line ends with an ellipsis.
+const maxHeaderTopicLines = 2
+
+// capHeaderTopic wraps topic to width and keeps at most
+// maxHeaderTopicLines lines. Image slots (DM emoji stand-ins) are kept
+// whole so fillImageSlots still finds them after a cut.
+func capHeaderTopic(topic string, width, slotCells int) string {
+	lines := strings.Split(WordWrap(topic, width), "\n")
+	if len(lines) <= maxHeaderTopicLines {
+		return strings.Join(lines, "\n")
+	}
+	lines = lines[:maxHeaderTopicLines]
+	lines[len(lines)-1] = truncateTopicLine(lines[len(lines)-1], width, slotCells)
+	return strings.Join(lines, "\n")
+}
+
+// truncateTopicLine clips line to width cells, ending in "…" and never
+// splitting an imageSlot placeholder.
+func truncateTopicLine(line string, width, slotCells int) string {
+	if width <= 0 {
+		return ""
+	}
+	if bubblesansi.Cells(line) < width {
+		return line + "…"
+	}
+	slot := imageSlot(slotCells)
+	budget := width - 1 // leave a cell for the ellipsis
+	var b strings.Builder
+	used := 0
+	rest := line
+	state := -1
+	for len(rest) > 0 && used < budget {
+		if slot != "" && strings.HasPrefix(rest, slot) {
+			if used+slotCells > budget {
+				break
+			}
+			b.WriteString(slot)
+			rest = rest[len(slot):]
+			used += slotCells
+			state = -1
+			continue
+		}
+		var cluster string
+		cluster, rest, _, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		w := bubblesansi.Cells(cluster)
+		if used+w > budget {
+			break
+		}
+		b.WriteString(cluster)
+		used += w
+	}
+	return b.String() + "…"
 }
 
 // fillImageSlots replaces each imageSlot in s with the next of images.
@@ -2627,7 +2684,7 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 					_ = fl(imgpkg.KittyOutput)
 				}
 			}
-			rendered := topicStyle.Render(WordWrap(topic, width))
+			rendered := topicStyle.Render(capHeaderTopic(topic, width, m.emojiCtx.ImageCells()))
 			if ok {
 				rendered = fillImageSlots(rendered, m.emojiCtx.ImageCells(), images)
 			}
