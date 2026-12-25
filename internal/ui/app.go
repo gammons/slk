@@ -2226,7 +2226,7 @@ func (a *App) applyScrollMove(panel Panel, delta int) tea.Cmd {
 			for i := 0; i < delta; i++ {
 				a.messagepane.MoveDown()
 			}
-			return nil
+			return a.maybeMarkActiveChannelRead()
 		}
 		for i := 0; i < -delta; i++ {
 			a.messagepane.MoveUp()
@@ -2343,6 +2343,7 @@ func (a *App) handleGoToBottom() tea.Cmd {
 			return nil
 		}
 		a.messagepane.GoToBottom()
+		return a.maybeMarkActiveChannelRead()
 	case PanelThread:
 		a.threadPanel.GoToBottom()
 	}
@@ -2435,6 +2436,7 @@ func (a *App) scrollFocusedPanel(delta int) tea.Cmd {
 				return a.maybeFetchOlderHistory(a.messagepane.ViewportAtTop())
 			}
 			a.messagepane.ScrollDown(n)
+			return a.maybeMarkActiveChannelRead()
 		}
 	case PanelThread:
 		if delta < 0 {
@@ -3245,6 +3247,28 @@ func (a *App) scheduleThreadsDirty() tea.Cmd {
 	return tea.Tick(d, func(time.Time) tea.Msg {
 		return ThreadsListDirtyMsg{TeamID: team}
 	})
+}
+
+// maybeMarkActiveChannelRead stages a read mark when the active channel
+// is on screen at the bottom and the terminal is focused. Used when the
+// user scrolls back down to messages that arrived while reading history.
+func (a *App) maybeMarkActiveChannelRead() tea.Cmd {
+	if a.view != ViewChannels || !a.terminalFocused || a.activeChannelID == "" {
+		return nil
+	}
+	if !a.messagepane.IsAtBottom() {
+		return nil
+	}
+	channelDrawn, _ := a.contentPanesDrawn()
+	if !channelDrawn {
+		return nil
+	}
+	msg, ok := a.messagepane.SelectedMessage()
+	if !ok || msg.TS == "" {
+		return nil
+	}
+	a.recordChannelMark(a.activeChannelID, msg.TS)
+	return a.scheduleMarkFlush()
 }
 
 // recordChannelMark stages a channel read-cursor advance. Newest-wins:
