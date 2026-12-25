@@ -201,7 +201,7 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		return a.toggleAppHome()
 
 	case key.Matches(msg, a.keys.Tab):
-		a.FocusNext()
+		a.FocusNextWrap()
 
 	case key.Matches(msg, a.keys.ShiftTab):
 		a.FocusPrev()
