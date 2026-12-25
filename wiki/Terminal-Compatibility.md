@@ -141,6 +141,23 @@ Expected output: `on` and `#T`.
 Passing the title escape through tmux's DCS passthrough instead — which
 would work with no tmux config at all — is a possible follow-up.
 
+## Chat status (OSC 7501)
+
+On a TTY, `slk` and `slk --demo` emit the [OSC 7501 Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+regardless of `TERM_PROGRAM`. A compatible terminal decides how to show
+the status. Set `SLK_CHAT_STATUS_OSC=7701` only for a custom receiver, or
+set `SLK_CHAT_STATUS_OSC=off` to disable reporting. Unknown settings and
+non-TTY output also disable it.
+
+The status describes one chat: the focused thread, or the focused DM,
+group DM or app DM. It can report typing, app activity and unreads for
+that chat, and clears when the chat is quiet, you leave it, or slk exits.
+Slack often omits thread identity from typing events, so slk cannot
+attribute every typing event to a thread.
+
+The terminal gets generic labels such as `DM: typing`, not message text,
+names or Slack IDs. This does not change window titles or `status_command`.
+
 ## Focus reporting and read state
 
 slk marks a message read on Slack's servers when it arrives in the

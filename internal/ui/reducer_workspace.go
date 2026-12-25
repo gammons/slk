@@ -321,6 +321,9 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 		// the current user — production never calls SetCurrentUserID
 		// otherwise, which would leave live self-reactions unstyled.
 		a.SetCurrentUserID(m.UserID)
+		if a.activeTeamID != m.TeamID {
+			a.typing.clearWorkspaceActivity()
+		}
 		a.activeTeamID = m.TeamID
 		// The back-jump slot is not per-workspace: it holds the latest
 		// departure, which is meaningless once the workspace changes.
@@ -472,6 +475,8 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	// cross-workspace channel. The queued ChannelSelectedMsg for
 	// this workspace re-populates it.
 	a.resetWindowTree()
+	a.unreadChannelIDs = nil
+	a.pendingThreadMark.unreadTS = ""
 	// Note: the outgoing workspace's composer draft was detached above
 	// (SetDraftContext) rather than Reset, so the saved text +
 	// attachments survive a switch back.
@@ -508,6 +513,9 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	// Route through the setter so messagepane/threadPanel also learn the
 	// current user (see WorkspaceReadyMsg above).
 	a.SetCurrentUserID(m.UserID)
+	if a.activeTeamID != m.TeamID {
+		a.typing.clearWorkspaceActivity()
+	}
 	a.activeTeamID = m.TeamID
 	// The back-jump slot is not per-workspace: clear it on switch (see
 	// WorkspaceReadyMsg).

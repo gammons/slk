@@ -146,7 +146,9 @@ type Appearance struct {
 	// Default off.
 	TransparentBackground bool   `toml:"transparent_background"`
 	TimestampFormat       string `toml:"timestamp_format"`
-	ShowAvatars           bool   `toml:"show_avatars"`
+	// DynamicTitle adds the visible conversation name to the terminal title.
+	DynamicTitle bool `toml:"dynamic_title"`
+	ShowAvatars  bool `toml:"show_avatars"`
 	// ThreadAvatars also draws avatars in the thread pane (needs
 	// ShowAvatars). Default on.
 	ThreadAvatars bool `toml:"thread_avatars"`
