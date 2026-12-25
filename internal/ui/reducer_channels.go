@@ -672,13 +672,18 @@ func reduceChannelSelected(a *App, m ChannelSelectedMsg) (tea.Cmd, bool) {
 	}
 }
 
-// mergeAroundWithNewer keeps the messages already loaded after a fetched
+// mergeAroundWithNewer keeps messages already loaded after a fetched
 // around-window when a jump lands on an older message (search navigation,
 // permalink, mark). The around-window replaces the buffer so history can
 // load around the target, but dropping newer loaded messages left the pane
 // unable to move down past the target (and later messages vanished).
+//
 // Messages at or before the fetched window's newest TS stay authoritative
-// from the fetched slice; only strictly newer ones are appended.
+// from the fetched slice. Existing messages newer than the window are
+// appended, deduped by TS (a pending local send can sit after real
+// messages). When the window and the existing tail do not connect, this
+// can leave an unpageable gap; that is still better than discarding the
+// already-loaded newest messages.
 func mergeAroundWithNewer(fetched, existing []messages.MessageItem) []messages.MessageItem {
 	if len(fetched) == 0 || len(existing) == 0 {
 		return fetched
@@ -687,18 +692,24 @@ func mergeAroundWithNewer(fetched, existing []messages.MessageItem) []messages.M
 	if last == "" {
 		return fetched
 	}
-	firstNewer := -1
-	for i := range existing {
-		if existing[i].TS > last {
-			firstNewer = i
-			break
+	seen := make(map[string]struct{}, len(fetched))
+	for i := range fetched {
+		if ts := fetched[i].TS; ts != "" {
+			seen[ts] = struct{}{}
 		}
 	}
-	if firstNewer < 0 {
-		return fetched
+	out := make([]messages.MessageItem, len(fetched), len(fetched)+4)
+	copy(out, fetched)
+	for i := range existing {
+		ts := existing[i].TS
+		if ts <= last || ts == "" {
+			continue
+		}
+		if _, ok := seen[ts]; ok {
+			continue
+		}
+		seen[ts] = struct{}{}
+		out = append(out, existing[i])
 	}
-	out := make([]messages.MessageItem, 0, len(fetched)+len(existing)-firstNewer)
-	out = append(out, fetched...)
-	out = append(out, existing[firstNewer:]...)
 	return out
 }
