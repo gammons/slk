@@ -885,6 +885,9 @@ func (b *Backend) channelItemWith(r *database.Room, starred bool) (sidebar.Chann
 		Type:      roomType(r),
 		IsStarred: starred,
 	}
+	if r.Topic != nil {
+		item.Topic = *r.Topic
+	}
 	if r.DMUserID != nil {
 		item.DMUserID = string(*r.DMUserID)
 	}
