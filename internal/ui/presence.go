@@ -382,17 +382,49 @@ func (p *presenceController) pushDMStatus(a *App, userID string, now time.Time) 
 
 // setChannelHeader names mp's header for channelID. A DM's header
 // also carries its peer's status (SetDMTopic: the summary, with its
-// emoji as images in image mode); any other channel's has no topic.
+// emoji as images in image mode); any other channel's carries the
+// sidebar item's topic (Matrix room topic).
 func (p *presenceController) setChannelHeader(a *App, mp *messages.Model, name, channelID string) {
-	for _, item := range a.sidebar.Items() {
-		if item.ID == channelID && item.DMUserID != "" {
-			now := time.Now()
-			mp.SetChannel(name, item.Status.Summary(now, messages.TimestampLayout()))
-			mp.SetDMTopic(item.Status, now, messages.TimestampLayout())
-			return
-		}
+	item, ok := a.sidebar.Item(channelID)
+	if ok && item.DMUserID != "" {
+		now := time.Now()
+		mp.SetChannel(name, item.Status.Summary(now, messages.TimestampLayout()))
+		mp.SetDMTopic(item.Status, now, messages.TimestampLayout())
+		return
+	}
+	if ok {
+		mp.SetChannel(name, item.Topic)
+		return
 	}
 	mp.SetChannel(name, "")
+}
+
+// syncChannelHeaders refreshes every open window's header from the
+// sidebar items (a room topic or rename changed in a live sync, or a
+// workspace refreshed its channel list). Both split windows are covered.
+func (p *presenceController) syncChannelHeaders(a *App) {
+	for _, id := range a.wins.Leaves() {
+		mp := a.winModels[id]
+		if mp == nil {
+			continue
+		}
+		var chID, name string
+		if id == a.focusedWin {
+			chID = a.activeChannelID
+			if ch, ok := a.wins.Channel(id); ok {
+				name = ch.Name
+			}
+		} else if ch, ok := a.wins.Channel(id); ok {
+			chID, name = ch.ID, ch.Name
+		}
+		if chID == "" {
+			continue
+		}
+		if item, ok := a.sidebar.Item(chID); ok && item.Name != "" {
+			name = item.Name
+		}
+		p.setChannelHeader(a, mp, name, chID)
+	}
 }
 
 // expirePeers is the peerStatusTickMsg arm: it clears every status and
