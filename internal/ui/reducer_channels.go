@@ -64,6 +64,7 @@ import (
 	"github.com/gammons/slk/internal/debuglog"
 	"github.com/gammons/slk/internal/ids"
 	imgpkg "github.com/gammons/slk/internal/image"
+	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
 
@@ -311,7 +312,8 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return func() tea.Msg { return ToastMsg{Text: "Message not found in loaded history"} }, true
 		}
 		a.useKnownAuthorNames(m.Messages)
-		a.messagepane.SetMessages(m.Messages)
+		merged := mergeAroundWithNewer(m.Messages, a.messagepane.Messages())
+		a.messagepane.SetMessages(merged)
 		a.messagepane.SelectByTS(m.TargetTS)
 		return nil, true
 
@@ -668,4 +670,35 @@ func reduceChannelSelected(a *App, m ChannelSelectedMsg) (tea.Cmd, bool) {
 		a.channelFetchInFlight = m.ID
 		return tea.Batch(retargetCmd, spinnerTickCmd(), fetchCmd()), true
 	}
+}
+
+// mergeAroundWithNewer keeps the messages already loaded after a fetched
+// around-window when a jump lands on an older message (search navigation,
+// permalink, mark). The around-window replaces the buffer so history can
+// load around the target, but dropping newer loaded messages left the pane
+// unable to move down past the target (and later messages vanished).
+// Messages at or before the fetched window's newest TS stay authoritative
+// from the fetched slice; only strictly newer ones are appended.
+func mergeAroundWithNewer(fetched, existing []messages.MessageItem) []messages.MessageItem {
+	if len(fetched) == 0 || len(existing) == 0 {
+		return fetched
+	}
+	last := fetched[len(fetched)-1].TS
+	if last == "" {
+		return fetched
+	}
+	firstNewer := -1
+	for i := range existing {
+		if existing[i].TS > last {
+			firstNewer = i
+			break
+		}
+	}
+	if firstNewer < 0 {
+		return fetched
+	}
+	out := make([]messages.MessageItem, 0, len(fetched)+len(existing)-firstNewer)
+	out = append(out, fetched...)
+	out = append(out, existing[firstNewer:]...)
+	return out
 }
