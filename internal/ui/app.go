@@ -1548,11 +1548,13 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// Ctrl+C is intercepted globally and routed through the same
 	// confirm prompt as lowercase `q`, so an accidental Ctrl+C while
-	// reading or typing doesn't yank the whole app out from under the
-	// user. `Q` (capital) remains the no-prompt force-quit, and an
-	// already-open quit prompt isn't reopened (Enter confirms, Esc
-	// cancels via the existing confirm-mode handler).
-	if key.Matches(msg, a.keys.Quit) {
+	// reading doesn't yank the whole app out from under the user.
+	// Insert mode owns Ctrl+C instead: it clears the active composer
+	// like Ctrl+U rather than opening the quit prompt. `Q` (capital)
+	// remains the no-prompt force-quit, and an already-open quit prompt
+	// isn't reopened (Enter confirms, Esc cancels via the existing
+	// confirm-mode handler).
+	if key.Matches(msg, a.keys.Quit) && a.mode != ModeInsert {
 		if a.mode != ModeConfirm {
 			a.openQuitConfirm()
 		}
