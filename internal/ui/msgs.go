@@ -591,9 +591,10 @@ type (
 	// ChannelMembershipMsg is published by membership.Manager when a
 	// channel's member set has been loaded, updated by a delta event, or
 	// refreshed after a TTL miss / reconnect. MemberIDs is the full member
-	// list (not a delta). May be sent for non-active channels — the App
-	// forwards to both compose pickers, which gate on activeChannelID.
+	// list (not a delta). Snapshots from the active workspace are
+	// shared by both compose pickers.
 	ChannelMembershipMsg struct {
+		TeamID    string
 		ChannelID string
 		MemberIDs []string
 	}

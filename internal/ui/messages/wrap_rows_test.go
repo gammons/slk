@@ -188,8 +188,7 @@ func TestWrapRows_WrappedAvatarHeaderKeepsStatusImageAndTimestamp(t *testing.T) 
 	const imageURL = "https://example.test/wrapped-header-status.png"
 	key := emojiutil.EmojiCacheKey(imageURL)
 	kitty := imgpkg.NewKittyRenderer(imgpkg.NewRegistry())
-	kitty.SetSource(key, goimage.NewRGBA(goimage.Rect(0, 0, 2, 2)))
-	placed := kitty.RenderKey(key, goimage.Pt(2, 1))
+	placed := kitty.RenderKey(key, goimage.NewRGBA(goimage.Rect(0, 0, 2, 2)), goimage.Pt(2, 1))
 	fetcher := newFakePlaceFetcher()
 	fetcher.setPrerendered(key, goimage.Pt(2, 1), placed)
 	msg := MessageItem{

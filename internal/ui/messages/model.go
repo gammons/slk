@@ -62,7 +62,7 @@ type EntryPayload struct {
 	selectedFocus bool
 	shortFocus    bool
 
-	// Flushes are per-frame kitty image uploads, invoked once per frame
+	// Flushes hold deferred image fetches and kitty uploads, invoked only
 	// for visible entries. nil when the entry has no inline images.
 	Flushes []func(io.Writer) error
 
@@ -170,6 +170,7 @@ type Model struct {
 	messages     []MessageItem
 	selected     int
 	channelName  string
+	channelID    string
 	channelTopic string
 	// dmTopic is the DM peer status channelTopic was built from
 	// (SetDMTopic), so the header can draw its emoji as images. Its
@@ -384,12 +385,8 @@ func (m *Model) HandleEmojiImageReady(url string) {
 	}
 }
 
-// HandleImageReady is invoked by the host (App.Update) when an
-// ImageReadyMsg lands. It marks the affected message's render-cache
-// entry as stale (so the next View() rebuilds only that slot, not the
-// whole channel) and clears ONLY the specified key from the in-flight
-// fetch set so other in-flight images keep their dedup bit (avoids
-// fetch stampedes — see ImageReadyMsg's doc comment).
+// HandleImageReady marks the affected message's render-cache entry stale
+// after its image fetch completes. The next View rebuilds only that slot.
 //
 // This per-entry invalidation is the perf invariant for image bursts:
 // when a channel switch or scroll-up surfaces N attachments
@@ -424,16 +421,11 @@ func (m *Model) HandleImageReady(channel, ts, key string) {
 		m.dirty()
 		return
 	}
-	if m.imgRenderer != nil {
-		cleared := m.imgRenderer.ClearFetching(key)
-		debuglog.ImgFetch("messages.HandleImageReady: channel=%q key=%s cleared=%v",
-			channel, key, cleared)
-	}
 	if ts != "" && m.cache != nil {
-		if m.staleEntries == nil {
-			m.staleEntries = make(map[string]struct{})
+		if _, loaded := m.list.IndexOf(ts); !loaded {
+			return
 		}
-		m.staleEntries[ts] = struct{}{}
+		m.markStale(ts)
 	} else {
 		// No TS to target (or no cache to mutate): fall back to a
 		// full rebuild on the next View().
@@ -488,29 +480,6 @@ func (m *Model) HandleAvatarReady(userID string) {
 	if marked {
 		m.dirty()
 	}
-}
-
-// HandleImageFailed clears the in-flight bit for a specific key and
-// records the key as permanently failed via the embedded
-// imgrender.Renderer. RenderBlock checks the renderer's failed-set
-// before spawning a fetch, so a permanently-failed image (e.g. all
-// auths exhausted on a Slack Connect channel the user isn't actually
-// a member of) won't be re-fetched on every cache invalidation. The
-// failure record is cleared on channel switch so the user can retry
-// by switching away and back.
-//
-// Does NOT invalidate the render cache: the placeholder is already on
-// screen and we have no new bytes to show.
-func (m *Model) HandleImageFailed(key string) {
-	if key == "" {
-		return
-	}
-	if m.imgRenderer == nil {
-		m.imgRenderer = imgrender.NewRenderer()
-	}
-	tracked := m.imgRenderer.MarkFailed(key)
-	debuglog.ImgFetch("messages.HandleImageFailed: channel=%q key=%s was_in_flight=%v",
-		m.channelName, key, tracked)
 }
 
 // Version returns a counter that increments every time the View() output
@@ -711,13 +680,34 @@ func (m *Model) dirty() { m.version++ }
 // cache-nil line). The first reason wins until that rebuild runs.
 func (m *Model) dropCache(reason string) {
 	had := m.cache != nil
-	m.cache = nil
-	m.list.KeepLookups(0)
+	if len(m.messages) == 0 {
+		m.clearEmptyPane()
+	} else {
+		m.cache = nil
+		m.list.KeepLookups(0)
+	}
 	if m.dropReason == "" {
 		m.dropReason = reason
 	}
 	if had {
 		debuglog.Perf("messages.dropCache reason=%s msgs=%d", reason, len(m.messages))
+	}
+}
+
+// clearEmptyPane releases the previous frame even when View's empty branch
+// skips layout. Ordinary invalidation keeps the list's scroll extent.
+func (m *Model) clearEmptyPane() {
+	m.messages = nil
+	m.selected = 0
+	m.cache = nil
+	m.cacheSpacer, m.cacheMoreBelow = "", ""
+	m.staleEntries = nil
+	m.sixelPaints = nil
+	m.countedReplies = nil
+	m.nav = ReactionNav{}
+	m.lastYOffset = 0
+	if len(m.list.Entries()) != 0 {
+		m.list.ClearEntries()
 	}
 }
 
@@ -771,16 +761,33 @@ func (m *Model) InvalidateCache() {
 	m.dirty()
 }
 
+// SetChannelID switches the pane to a different conversation. SetChannel
+// names the header independently, so renaming it does not discard history.
+func (m *Model) SetChannelID(id string) {
+	if m.channelID == id {
+		return
+	}
+	m.channelID = id
+	m.messages = nil
+	m.hiddenOldest, m.hiddenNewest = "", ""
+	m.lastReadTS = ""
+	m.searchTerms = nil
+	m.loading = false
+	m.scrollDirty = false
+	m.chromeCache, m.chromeChannel, m.chromeTopic = "", "", ""
+	m.chromeDMTopic = dmTopic{}
+	m.chromeCacheValid = false
+	if m.imgRenderer != nil {
+		m.imgRenderer.ResetFailed()
+	}
+	m.dropCache("SetChannelID")
+	m.dirty()
+}
+
 func (m *Model) SetChannel(name, topic string) {
 	if m.channelName != name || m.channelTopic != topic {
 		m.chromeCacheValid = false
 		m.dirty()
-		// Different channel = different attachment set; clear the
-		// permanently-failed-image record so the user can retry by
-		// re-entering this channel later.
-		if m.channelName != name && m.imgRenderer != nil {
-			m.imgRenderer.ResetFailed()
-		}
 	}
 	if m.dmTopic != (dmTopic{}) {
 		m.dmTopic = dmTopic{}
@@ -952,6 +959,19 @@ func (m *Model) SetMessages(msgs []MessageItem) {
 	}
 	msgs, m.hiddenOldest, m.hiddenNewest = Visible(m.hide, msgs)
 	m.messages = msgs
+	if len(m.countedReplies) != 0 && len(msgs) != 0 {
+		var retained map[string]map[string]struct{}
+		for _, msg := range msgs {
+			if replies := m.countedReplies[msg.TS]; replies != nil {
+				if retained == nil {
+					retained = make(map[string]map[string]struct{})
+				}
+				retained[msg.TS] = replies
+			}
+		}
+		m.countedReplies = retained
+	}
+	m.staleEntries = nil
 	m.ClearSelection()
 	m.dropCache("SetMessages")
 	// Force the next View() to re-snap yOffset to the new selection -- without
@@ -1017,6 +1037,9 @@ func (m *Model) SwapLocalSent(localTS string, msg MessageItem) bool {
 	}
 	for i := len(m.messages) - 1; i >= 0; i-- {
 		if m.messages[i].TS == localTS {
+			if localTS != msg.TS {
+				m.forgetReplyCounts(localTS)
+			}
 			m.messages[i] = msg
 			m.dropCache("SwapLocalSent")
 			m.dirty()
@@ -1040,7 +1063,8 @@ func (m *Model) RemoveLocalSent(localTS string) bool {
 	}
 	for i := len(m.messages) - 1; i >= 0; i-- {
 		if m.messages[i].TS == localTS {
-			m.messages = append(m.messages[:i], m.messages[i+1:]...)
+			m.messages = slices.Delete(m.messages, i, i+1)
+			m.forgetReplyCounts(localTS)
 			m.dropCache("RemoveLocalSent")
 			m.dirty()
 			m.list.ResetSnap()
@@ -1393,22 +1417,22 @@ func (m *Model) ClampReactionNav() {
 // pass the reply's own TS to dedup. An empty replyTS skips dedup (legacy
 // callers that don't yet pass it).
 func (m *Model) IncrementReplyCount(parentTS, replyTS, userID string) {
-	if replyTS != "" {
-		if m.countedReplies == nil {
-			m.countedReplies = make(map[string]map[string]struct{})
-		}
-		set := m.countedReplies[parentTS]
-		if set == nil {
-			set = make(map[string]struct{})
-			m.countedReplies[parentTS] = set
-		}
-		if _, dup := set[replyTS]; dup {
-			return
-		}
-		set[replyTS] = struct{}{}
+	set := m.countedReplies[parentTS]
+	if _, dup := set[replyTS]; dup {
+		return
 	}
 	for i, msg := range m.messages {
 		if msg.TS == parentTS {
+			if replyTS != "" {
+				if set == nil {
+					set = make(map[string]struct{})
+					if m.countedReplies == nil {
+						m.countedReplies = make(map[string]map[string]struct{})
+					}
+					m.countedReplies[parentTS] = set
+				}
+				set[replyTS] = struct{}{}
+			}
 			// Same as UpdateReaction: the first reply adds a
 			// "[N replies ->]" row, which must not push a message at
 			// the bottom of the pane under the fold.
@@ -1421,6 +1445,13 @@ func (m *Model) IncrementReplyCount(parentTS, replyTS, userID string) {
 			m.dirty()
 			return
 		}
+	}
+}
+
+func (m *Model) forgetReplyCounts(ts string) {
+	delete(m.countedReplies, ts)
+	if len(m.countedReplies) == 0 {
+		m.countedReplies = nil
 	}
 }
 
@@ -1464,7 +1495,8 @@ func (m *Model) SetHuddleRoom(ts string, room *HuddleRoom) bool {
 func (m *Model) RemoveMessageByTS(ts string) bool {
 	for i, msg := range m.messages {
 		if msg.TS == ts {
-			m.messages = append(m.messages[:i], m.messages[i+1:]...)
+			m.messages = slices.Delete(m.messages, i, i+1)
+			m.forgetReplyCounts(ts)
 			if i <= m.selected && m.selected > 0 {
 				m.selected--
 			}
@@ -2654,6 +2686,7 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 	m.list.SetHeight(msgAreaHeight, m.selected)
 
 	if len(m.messages) == 0 {
+		m.clearEmptyPane()
 		text := "No messages yet"
 		if m.loading {
 			frame := styles.SpinnerChars[m.spinnerFrame%len(styles.SpinnerChars)]
@@ -2717,8 +2750,8 @@ func (m *Model) viewInternal(height, width int, applySelection bool) string {
 	}
 
 	// Per-frame image side effects:
-	//   * Kitty image uploads (entry.flushes) are collected from every
-	//     visible entry and written straight to the terminal (below).
+	//   * Deferred image fetches and kitty uploads (entry.Flushes) run
+	//     for visible entries only; upload bytes go straight to the terminal.
 	//   * Sixel images are painted out-of-band when the image's full
 	//     vertical extent is in the window; under partial visibility, or
 	//     where an indicator row would cover it, the per-row halfblock

@@ -22,9 +22,6 @@
 //	imgrender.ImageReadyMsg   - lazy attachment-image fetch
 //	                            landed: invalidate the affected
 //	                            render caches.
-//	imgrender.ImageFailedMsg  - lazy attachment-image fetch
-//	                            permanently failed: clear
-//	                            in-flight bookkeeping.
 //	messages.AvatarReadyMsg   - lazy avatar fetch landed:
 //	                            invalidate both pane caches.
 //	CellMetricsChangedMsg     - the terminal's cell size in pixels
@@ -241,16 +238,17 @@ var reduceIO reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 
 	case imgrender.ImageReadyMsg:
+		if !m.Current() {
+			return nil, true
+		}
 		debuglog.ImgFetch("recv: kind=ready channel=%s ts=%s key=%s req_id=%d",
 			m.Channel, m.TS, m.Key, m.ReqID)
 		// Image attachment finished downloading; invalidate the
 		// messages pane's render cache for the affected channel
 		// so the next View() picks up the cached bytes inline.
-		// Only the specific key's in-flight bit is cleared so
-		// sibling images that are still mid-fetch don't trigger
-		// fresh respawns. Fan out to every window: each model
-		// self-gates by its own channel name (no-op for windows
-		// viewing other channels).
+		// Fan out to every window: each model self-gates by its
+		// channel name. The worker has already cleared its pending
+		// variant without touching other panes or sizes.
 		for _, mp := range a.allWinModels() {
 			mp.HandleImageReady(m.Channel, m.TS, m.Key)
 		}
@@ -386,23 +384,6 @@ var reduceIO reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		a.preview.InvalidateMemo()
 		a.forceSixelRepaint = true
 		debuglog.ImgRender("cell metrics changed to %dx%d px; image context re-pointed, encoded-image caches dropped", m.CellW, m.CellH)
-		return nil, true
-
-	case imgrender.ImageFailedMsg:
-		debuglog.ImgFetch("recv: kind=failed key=%s req_id=%d", m.Key, m.ReqID)
-		// Image attachment fetch hit a permanent failure (all
-		// auths exhausted, or some other terminal error). Clear
-		// the in-flight bit so a future cache invalidation
-		// doesn't keep retrying; don't trigger a re-render --
-		// the placeholder is already on screen and we have no
-		// new bytes to show.
-		for _, mp := range a.allWinModels() {
-			mp.HandleImageFailed(m.Key)
-		}
-		// Mirror the in-flight bookkeeping on the thread panel so
-		// a permanently-failed image isn't re-attempted from the
-		// thread.
-		a.threadPanel.HandleImageFailed(m.Key)
 		return nil, true
 	}
 	return nil, false

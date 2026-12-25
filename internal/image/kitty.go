@@ -10,9 +10,10 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
+	"unsafe"
 
 	"github.com/gammons/slk/internal/debuglog"
+	"github.com/gammons/slk/internal/memcache"
 	"golang.org/x/image/draw"
 )
 
@@ -88,60 +89,19 @@ func forTerminal(seq string) string {
 type KittyRenderer struct {
 	registry *Registry
 
-	mu      sync.Mutex
-	sources map[string]image.Image
-	// placeholders memoizes buildPlaceholderLines results so warm
-	// RenderKey calls (fresh=false: image already uploaded) skip the
-	// cells.Y * cells.X strings.Builder cost on every render.
-	//
-	// The output of buildPlaceholderLines is fully deterministic in
-	// (id, target): each cell encodes the kitty image id in its SGR
-	// foreground color plus row/col diacritics, none of which depend
-	// on any state outside id/cells. Therefore the cached slice can
-	// be returned by reference safely -- callers never mutate the
-	// returned lines (verified by lipgloss / viewport / messagepane
-	// flatten paths).
-	//
-	// Cache is never evicted: even if the registry recycles an id
-	// (a different image binds to id N later), the cached lines
-	// still encode "color N" which the terminal resolves to whichever
-	// image currently owns id N -- producing correct output by
-	// indirection. Memory cost is O(images_seen * avg_lines_per_image)
-	// per session, ~12KB per typical 60x20 cached image.
-	placeholders map[placeholderKey][]string
+	// mu protects geometry and coordinates payload admission with upload
+	// completion. Neither encoding nor writing to the terminal holds it.
+	mu sync.Mutex
 
-	// payloads memoizes the base64-encoded PNG payload per (id, target).
-	//
-	// Why this exists: Registry.Lookup keeps returning fresh=true for
-	// any image whose OnFlush has never fired -- and OnFlush only fires
-	// for messages whose cache entry currently sits inside the visible
-	// window (see messages.Model's View, which runs each visible
-	// entry's EntryPayload.Flushes). For an
-	// image-heavy channel with 21 images but only ~5 visible at a
-	// time, 16 of the 21 images would re-pay bilinear-resize +
-	// PNG-encode + base64 on EVERY buildCache because their
-	// MarkUploaded was never called. That cost (~22 ms/image at
-	// typical Slack thumbnail sizes) is the dominant remaining channel-
-	// switch latency observed in slk-debug.log perf traces.
-	//
-	// The cache is keyed by (id, target). The source image bound to
-	// `key` via SetSource is content-addressable upstream (BK-<sha1>
-	// from URL, or F-<fileID>) so the same key always binds the same
-	// pixel data -- the cached payload is safe to reuse across
-	// arbitrarily many RenderKey calls within a session. Registry IDs
-	// are monotonic and never reused, so (id, target) → payload is
-	// stable for the session.
-	//
-	// Memory cost: a 480x256 RGBA → PNG → base64 typically encodes to
-	// ~10-30KB. For ~1000 distinct images per long session, ~20MB.
-	// Acceptable; if it ever becomes a concern, an LRU eviction can
-	// be added without changing the contract.
-	payloads map[placeholderKey]string
+	// Placeholders are immutable and can be rebuilt after eviction.
+	placeholders *memcache.Cache[placeholderKey, []string]
 
-	// geometry records, per image ID, the cell footprint and the pixel
-	// size of the payload that was encoded for it. KittyEmulated needs
-	// it to crop a partly visible image: the crop is in source pixels,
-	// and the cell size may have changed since the upload (font zoom).
+	// Reuse encoded uploads for pending renders. Each OnFlush holds its
+	// own reference so eviction or a different flush cannot invalidate it.
+	payloads *memcache.Cache[placeholderKey, string]
+
+	// Keep geometry for the full lifetime of the ID. KittyEmulated needs
+	// the original pixel dimensions to crop uploads even after font zoom.
 	geometry map[uint32]ImageGeometry
 }
 
@@ -152,8 +112,8 @@ type ImageGeometry struct {
 	PxW, PxH   int
 }
 
-// Geometry returns what was recorded for id when its payload was
-// encoded, or false if this renderer never encoded it.
+// Geometry returns the cell footprint and pixel dimensions chosen for id,
+// or false if this renderer never prepared its upload.
 func (k *KittyRenderer) Geometry(id uint32) (ImageGeometry, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -161,54 +121,42 @@ func (k *KittyRenderer) Geometry(id uint32) (ImageGeometry, bool) {
 	return g, ok
 }
 
-// placeholderKey scopes the buildPlaceholderLines memo by the inputs
-// the function actually consumes: the kitty image id (encoded into
-// every cell's SGR foreground) and the cell dimensions. Reused as
-// the key for the payload memo -- both caches scope by the same
-// (id, target) tuple.
+// Both memos key by image ID and target cells.
 type placeholderKey struct {
 	id     uint32
 	cellsX int
 	cellsY int
 }
 
+const (
+	kittyPayloadBudget     = 10 << 20
+	kittyPlaceholderBudget = 2 << 20
+)
+
 // NewKittyRenderer constructs a kitty renderer backed by the given registry.
 func NewKittyRenderer(reg *Registry) *KittyRenderer {
 	return &KittyRenderer{
 		registry:     reg,
-		sources:      map[string]image.Image{},
-		placeholders: map[placeholderKey][]string{},
-		payloads:     map[placeholderKey]string{},
+		placeholders: memcache.New[placeholderKey, []string](kittyPlaceholderBudget),
+		payloads:     memcache.New[placeholderKey, string](kittyPayloadBudget),
 		geometry:     map[uint32]ImageGeometry{},
 	}
 }
 
-// Render dispatches by content; convenience path for one-off renders.
-// For repeated renders of the same image, prefer SetSource + RenderKey.
+// Render is the convenience path for one-off renders.
+// Use RenderKey when distinct images may share the same dimensions.
 func (k *KittyRenderer) Render(img image.Image, target image.Point) Render {
 	key := fmt.Sprintf("anon-%v-%dx%d", img.Bounds(), target.X, target.Y)
-	k.SetSource(key, img)
-	return k.RenderKey(key, target)
+	return k.RenderKey(key, img, target)
 }
 
-// SetSource binds a stable cache key to an image. Subsequent RenderKey calls
-// with the same key reuse the registered image for upload bytes.
-func (k *KittyRenderer) SetSource(key string, img image.Image) {
-	k.mu.Lock()
-	k.sources[key] = img
-	k.mu.Unlock()
-}
-
-// RenderKey produces a Render for the given (key, target).
-// On the first call for a (key, target) pair, OnFlush is set to upload the
-// image bytes; subsequent calls return OnFlush=nil.
-func (k *KittyRenderer) RenderKey(key string, target image.Point) Render {
-	k.mu.Lock()
-	src, ok := k.sources[key]
-	k.mu.Unlock()
-	if !ok || target.X <= 0 || target.Y <= 0 {
+// RenderKey renders src under a stable key. The same key and target must
+// refer to the same image. Until one upload succeeds, each render includes
+// its own OnFlush; subsequent renders reuse the ID without uploading again.
+func (k *KittyRenderer) RenderKey(key string, src image.Image, target image.Point) Render {
+	if src == nil || target.X <= 0 || target.Y <= 0 {
 		reason := "no_source"
-		if ok {
+		if src != nil {
 			reason = "zero_target"
 		}
 		debuglog.ImgRender("kitty.RenderKey: key=%s target=(%d,%d) abort reason=%s",
@@ -218,19 +166,13 @@ func (k *KittyRenderer) RenderKey(key string, target image.Point) Render {
 
 	id, fresh := k.registry.Lookup(key, target)
 
-	// Fast path: cached placeholder lines for (id, target). The lines
-	// are deterministic in those inputs so the cache result is
-	// byte-identical to a freshly-computed slice -- guarded by
-	// TestKitty_RenderKeyWarmMatchesCold.
+	// Cache only the deterministic placeholder lines, not source pixels.
 	phKey := placeholderKey{id: id, cellsX: target.X, cellsY: target.Y}
-	k.mu.Lock()
-	lines, phHit := k.placeholders[phKey]
-	k.mu.Unlock()
+	lines, phHit := k.placeholders.Get(phKey)
 	if !phHit {
-		lines = buildPlaceholderLines(id, target)
-		k.mu.Lock()
-		k.placeholders[phKey] = lines
-		k.mu.Unlock()
+		var lineBytes int64
+		lines, lineBytes = buildPlaceholderLines(id, target)
+		k.placeholders.Set(phKey, lines, int64(unsafe.Sizeof(phKey))+lineBytes)
 	}
 	debuglog.ImgRender("kitty.RenderKey: key=%s target=(%d,%d) image_id=%d fresh=%v lines=%d ph_cache=%v",
 		key, target.X, target.Y, id, fresh, len(lines), phHit)
@@ -241,75 +183,72 @@ func (k *KittyRenderer) RenderKey(key string, target image.Point) Render {
 		Fallback: lines,
 		ID:       id,
 	}
-	if fresh {
-		// Off-screen viewEntries never get their OnFlush fired, so
-		// Registry.Lookup keeps returning fresh=true for them on every
-		// buildCache. Without the payload cache, this re-pays bilinear
-		// resize + PNG encode + base64 -- the dominant channel-switch
-		// cost for image-heavy channels. The cache short-circuits the
-		// expensive work; the upload bytes are STILL emitted via
-		// OnFlush so the terminal eventually receives them (idempotent
-		// from kitty's perspective: re-transmitting the same image id
-		// just re-asserts the binding).
-		payloadKey := phKey
-		k.mu.Lock()
-		payload, payloadHit := k.payloads[payloadKey]
-		k.mu.Unlock()
-		if !payloadHit {
-			// Encode against the terminal's real cell size, not a
-			// hardcoded 8x16. The placement is by cell either way, so
-			// this does not move the image — it decides how many
-			// pixels the terminal has to work with when it scales the
-			// image across those cells. See measuredCellPixels.
-			cw, ch := measuredCellPixels()
-			pxW := target.X * cw
-			pxH := target.Y * ch
-			resized := image.NewRGBA(image.Rect(0, 0, pxW, pxH))
-			// Kitty carries alpha itself; keep it so emoji margins show
-			// the row's own background (selection tint, sidebar).
-			draw.BiLinear.Scale(resized, resized.Bounds(), src, src.Bounds(), draw.Over, nil)
-			var pngBuf bytes.Buffer
-			if err := imgpng.Encode(&pngBuf, resized); err == nil {
-				payload = base64.StdEncoding.EncodeToString(pngBuf.Bytes())
-				k.mu.Lock()
-				k.payloads[payloadKey] = payload
-				k.geometry[id] = ImageGeometry{Cols: target.X, Rows: target.Y, PxW: pxW, PxH: pxH}
-				k.mu.Unlock()
-			} else {
-				// Encode failed; without a payload we can't build an
-				// OnFlush. Return r without one and let the caller
-				// fall back to its placeholder lines (still drawn,
-				// just never resolved by the terminal).
-				return r
-			}
+	if !fresh {
+		return r
+	}
+
+	payload, payloadHit := k.payloads.Get(phKey)
+	if !payloadHit {
+		g := k.uploadGeometry(id, target)
+		bounds := src.Bounds()
+		if bounds.Dx() != g.PxW || bounds.Dy() != g.PxH {
+			// Keep alpha so transparent pixels show the cell background.
+			resized := image.NewRGBA(image.Rect(0, 0, g.PxW, g.PxH))
+			draw.BiLinear.Scale(resized, resized.Bounds(), src, bounds, draw.Over, nil)
+			src = resized
 		}
-		imgID := id
-		cellsCols := target.X
-		cellsRows := target.Y
-		reg := k.registry
-		// fired guards against per-closure double-emission (e.g. the
-		// same cache entry being flushed twice in one frame). The
-		// registry's MarkUploaded guards against double-emission
-		// across DIFFERENT closures for the same (key, target) —
-		// without that, a cache rebuild that discards an unfired
-		// closure (e.g. SetMessages on the messages pane) would
-		// leave the registry thinking the upload had landed when in
-		// fact no bytes were ever sent.
-		var fired atomic.Bool
-		r.OnFlush = func(w io.Writer) error {
-			if !fired.CompareAndSwap(false, true) {
-				return nil
-			}
-			debuglog.ImgRender("kitty.OnFlush: image_id=%d cells=(%d,%d) payload_len=%d payload_cache=%v",
-				imgID, cellsCols, cellsRows, len(payload), payloadHit)
-			if err := emitKittyUpload(w, imgID, payload, cellsCols, cellsRows); err != nil {
-				return err
-			}
-			reg.MarkUploaded(imgID)
+		var pngBuf bytes.Buffer
+		if err := imgpng.Encode(&pngBuf, src); err != nil {
+			// No upload is possible. Keep the placeholder footprint.
+			return r
+		}
+		payload = base64.StdEncoding.EncodeToString(pngBuf.Bytes())
+
+		k.mu.Lock()
+		// A pending flush may have succeeded while this render encoded.
+		// Do not put bytes back into the memo after successful delivery.
+		if _, pending := k.registry.Lookup(key, target); pending {
+			cost := int64(unsafe.Sizeof(phKey)+unsafe.Sizeof(payload)) + int64(len(payload))
+			k.payloads.Set(phKey, payload, cost)
+		}
+		k.mu.Unlock()
+	}
+
+	r.payloadBytes = int64(len(payload))
+	var flushMu sync.Mutex
+	r.OnFlush = func(w io.Writer) error {
+		flushMu.Lock()
+		defer flushMu.Unlock()
+		if payload == "" {
 			return nil
 		}
+		debuglog.ImgRender("kitty.OnFlush: image_id=%d cells=(%d,%d) payload_len=%d payload_cache=%v",
+			id, target.X, target.Y, len(payload), payloadHit)
+		if err := emitKittyUpload(w, id, payload, target.X, target.Y); err != nil {
+			return err
+		}
+		payload = ""
+		k.mu.Lock()
+		k.registry.MarkUploaded(id)
+		k.payloads.Delete(phKey)
+		k.mu.Unlock()
+		return nil
 	}
 	return r
+}
+
+func (k *KittyRenderer) uploadGeometry(id uint32, target image.Point) ImageGeometry {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if g, ok := k.geometry[id]; ok {
+		return g
+	}
+	// Use measured cell pixels on the first encode. An evicted pending
+	// upload must still encode at the same dimensions as existing flushes.
+	cw, ch := measuredCellPixels()
+	g := ImageGeometry{Cols: target.X, Rows: target.Y, PxW: target.X * cw, PxH: target.Y * ch}
+	k.geometry[id] = g
+	return g
 }
 
 // emitKittyUpload writes the kitty graphics protocol APC sequence to
@@ -371,11 +310,14 @@ func emitKittyUpload(w io.Writer, id uint32, payload string, cols, rows int) err
 		}
 		sb.WriteString(forTerminal(fmt.Sprintf("\x1b_G%s;%s\x1b\\", hdr, payload[i:end])))
 	}
-	_, err := io.WriteString(w, sb.String())
+	n, err := io.WriteString(w, sb.String())
+	if err == nil && n != sb.Len() {
+		return io.ErrShortWrite
+	}
 	return err
 }
 
-func buildPlaceholderLines(id uint32, cells image.Point) []string {
+func buildPlaceholderLines(id uint32, cells image.Point) ([]string, int64) {
 	// Per kitty spec: image ID is encoded in the foreground color as a
 	// 24-bit number. In truecolor SGR \e[38;2;R;G;Bm the natural
 	// interpretation is (R << 16) | (G << 8) | B, so R = byte 2 (high),
@@ -392,6 +334,7 @@ func buildPlaceholderLines(id uint32, cells image.Point) []string {
 	reset := "\x1b[39m"
 
 	lines := make([]string, cells.Y)
+	lineBytes := int64(unsafe.Sizeof(lines)) + int64(cells.Y)*int64(unsafe.Sizeof(""))
 	for row := 0; row < cells.Y; row++ {
 		var sb strings.Builder
 		sb.WriteString(sgr)
@@ -403,8 +346,9 @@ func buildPlaceholderLines(id uint32, cells image.Point) []string {
 		}
 		sb.WriteString(reset)
 		lines[row] = sb.String()
+		lineBytes += int64(sb.Cap())
 	}
-	return lines
+	return lines, lineBytes
 }
 
 func diacritic(i int) rune {

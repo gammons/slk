@@ -41,8 +41,7 @@ func TestAuthorStatusEmojiUsesMessageImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			kitty := imgpkg.NewKittyRenderer(imgpkg.NewRegistry())
-			kitty.SetSource(key, src)
-			placed := kitty.RenderKey(key, image.Pt(2, 1))
+			placed := kitty.RenderKey(key, src, image.Pt(2, 1))
 			fetcher := newFakePlaceFetcher()
 			fetcher.setPrerendered(key, image.Pt(2, 1), placed)
 			msg := MessageItem{TS: "1.0", UserID: "U_FIXTURE", UserName: "fixture", Text: tc.body}

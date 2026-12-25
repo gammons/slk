@@ -215,14 +215,10 @@ func (p *Preview) renderImage(proto Protocol, target image.Point) Render {
 	}
 	var r Render
 	if proto == ProtoKitty && p.fid != "" {
-		// Bind the kitty source to the file, not to RenderImage's
-		// one-off key: that key is the image's bounds and target, so
-		// same-size siblings shared one kitty image and cycling kept
-		// showing the first (#199). PV- keeps the full-size preview
-		// apart from the inline thumbnail's F-<fileID> source.
-		key := "PV-" + p.fid
-		kittyRendererInstance.SetSource(key, p.img)
-		r = kittyRendererInstance.RenderKey(key, target)
+		// Key the preview by file. The one-off renderer keys by bounds
+		// and target, which made same-size siblings share an ID (#199).
+		// PV- also keeps the preview separate from the inline thumbnail.
+		r = kittyRendererInstance.RenderKey("PV-"+p.fid, p.img, target)
 	} else {
 		r = RenderImage(proto, p.img, target)
 	}

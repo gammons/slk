@@ -243,7 +243,7 @@ type Notifications struct {
 type CacheConfig struct {
 	MessageRetentionDays int `toml:"message_retention_days"`
 	MaxDBSizeMB          int `toml:"max_db_size_mb"`
-	// MaxImageCacheMB caps the on-disk/in-memory image cache size in MB.
+	// MaxImageCacheMB limits the on-disk image cache in MiB, not process memory.
 	MaxImageCacheMB int64 `toml:"max_image_cache_mb"`
 	// IdentityTTLDays is how long a resolved user or bot identity (name
 	// and avatar) is trusted before the next sighting refetches it, so

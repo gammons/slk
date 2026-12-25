@@ -247,9 +247,8 @@ func TestFetcher_CachedReturnsFalseOnMemoMissEvenWithDiskHit(t *testing.T) {
 // is already on disk (cold-start visit to a previously-rendered
 // channel). Pre-fix each call paid open + image.Decode + downscale on
 // the UI thread (~100-200ms per image at typical Slack thumb sizes,
-// summing to multi-second freezes). Post-fix each call is a pure
-// sync.Map miss returning (nil, false) instantly; the caller spawns
-// a background goroutine to do the work.
+// summing to multi-second freezes). Now a cold memo lookup returns
+// (nil, false); the caller spawns a background goroutine to do the work.
 func BenchmarkFetcher_CachedColdMemoDiskHit(b *testing.B) {
 	pngBytes := tinyPNG(b, 600, 400, imgcolor.RGBA{255, 0, 0, 255})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -274,20 +273,10 @@ func BenchmarkFetcher_CachedColdMemoDiskHit(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	// We want to measure the COLD path (memo miss + disk decode +
-	// downscale) per iteration, not just the first call. Wipe the
-	// memo before every iteration so each measured call exercises
-	// the cold branch. b.StopTimer / b.StartTimer is used to keep
-	// the wipe out of the measured time.
+	f.decoded.Clear()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		b.StopTimer()
-		f.decoded.Range(func(k, _ any) bool {
-			f.decoded.Delete(k)
-			return true
-		})
 		key := keyN(i % N)
-		b.StartTimer()
 		_, _ = f.Cached(key, target)
 	}
 }
@@ -389,15 +378,15 @@ func TestFetcher_FetchPopulatesPrerender(t *testing.T) {
 	}
 }
 
-// bgChangeImage changes the encode background the first time its pixels
-// are read, the way a theme switch landing mid-encode would.
-type bgChangeImage struct {
+// pixelReadImage runs a hook on the first read, while encoding is underway.
+type pixelReadImage struct {
 	image.Image
-	once sync.Once
+	once   sync.Once
+	onRead func()
 }
 
-func (i *bgChangeImage) At(x, y int) imgcolor.Color {
-	i.once.Do(func() { SetEncodeBackground(imgcolor.RGBA{R: 7, G: 8, B: 9, A: 255}) })
+func (i *pixelReadImage) At(x, y int) imgcolor.Color {
+	i.once.Do(i.onRead)
 	return i.Image.At(x, y)
 }
 
@@ -412,7 +401,10 @@ func TestMaybePrerender_DropsResultWhenBackgroundChanges(t *testing.T) {
 	f.ConfigurePrerender(ProtoHalfBlock)
 
 	cellTarget := image.Pt(4, 2)
-	src := &bgChangeImage{Image: image.NewRGBA(image.Rect(0, 0, 8, 4))}
+	src := &pixelReadImage{
+		Image:  image.NewRGBA(image.Rect(0, 0, 8, 4)),
+		onRead: func() { SetEncodeBackground(imgcolor.RGBA{R: 7, G: 8, B: 9, A: 255}) },
+	}
 	f.maybePrerender("bgkey", src, cellTarget)
 
 	if _, ok := f.Prerendered("bgkey", cellTarget, ProtoHalfBlock); ok {
@@ -525,12 +517,11 @@ func TestConfigurePrerender_SameProtocolKeepsCache(t *testing.T) {
 	// switch re-encodes each visible image on the UI thread.
 	f := NewFetcher(nil, nil)
 	f.ConfigurePrerender(ProtoSixel)
-	key := prerenderKey("F123-480", image.Pt(60, 12), ProtoSixel)
-	f.prerendered.Store(key, Render{Cells: image.Pt(60, 12)})
+	f.maybePrerender("F123-480", stubPreviewImage(), image.Pt(4, 2))
 
 	f.ConfigurePrerender(ProtoSixel)
 
-	if _, ok := f.Prerendered("F123-480", image.Pt(60, 12), ProtoSixel); !ok {
+	if _, ok := f.Prerendered("F123-480", image.Pt(4, 2), ProtoSixel); !ok {
 		t.Error("re-configure with the same protocol dropped the cached render")
 	}
 }
@@ -540,14 +531,18 @@ func TestConfigurePrerender_ProtocolChangeResetsCache(t *testing.T) {
 	// (terminal capability re-probe) must drop it.
 	f := NewFetcher(nil, nil)
 	f.ConfigurePrerender(ProtoSixel)
-	f.prerendered.Store(prerenderKey("F123-480", image.Pt(60, 12), ProtoSixel), Render{Cells: image.Pt(60, 12)})
+	target := image.Pt(4, 2)
+	f.maybePrerender("F123-480", stubPreviewImage(), target)
+	if _, ok := f.Prerendered("F123-480", target, ProtoSixel); !ok {
+		t.Fatal("expected prerender before switching protocol")
+	}
 
 	f.ConfigurePrerender(ProtoHalfBlock)
 
-	if _, ok := f.Prerendered("F123-480", image.Pt(60, 12), ProtoSixel); ok {
+	if _, ok := f.Prerendered("F123-480", target, ProtoSixel); ok {
 		t.Error("protocol change kept a render encoded for the old protocol")
 	}
-	if _, ok := f.Prerendered("F123-480", image.Pt(60, 12), ProtoHalfBlock); ok {
+	if _, ok := f.Prerendered("F123-480", target, ProtoHalfBlock); ok {
 		t.Error("protocol change kept an entry under the new protocol that was never stored for it")
 	}
 }

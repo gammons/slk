@@ -10,6 +10,7 @@ import (
 
 	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/debuglog"
+	"github.com/gammons/slk/internal/memcache"
 )
 
 // TTL bounds how stale cached membership can be before EnsureFresh
@@ -26,6 +27,8 @@ const TTL = 24 * time.Hour
 // minutes throttles that loop without wedging a transiently failing
 // channel for the full TTL.
 const FailureBackoff = 5 * time.Minute
+
+const maxCachedChannels = 20
 
 // ConversationMemberAPI is the slack-client subset Manager needs.
 // Decoupled from *slackclient.Client for testability.
@@ -45,6 +48,11 @@ type UserResolver interface {
 // with a ui.ChannelMembershipMsg.
 type PushFunc func(channelID string, memberIDs []string)
 
+type channelMembership struct {
+	members   map[string]struct{} // nil until the first full fetch
+	fetchedAt int64
+}
+
 // Manager owns per-channel member state for one workspace.
 type Manager struct {
 	workspaceID string
@@ -53,11 +61,12 @@ type Manager struct {
 	push        PushFunc
 	resolver    UserResolver
 
-	mu          sync.Mutex
-	members     map[string]map[string]struct{} // channelID -> member set; absent until a full fetch has succeeded
-	fetching    map[string]struct{}            // in-flight sentinel by channelID
-	lastFetched map[string]time.Time           // last successful full-fetch (in-memory, for dedup)
-	lastFailed  map[string]time.Time           // last failed fetch; backs off retries
+	// Serialize SQLite operations with cache updates and snapshot copies.
+	mu               sync.Mutex
+	members          *memcache.Cache[string, channelMembership]
+	fetching         map[string]map[string]bool // in-flight channels and latest deltas by user (true = join)
+	lastFailed       map[string]time.Time
+	lastFailureSweep time.Time
 
 	// now is the clock for TTL and FailureBackoff; time.Now outside tests.
 	now func() time.Time
@@ -71,10 +80,8 @@ func New(workspaceID string, api ConversationMemberAPI, db *cache.DB, push PushF
 		db:          db,
 		push:        push,
 		resolver:    resolver,
-		members:     map[string]map[string]struct{}{},
-		fetching:    map[string]struct{}{},
-		lastFetched: map[string]time.Time{},
-		lastFailed:  map[string]time.Time{},
+		members:     memcache.New[string, channelMembership](maxCachedChannels),
+		fetching:    make(map[string]map[string]bool),
 		now:         time.Now,
 	}
 }
@@ -93,67 +100,99 @@ func New(workspaceID string, api ConversationMemberAPI, db *cache.DB, push PushF
 // goroutine in that case. Calling from a WebSocket-reader goroutine
 // or any background goroutine is safe.
 func (m *Manager) EnsureFresh(ctx context.Context, channelID string) {
-	m.loadIntoMemory(channelID)
-	m.pushSnapshot(channelID)
-
-	fetchedAt, ok, err := m.db.GetChannelMembershipMeta(m.workspaceID, channelID)
-	if err != nil {
-		// Treat read error as stale — better to refetch than to wedge.
-		ok = false
+	m.mu.Lock()
+	entry, resident := m.members.Get(channelID)
+	if entry.members == nil {
+		ids, fetchedAt, known := m.readMembersLocked(channelID)
+		if known {
+			entry = channelMembership{members: memberSet(ids), fetchedAt: fetchedAt}
+		}
+		if !resident || known {
+			m.members.Set(channelID, entry, 1)
+		}
 	}
-	fresh := ok && m.now().Sub(time.Unix(fetchedAt, 0)) < TTL
-	if fresh {
-		return
+	snapshot := m.snapshot(entry.members)
+	fresh := m.isFresh(entry.fetchedAt)
+	m.mu.Unlock()
+	m.pushSnapshot(channelID, snapshot)
+	if !fresh {
+		go m.backgroundFetch(ctx, channelID)
 	}
-	go m.backgroundFetch(ctx, channelID)
 }
 
-// loadIntoMemory reads the cached member set into the in-memory map
-// if not already present. Safe to call repeatedly. Without a meta row
-// any cached rows are join deltas, not a member list.
-func (m *Manager) loadIntoMemory(channelID string) {
-	m.mu.Lock()
-	_, have := m.members[channelID]
-	m.mu.Unlock()
-	if have {
-		return
-	}
-	if _, fetched, err := m.db.GetChannelMembershipMeta(m.workspaceID, channelID); err != nil || !fetched {
-		return
+// readMembersLocked loads a known full list without admitting it to the
+// memory cache. Without a meta row, cached rows are join deltas only.
+func (m *Manager) readMembersLocked(channelID string) ([]string, int64, bool) {
+	fetchedAt, known, err := m.db.GetChannelMembershipMeta(m.workspaceID, channelID)
+	if err != nil || !known {
+		return nil, 0, false
 	}
 	ids, err := m.db.ListChannelMembers(m.workspaceID, channelID)
 	if err != nil {
-		return
+		return nil, 0, false
 	}
+	return ids, fetchedAt, true
+}
+
+func memberSet(ids []string) map[string]struct{} {
 	set := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		set[id] = struct{}{}
 	}
-	m.mu.Lock()
-	if _, raced := m.members[channelID]; !raced {
-		m.members[channelID] = set
-	}
-	m.mu.Unlock()
+	return set
 }
 
-// pushSnapshot calls the push callback with the current in-memory
-// member set for a channel. Unknown channels are not pushed, which
-// leaves the UI in its not-loaded state.
-func (m *Manager) pushSnapshot(channelID string) {
-	m.mu.Lock()
-	set, known := m.members[channelID]
-	if !known {
-		m.mu.Unlock()
-		return
-	}
+func memberIDs(set map[string]struct{}) []string {
 	ids := make([]string, 0, len(set))
 	for id := range set {
 		ids = append(ids, id)
 	}
-	m.mu.Unlock()
-	if m.push != nil {
+	return ids
+}
+
+// snapshot copies a known set while it is still protected by mu.
+// The slice can be sent even if the set is evicted before the push.
+func (m *Manager) snapshot(set map[string]struct{}) []string {
+	if m.push == nil || set == nil {
+		return nil
+	}
+	return memberIDs(set)
+}
+
+func (m *Manager) pushSnapshot(channelID string, ids []string) {
+	if m.push != nil && ids != nil {
 		m.push(channelID, ids)
 	}
+}
+
+func (m *Manager) isFresh(fetchedAt int64) bool {
+	return fetchedAt != 0 && m.now().Sub(time.Unix(fetchedAt, 0)) < TTL
+}
+
+// Keep retry suppression independent of member-set eviction. Sweep
+// opportunistically so failures do not accumulate for the whole session.
+func (m *Manager) pruneFailuresLocked(now time.Time) {
+	if now.Sub(m.lastFailureSweep) < FailureBackoff {
+		return
+	}
+	for channelID, failedAt := range m.lastFailed {
+		if now.Sub(failedAt) >= FailureBackoff {
+			delete(m.lastFailed, channelID)
+		}
+	}
+	if len(m.lastFailed) == 0 {
+		m.lastFailed = nil
+	}
+	m.lastFailureSweep = now
+}
+
+func (m *Manager) recordFailureLocked(channelID string) {
+	now := m.now()
+	m.pruneFailuresLocked(now)
+	if m.lastFailed == nil {
+		m.lastFailed = make(map[string]time.Time)
+	}
+	m.lastFailed[channelID] = now
 }
 
 // backgroundFetch performs a single GetUsersInConversation call,
@@ -166,36 +205,27 @@ func (m *Manager) backgroundFetch(ctx context.Context, channelID string) {
 		m.mu.Unlock()
 		return
 	}
-	// Also dedup against an in-memory recent-fetch timestamp: a prior
-	// goroutine may have already completed and released the sentinel
-	// before this one arrived. The DB-backed TTL check in EnsureFresh
-	// can't catch this because a flurry of concurrent EnsureFresh calls
-	// all read the (empty) meta before any one of them persists.
-	if last, ok := m.lastFetched[channelID]; ok && m.now().Sub(last) < TTL {
+	now := m.now()
+	m.pruneFailuresLocked(now)
+	// A recent failure still suppresses retries after ForceStale.
+	if last, ok := m.lastFailed[channelID]; ok && now.Sub(last) < FailureBackoff {
 		m.mu.Unlock()
 		return
 	}
-	// A recent failure suppresses the retry. ForceStale clears
-	// lastFetched but deliberately NOT lastFailed: ForceStale runs on
-	// every websocket reconnect, and a channel whose fetch keeps
-	// failing (e.g. one this workspace's token cannot see) would
-	// otherwise be re-fetched on every flap.
-	if last, ok := m.lastFailed[channelID]; ok && m.now().Sub(last) < FailureBackoff {
+	// Another fetch may have completed since EnsureFresh decided to
+	// refresh. SQLite remains authoritative even after memory eviction.
+	if fetchedAt, ok, err := m.db.GetChannelMembershipMeta(m.workspaceID, channelID); err == nil && ok && m.isFresh(fetchedAt) {
 		m.mu.Unlock()
 		return
 	}
-	m.fetching[channelID] = struct{}{}
+	m.fetching[channelID] = nil
 	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		delete(m.fetching, channelID)
-		m.mu.Unlock()
-	}()
 
 	ids, err := m.api.GetUsersInConversation(ctx, channelID)
 	if err != nil {
 		m.mu.Lock()
-		m.lastFailed[channelID] = m.now()
+		delete(m.fetching, channelID)
+		m.recordFailureLocked(channelID)
 		m.mu.Unlock()
 		return
 	}
@@ -222,26 +252,47 @@ func (m *Manager) backgroundFetch(ctx context.Context, channelID string) {
 	// picker's in-channel ordering reads. Names for members slk has
 	// not met come from the cache, the boot response, and on-demand
 	// resolution when a row is actually rendered.
-	now := m.now().Unix()
-	if err := m.db.ReplaceChannelMembers(m.workspaceID, channelID, ids, now); err != nil {
-		// Same as a failed API call: record it so the backoff holds,
-		// rather than letting the next EnsureFresh refetch at once (#191).
-		debuglog.Cache("ReplaceChannelMembers: channel=%s ERR=%v", channelID, err)
-		m.mu.Lock()
-		m.lastFailed[channelID] = m.now()
+	m.mu.Lock()
+	changes := m.fetching[channelID]
+	delete(m.fetching, channelID)
+	var set map[string]struct{}
+	var snapshot []string
+	if len(changes) > 0 {
+		// The API response can predate live events received in flight.
+		// Apply those events before replacing the SQLite rows.
+		set = memberSet(ids)
+		for userID, joined := range changes {
+			if joined {
+				set[userID] = struct{}{}
+			} else {
+				delete(set, userID)
+			}
+		}
+		ids = memberIDs(set)
+		snapshot = ids
+	}
+	fetchedAt := m.now().Unix()
+	if err := m.db.ReplaceChannelMembers(m.workspaceID, channelID, ids, fetchedAt); err != nil {
+		// A write failure uses the same backoff as an API failure (#191).
+		m.recordFailureLocked(channelID)
 		m.mu.Unlock()
+		debuglog.Cache("ReplaceChannelMembers: channel=%s ERR=%v", channelID, err)
 		return
 	}
-	set := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		set[id] = struct{}{}
+	// If newer visits evicted this channel, send the result without
+	// displacing one of those newer entries.
+	if _, resident := m.members.Get(channelID); resident {
+		if set == nil {
+			set = memberSet(ids)
+		}
+		m.members.Set(channelID, channelMembership{members: set, fetchedAt: fetchedAt}, 1)
 	}
-	m.mu.Lock()
-	m.members[channelID] = set
-	m.lastFetched[channelID] = m.now()
 	delete(m.lastFailed, channelID)
+	if m.push != nil && snapshot == nil {
+		snapshot = append(make([]string, 0, len(ids)), ids...)
+	}
 	m.mu.Unlock()
-	m.pushSnapshot(channelID)
+	m.pushSnapshot(channelID, snapshot)
 }
 
 // ApplyJoin records a single membership addition (from a
@@ -250,36 +301,53 @@ func (m *Manager) backgroundFetch(ctx context.Context, channelID string) {
 // If a UserResolver is configured, ApplyJoin invokes it for the user
 // (resolver dedupes via its inflight map; redundant calls are cheap).
 func (m *Manager) ApplyJoin(channelID, userID string) {
-	now := m.now().Unix()
-	if err := m.db.UpsertChannelMember(m.workspaceID, channelID, userID, now); err != nil {
-		return
-	}
-	// Load first: otherwise a join landing while EnsureFresh loads this
-	// channel is missing from the set it installs.
-	m.loadIntoMemory(channelID)
-	m.mu.Lock()
-	if set, known := m.members[channelID]; known {
-		set[userID] = struct{}{}
-	}
-	m.mu.Unlock()
-
-	if m.resolver != nil {
-		m.resolver.Request(userID)
-	}
-	m.pushSnapshot(channelID)
+	m.applyDelta(channelID, userID, true)
 }
 
 // ApplyLeave records a single membership removal.
 func (m *Manager) ApplyLeave(channelID, userID string) {
-	if err := m.db.DeleteChannelMember(m.workspaceID, channelID, userID); err != nil {
+	m.applyDelta(channelID, userID, false)
+}
+
+func (m *Manager) applyDelta(channelID, userID string, joined bool) {
+	m.mu.Lock()
+	var err error
+	if joined {
+		err = m.db.UpsertChannelMember(m.workspaceID, channelID, userID, m.now().Unix())
+	} else {
+		err = m.db.DeleteChannelMember(m.workspaceID, channelID, userID)
+	}
+	if err != nil {
+		m.mu.Unlock()
 		return
 	}
-	m.mu.Lock()
-	if set := m.members[channelID]; set != nil {
-		delete(set, userID)
+
+	if changes, fetching := m.fetching[channelID]; fetching {
+		if changes == nil {
+			changes = make(map[string]bool)
+			m.fetching[channelID] = changes
+		}
+		changes[userID] = joined
+	}
+	var snapshot []string
+	if entry, resident := m.members.Get(channelID); resident && entry.members != nil {
+		if joined {
+			entry.members[userID] = struct{}{}
+		} else {
+			delete(entry.members, userID)
+		}
+		snapshot = m.snapshot(entry.members)
+	} else if joined && m.push != nil {
+		// A join on a previously fetched channel still publishes the
+		// full list, but a live event is not a visit to a cold room.
+		snapshot, _, _ = m.readMembersLocked(channelID)
 	}
 	m.mu.Unlock()
-	m.pushSnapshot(channelID)
+
+	if joined && m.resolver != nil {
+		m.resolver.Request(userID)
+	}
+	m.pushSnapshot(channelID, snapshot)
 }
 
 // ForceStale invalidates the freshness timestamp for a channel so the
@@ -288,12 +356,13 @@ func (m *Manager) ApplyLeave(channelID, userID string) {
 // in-memory and persisted member list — only the meta timestamp is
 // zeroed.
 func (m *Manager) ForceStale(channelID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if err := m.db.ZeroChannelMembershipMeta(m.workspaceID, channelID); err != nil {
 		return
 	}
-	// Also clear the in-memory dedup window so EnsureFresh actually
-	// re-fetches even within a recent successful-fetch interval.
-	m.mu.Lock()
-	delete(m.lastFetched, channelID)
-	m.mu.Unlock()
+	if entry, resident := m.members.Get(channelID); resident {
+		entry.fetchedAt = 0
+		m.members.Set(channelID, entry, 1)
+	}
 }

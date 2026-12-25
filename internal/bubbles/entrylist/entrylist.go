@@ -211,7 +211,7 @@ type Model struct {
 
 // New returns an empty list.
 func New(opts ...Option) *Model {
-	m := &Model{styles: DefaultStyles(), ids: map[string]int{}, live: -1}
+	m := &Model{styles: DefaultStyles(), live: -1}
 	for _, opt := range opts {
 		opt(m)
 	}
@@ -350,6 +350,19 @@ func (m *Model) SetEntries(es []Entry, width int, keepPosition bool) {
 	}
 }
 
+// ClearEntries drops the content and last frame without changing the list's
+// configuration or dimensions. Unlike KeepLookups, it releases the storage.
+func (m *Model) ClearEntries() {
+	m.entries, m.offsets, m.ids, m.hits = nil, nil, nil, nil
+	m.live, m.total, m.yOffset = -1, 0, 0
+	m.selStart, m.selEnd = 0, 0
+	m.sel, m.hasSel = selection.Range{}, false
+	m.overTop, m.overBottom = false, false
+	m.spacer, m.spacerOK = "", false
+	m.ResetSnap()
+	m.version++
+}
+
 // KeepLookups says that, until the next SetEntries, only the first n
 // entries still describe the screen: EntryAt, text selection and anchor
 // resolution ignore the rest. The scroll extent (offsets, total) is kept.
@@ -456,6 +469,9 @@ func (m *Model) clamp() {
 func (m *Model) recompute() {
 	m.recomputeOffsets()
 	clear(m.ids)
+	if m.ids == nil && len(m.entries) > 0 {
+		m.ids = make(map[string]int, len(m.entries))
+	}
 	for i := range m.entries {
 		if id := m.entries[i].ID; id != "" {
 			m.ids[id] = i

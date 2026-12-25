@@ -179,7 +179,14 @@ func TestThreadNoticeCentredAndBold(t *testing.T) {
 func TestClear(t *testing.T) {
 	m := New()
 	parent := messages.MessageItem{TS: "1700000001.000000", UserName: "alice", Text: "hi"}
-	m.SetThread(parent, nil, "C123", "1700000001.000000")
+	reply := messages.MessageItem{TS: "1700000002.000000", UserName: "bob", Text: "reply"}
+	m.SetThread(parent, []messages.MessageItem{reply}, "C123", parent.TS)
+	m.SetBreadcrumb("old-channel", "channel")
+	m.SetLastReadTS(parent.TS)
+	_ = m.View(20, 60)
+	if !m.HasReply(reply.TS) || !m.HitTestBreadcrumbChannel(0, 0) {
+		t.Fatal("expected a reply index and a clickable breadcrumb before close")
+	}
 
 	m.Clear()
 
@@ -188,6 +195,13 @@ func TestClear(t *testing.T) {
 	}
 	if m.ThreadTS() != "" {
 		t.Errorf("expected empty thread ts after Clear, got %s", m.ThreadTS())
+	}
+	if m.HasReply(reply.TS) || m.HitTestBreadcrumbChannel(0, 0) {
+		t.Error("closed thread kept its reply index or clickable breadcrumb")
+	}
+	if m.list.Entries() != nil || m.cache != nil || m.replyEntries != nil ||
+		m.replyIDToIdx != nil || m.chromeCache != "" || m.LastReadTS() != "" {
+		t.Error("closed thread retained render or navigation state")
 	}
 }
 
@@ -990,8 +1004,7 @@ func TestThreadView_ParentStatusImageUploads(t *testing.T) {
 			const imageURL = "https://example.test/parent-status.png"
 			key := emojiutil.EmojiCacheKey(imageURL)
 			kitty := imgpkg.NewKittyRenderer(imgpkg.NewRegistry())
-			kitty.SetSource(key, stdimage.NewRGBA(stdimage.Rect(0, 0, 2, 2)))
-			placed := kitty.RenderKey(key, stdimage.Pt(2, 1))
+			placed := kitty.RenderKey(key, stdimage.NewRGBA(stdimage.Rect(0, 0, 2, 2)), stdimage.Pt(2, 1))
 			fetcher := newFakePlaceFetcher()
 			fetcher.setPrerendered(key, stdimage.Pt(2, 1), placed)
 			parent := messages.MessageItem{

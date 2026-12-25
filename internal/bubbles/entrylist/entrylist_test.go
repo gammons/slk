@@ -435,6 +435,35 @@ func TestKeepLookupsHidesDiscardedEntriesButKeepsExtent(t *testing.T) {
 	}
 }
 
+func TestClearEntriesReleasesTheOldFrame(t *testing.T) {
+	m := New(WithEagerClamp())
+	a := msg("old", 7, 5, 0)
+	a.Hits = []Hit{{RowStart: 2, RowEnd: 3, ColStart: 0, ColEnd: 5, Kind: HitImage, Key: "F-OLD"}}
+	m.SetHeight(2, 7)
+	m.SetEntries([]Entry{a}, 20, false)
+	m.SetYOffset(2)
+	m.MarkSnapped(7)
+	m.Layout(7, nil)
+	m.BeginSelection(2, 0)
+
+	m.ClearEntries()
+	if m.Entries() != nil || m.Offsets() != nil || m.Hits() != nil || m.Total() != 0 {
+		t.Fatal("clear retained entries, offsets, hits, or scroll extent")
+	}
+	if _, ok := m.IndexOf("old"); ok {
+		t.Error("clear kept an old entry ID")
+	}
+	if m.HasSelection() || m.HasSnapped() || m.YOffset() != 0 {
+		t.Error("clear kept selection or scroll state")
+	}
+
+	m.SetEntries([]Entry{msg("new", 8, 4, 0)}, 20, false)
+	m.SetYOffset(100)
+	if i, ok := m.IndexOf("new"); !ok || i != 0 || m.YOffset() != 2 {
+		t.Fatalf("new content did not restore lookups or preserve eager scroll: index=%d ok=%v offset=%d", i, ok, m.YOffset())
+	}
+}
+
 // ReplaceEntries swaps several entries in one pass (a partial rebuild):
 // heights may change, offsets and the total follow, other entries and the
 // position are untouched, and the ID index tracks a changed ID.

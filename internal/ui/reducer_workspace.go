@@ -466,6 +466,11 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	a.lastOpenedChannelID = ""
 	a.lastOpenedThreadTS = ""
 	a.CloseThread()
+	if a.activeTeamID != m.TeamID {
+		a.compose.SetActiveChannel("")
+		a.memberships.ClearInactive()
+		a.compose.ClearDraftViews()
+	}
 	a.clearSelections()
 	// The window tree + per-window models are per-workspace state:
 	// collapse to a single empty window so no leaf carries a

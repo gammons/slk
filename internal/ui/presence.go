@@ -384,6 +384,7 @@ func (p *presenceController) pushDMStatus(a *App, userID string, now time.Time) 
 // also carries its peer's status (SetDMTopic: the summary, with its
 // emoji as images in image mode); any other channel's has no topic.
 func (p *presenceController) setChannelHeader(a *App, mp *messages.Model, name, channelID string) {
+	mp.SetChannelID(channelID)
 	for _, item := range a.sidebar.Items() {
 		if item.ID == channelID && item.DMUserID != "" {
 			now := time.Now()

@@ -13,9 +13,8 @@ import (
 )
 
 // refreshServer serves a red /old.png and a blue /new.png, so the two
-// avatars render differently, and a /block.png that waits for release
-// after announcing itself on serving.
-func refreshServer(t *testing.T, serving chan<- struct{}, release <-chan struct{}) *httptest.Server {
+// avatars render differently.
+func refreshServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	encode := func(c imgcolor.RGBA) []byte {
 		img := image.NewRGBA(image.Rect(0, 0, 16, 16))
@@ -33,12 +32,8 @@ func refreshServer(t *testing.T, serving chan<- struct{}, release <-chan struct{
 	red, blue := encode(imgcolor.RGBA{255, 0, 0, 255}), encode(imgcolor.RGBA{0, 0, 255, 255})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := red
-		switch r.URL.Path {
-		case "/new.png":
+		if r.URL.Path == "/new.png" {
 			body = blue
-		case "/block.png":
-			serving <- struct{}{}
-			<-release
 		}
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(body)
@@ -60,7 +55,7 @@ func refreshFetcher(t *testing.T) *imgpkg.Fetcher {
 // needs a new image key: otherwise the old picture stays on screen.
 func TestRefresh_KittyUploadsChangedAvatar(t *testing.T) {
 	t.Setenv("TMUX", "")
-	srv := refreshServer(t, nil, nil)
+	srv := refreshServer(t)
 	saved := imgpkg.KittyOutput
 	defer func() { imgpkg.KittyOutput = saved }()
 	var sideCh bytes.Buffer
@@ -91,7 +86,7 @@ func TestRefresh_KittyUploadsChangedAvatar(t *testing.T) {
 // A load of the old URL that finishes after the refresh landed must not
 // replace the newer picture.
 func TestRefresh_StaleLoadFinishingLastIsDropped(t *testing.T) {
-	srv := refreshServer(t, nil, nil)
+	srv := refreshServer(t)
 	c := NewCache(refreshFetcher(t), nil, false)
 	oldURL, newURL := srv.URL+"/old.png", srv.URL+"/new.png"
 
@@ -133,41 +128,24 @@ func TestRefresh_DroppedByFullQueueIsRetried(t *testing.T) {
 		"GetSixel": func(c *Cache, id string) { c.GetSixel(id) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			serving := make(chan struct{}, 4)
-			release := make(chan struct{})
-			srv := refreshServer(t, serving, release)
-			c := newCacheForTest(refreshFetcher(t), nil, false, 1, 1)
-			ready := make(chan string, 8)
-			c.SetOnReady(func(id string) { ready <- id })
+			srv := refreshServer(t)
+			c := newCacheForTest(refreshFetcher(t), nil, false, 0, 1)
 
 			c.PreloadSync("U1", srv.URL+"/old.png")
-			<-ready
 			oldRender := c.Get("U1")
 
-			c.Preload("U_W", srv.URL+"/block.png") // the lone worker
-			<-serving
-			c.Preload("U_Q", srv.URL+"/block.png") // fills the 1-slot queue
+			c.Preload("U_Q", srv.URL+"/old.png") // fills the 1-slot queue
 			c.Refresh("U1", srv.URL+"/new.png")
 			if _, queued := c.inflight.Load("U1"); queued {
-				close(release)
 				t.Fatal("precondition: the refresh was not dropped by the full queue")
 			}
 			if got := c.Get("U1"); got != oldRender {
-				close(release)
 				t.Fatal("the old avatar stopped showing while its refresh was pending")
 			}
-			close(release)
-			for range 2 {
-				<-ready // U_W, U_Q
-			}
+			runQueuedAvatar(t, c) // U_Q
 
 			get(c, "U1")
-			if _, queued := c.inflight.Load("U1"); !queued {
-				t.Fatalf("%s did not queue the dropped refresh again", name)
-			}
-			if id := <-ready; id != "U1" {
-				t.Fatalf("onReady(%q), want U1", id)
-			}
+			runQueuedAvatar(t, c) // U1
 			if got := c.Get("U1"); got == oldRender {
 				t.Error("the retried refresh did not replace the old avatar")
 			}

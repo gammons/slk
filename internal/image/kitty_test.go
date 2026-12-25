@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"image"
 	imgcolor "image/color"
+	"io"
 	"strings"
 	"testing"
+
+	"github.com/gammons/slk/internal/memcache"
 )
 
 func TestKitty_UploadEscapeFormat(t *testing.T) {
@@ -79,8 +82,7 @@ func TestKitty_SecondRenderSameImageNoFlush(t *testing.T) {
 	r := NewKittyRenderer(reg)
 	src := makeSolid(8, 8, imgcolor.RGBA{1, 2, 3, 255})
 
-	r.SetSource("test-key", src)
-	out1 := r.RenderKey("test-key", image.Pt(4, 2))
+	out1 := r.RenderKey("test-key", src, image.Pt(4, 2))
 	if out1.OnFlush == nil {
 		t.Fatal("first render should flush")
 	}
@@ -92,7 +94,7 @@ func TestKitty_SecondRenderSameImageNoFlush(t *testing.T) {
 		t.Fatalf("first OnFlush failed: %v", err)
 	}
 
-	out2 := r.RenderKey("test-key", image.Pt(4, 2))
+	out2 := r.RenderKey("test-key", src, image.Pt(4, 2))
 	if out2.OnFlush != nil {
 		t.Error("second render of same (key, size) after a successful upload should not flush again")
 	}
@@ -126,15 +128,14 @@ func TestKitty_RerenderBeforeUploadStillFlushes(t *testing.T) {
 	r := NewKittyRenderer(reg)
 	src := makeSolid(8, 8, imgcolor.RGBA{1, 2, 3, 255})
 
-	r.SetSource("test-key", src)
-	out1 := r.RenderKey("test-key", image.Pt(4, 2))
+	out1 := r.RenderKey("test-key", src, image.Pt(4, 2))
 	if out1.OnFlush == nil {
 		t.Fatal("first render should flush (precondition)")
 	}
 	// Intentionally do NOT call out1.OnFlush — simulate the cache
 	// rebuild that throws the closure away before it can fire.
 
-	out2 := r.RenderKey("test-key", image.Pt(4, 2))
+	out2 := r.RenderKey("test-key", src, image.Pt(4, 2))
 	if out2.OnFlush == nil {
 		t.Fatal("second render before any successful upload must still flush — otherwise the image_id is referenced by placement cells the terminal never received")
 	}
@@ -147,9 +148,109 @@ func TestKitty_RerenderBeforeUploadStillFlushes(t *testing.T) {
 	if err := out2.OnFlush(&bytes.Buffer{}); err != nil {
 		t.Fatalf("second OnFlush failed: %v", err)
 	}
-	out3 := r.RenderKey("test-key", image.Pt(4, 2))
+	out3 := r.RenderKey("test-key", src, image.Pt(4, 2))
 	if out3.OnFlush != nil {
 		t.Error("third render after a confirmed upload should not flush again")
+	}
+}
+
+func TestKitty_PendingUploadSurvivesCacheEviction(t *testing.T) {
+	resetCellPixels(t)
+	t.Cleanup(func() { resetCellPixels(t) })
+	r := NewKittyRenderer(NewRegistry())
+	// Each memo can admit one 1×1 render but not two.
+	r.payloads = memcache.New[placeholderKey, string](192)
+	r.placeholders = memcache.New[placeholderKey, []string](128)
+	target := image.Pt(1, 1)
+	src := solidTestImage(8, 16)
+
+	uploaded := r.RenderKey("uploaded", src, target)
+	decodedPayloadSize(t, uploaded)
+	pending := r.RenderKey("pending", src, target)
+	pendingKey := placeholderKey{id: pending.ID, cellsX: 1, cellsY: 1}
+	if _, ok := r.payloads.Get(pendingKey); !ok {
+		t.Fatal("pending payload did not fit in the test cache")
+	}
+	if _, ok := r.placeholders.Get(pendingKey); !ok {
+		t.Fatal("pending placeholders did not fit in the test cache")
+	}
+	pressure := r.RenderKey("pressure", src, target)
+	if _, ok := r.payloads.Get(pendingKey); ok {
+		t.Fatal("pressure render did not evict the pending payload")
+	}
+	if _, ok := r.placeholders.Get(pendingKey); ok {
+		t.Fatal("pressure render did not evict the pending placeholders")
+	}
+	if uploaded.ID == pending.ID || pending.ID == pressure.ID || uploaded.ID == pressure.ID {
+		t.Fatal("distinct image keys must have distinct IDs under cache pressure")
+	}
+	if w, h := decodedPayloadSize(t, pending); w != 8 || h != 16 {
+		t.Errorf("pending upload decoded to %dx%d after eviction, want 8x16", w, h)
+	}
+
+	got := r.RenderKey("uploaded", src, target)
+	if got.ID != uploaded.ID || got.OnFlush != nil || len(got.Lines) != 1 || got.Lines[0] != uploaded.Lines[0] {
+		t.Fatal("eviction must not change the uploaded image's ID, delivery status, or placeholder")
+	}
+	if g, ok := r.Geometry(got.ID); !ok || g != (ImageGeometry{Cols: 1, Rows: 1, PxW: 8, PxH: 16}) {
+		t.Fatalf("uploaded image geometry after eviction = %+v, %v", g, ok)
+	}
+}
+
+func TestKitty_FailedUploadCanRetry(t *testing.T) {
+	r := NewKittyRenderer(NewRegistry())
+	src := solidTestImage(8, 16)
+	target := image.Pt(1, 1)
+	first := r.RenderKey("retry", src, target)
+	if first.OnFlush == nil {
+		t.Fatal("missing initial upload")
+	}
+	if err := first.OnFlush(failWriter{err: io.ErrClosedPipe}); err != io.ErrClosedPipe {
+		t.Fatalf("failed upload error = %v, want %v", err, io.ErrClosedPipe)
+	}
+	if err := first.OnFlush(shortWriter{}); err != io.ErrShortWrite {
+		t.Fatalf("short upload error = %v, want %v", err, io.ErrShortWrite)
+	}
+	if pending := r.RenderKey("retry", src, target); pending.ID != first.ID || pending.OnFlush == nil {
+		t.Fatal("failed upload must leave the same ID pending")
+	}
+	decodedPayloadSize(t, first)
+	var again bytes.Buffer
+	if err := first.OnFlush(&again); err != nil || again.Len() != 0 {
+		t.Fatalf("reusing a successful flush produced %d bytes, err %v", again.Len(), err)
+	}
+	if uploaded := r.RenderKey("retry", src, target); uploaded.ID != first.ID || uploaded.OnFlush != nil {
+		t.Fatal("successful retry must mark the same ID uploaded")
+	}
+	if _, ok := r.payloads.Get(placeholderKey{id: first.ID, cellsX: 1, cellsY: 1}); ok {
+		t.Fatal("successful retry left encoded bytes in the payload cache")
+	}
+}
+
+func TestKitty_ConcurrentFlushOnlyEmitsOnce(t *testing.T) {
+	r := NewKittyRenderer(NewRegistry())
+	pending := r.RenderKey("concurrent", solidTestImage(8, 16), image.Pt(1, 1))
+	if pending.OnFlush == nil {
+		t.Fatal("missing initial upload")
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	start := make(chan struct{})
+	uploads := make(chan result, 2)
+	flush := func() {
+		<-start
+		var out bytes.Buffer
+		err := pending.OnFlush(&out)
+		uploads <- result{n: out.Len(), err: err}
+	}
+	go flush()
+	go flush()
+	close(start)
+	a, b := <-uploads, <-uploads
+	if a.err != nil || b.err != nil || (a.n == 0) == (b.n == 0) {
+		t.Fatalf("concurrent flushes wrote %d and %d bytes with errors %v and %v; want one upload", a.n, b.n, a.err, b.err)
 	}
 }
 
@@ -183,7 +284,7 @@ func minInt(a, b int) int {
 // dominates buildCache in image-heavy channels. Pre-fix this was
 // ~16ms/op on typical kitty terminals because buildPlaceholderLines
 // re-ran cells.Y * cells.X strings.Builder writes per call. Post-fix
-// (placeholder-line memoization) it should be a single map lookup.
+// (placeholder-line memoization) it should hit the placeholder cache.
 //
 // We pre-flush so the registry marks the image uploaded; subsequent
 // RenderKey calls hit the "fresh=false" branch -- which still ran
@@ -192,18 +293,17 @@ func BenchmarkKitty_RenderKeyWarm(b *testing.B) {
 	t := image.Pt(60, 20)
 	src := makeSolid(60*8, 20*16, imgcolor.RGBA{1, 2, 3, 255})
 	r := NewKittyRenderer(NewRegistry())
-	r.SetSource("bench", src)
 
 	// First call returns OnFlush; emit it so the registry marks the
 	// image uploaded. Subsequent calls hit the warm path.
-	first := r.RenderKey("bench", t)
+	first := r.RenderKey("bench", src, t)
 	if first.OnFlush != nil {
 		_ = first.OnFlush(&bytes.Buffer{})
 	}
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = r.RenderKey("bench", t)
+		_ = r.RenderKey("bench", src, t)
 	}
 }
 
@@ -219,15 +319,14 @@ func BenchmarkKitty_RenderKeyFreshRepeat(b *testing.B) {
 	// typical Slack attachment thumbnail target.
 	src := makeSolid(60*8, 16*16, imgcolor.RGBA{1, 2, 3, 255})
 	r := NewKittyRenderer(NewRegistry())
-	r.SetSource("bench-fresh", src)
 	// Do NOT call OnFlush; this simulates an off-screen cache entry
 	// whose flush was never invoked. Subsequent RenderKey calls
 	// will see fresh=true on every iteration.
-	_ = r.RenderKey("bench-fresh", t)
+	_ = r.RenderKey("bench-fresh", src, t)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = r.RenderKey("bench-fresh", t)
+		_ = r.RenderKey("bench-fresh", src, t)
 	}
 }
 
@@ -238,13 +337,12 @@ func TestKitty_RenderKeyWarmMatchesCold(t *testing.T) {
 	target := image.Pt(8, 4)
 	src := makeSolid(64, 64, imgcolor.RGBA{1, 2, 3, 255})
 	r := NewKittyRenderer(NewRegistry())
-	r.SetSource("k", src)
 
-	cold := r.RenderKey("k", target)
+	cold := r.RenderKey("k", src, target)
 	if cold.OnFlush != nil {
 		_ = cold.OnFlush(&bytes.Buffer{}) // mark uploaded
 	}
-	warm := r.RenderKey("k", target)
+	warm := r.RenderKey("k", src, target)
 
 	if len(cold.Lines) != len(warm.Lines) {
 		t.Fatalf("line count differs: cold=%d warm=%d", len(cold.Lines), len(warm.Lines))
@@ -259,51 +357,15 @@ func TestKitty_RenderKeyWarmMatchesCold(t *testing.T) {
 	}
 }
 
-// TestKitty_PayloadCacheUploadIdentity guards the payload memoization:
-// when fresh=true is returned for the same (id, target) multiple times
-// (the off-screen cache entry case), each OnFlush invocation must emit
-// byte-identical APC upload bytes. The first call's OnFlush runs the
-// expensive resize+encode; subsequent calls reuse the cached payload.
-// Without this guarantee, repeated cache rebuilds for the same image
-// could produce divergent uploads and leave the terminal pointing at
-// stale image data.
-//
-// We deliberately do NOT call MarkUploaded between the two RenderKey
-// calls (i.e. we DO NOT invoke first.OnFlush). This is the exact path
-// the bug fixes: an off-screen image whose OnFlush was never consumed
-// by the visible-entry loop, then re-rendered on the next buildCache.
+// Each pending render of the same (id, target) must emit the same upload,
+// even if another render for that ID flushes and clears the memo first.
 func TestKitty_PayloadCacheUploadIdentity(t *testing.T) {
 	t.Setenv("TMUX", "")
 	target := image.Pt(10, 6)
 	src := makeSolid(80, 96, imgcolor.RGBA{200, 100, 50, 255})
 	r := NewKittyRenderer(NewRegistry())
-	r.SetSource("payload-test", src)
-
-	first := r.RenderKey("payload-test", target)
-	if first.OnFlush == nil {
-		t.Fatal("first call: expected OnFlush set when fresh=true")
-	}
-	var firstBuf bytes.Buffer
-	if err := first.OnFlush(&firstBuf); err != nil {
-		t.Fatal(err)
-	}
-
-	// Note: we do NOT call MarkUploaded explicitly. The first OnFlush
-	// did call it via the registry, so Lookup will now return
-	// fresh=false. To force fresh=true again (the off-screen case),
-	// use a different (key, target) bound to a different id but
-	// reuse the source image -- this exercises the payload cache
-	// path because the second call still goes through the
-	// resize+encode branch with a fresh id.
-	//
-	// Simpler and more direct: hand-craft the off-screen scenario by
-	// reaching past MarkUploaded via a fresh renderer where we never
-	// drain OnFlush. Each fresh=true call must reuse the cached
-	// payload for the SAME (id, target).
-	r2 := NewKittyRenderer(NewRegistry())
-	r2.SetSource("payload-test", src)
-	a := r2.RenderKey("payload-test", target)
-	b := r2.RenderKey("payload-test", target)
+	a := r.RenderKey("payload-test", src, target)
+	b := r.RenderKey("payload-test", src, target)
 	if a.OnFlush == nil || b.OnFlush == nil {
 		t.Fatal("both off-screen calls: expected OnFlush set when fresh=true")
 	}
@@ -314,7 +376,7 @@ func TestKitty_PayloadCacheUploadIdentity(t *testing.T) {
 	if err := b.OnFlush(&bBuf); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(aBuf.Bytes(), bBuf.Bytes()) {
-		t.Errorf("upload bytes differ between consecutive fresh=true calls\nlen a=%d b=%d", aBuf.Len(), bBuf.Len())
+	if aBuf.Len() == 0 || !bytes.Equal(aBuf.Bytes(), bBuf.Bytes()) {
+		t.Errorf("want two identical uploads; got lengths %d and %d", aBuf.Len(), bBuf.Len())
 	}
 }

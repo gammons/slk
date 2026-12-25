@@ -48,11 +48,8 @@
 // userNameFor, nowFormatted) stay on App; the reducer calls them via
 // `a`. The upload-in-progress toast goes through toastWithClear.
 //
-// Inbound image/avatar arms (imgrender.ImageReadyMsg,
-// imgrender.ImageFailedMsg, messages.AvatarReadyMsg) are NOT here:
-// they're cross-cutting asset-loading echoes that touch messagepane
-// + threadPanel caches but have nothing to do with channel
-// lifecycle. They go in reducer_io.go (Phase 4l).
+// Image and avatar ready messages reach several panes, so reducer_io.go
+// handles them instead of tying them to the channel lifecycle.
 package ui
 
 import (
@@ -328,7 +325,9 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return nil, true
 
 	case ChannelMembershipMsg:
-		a.SetChannelMembership(m.ChannelID, m.MemberIDs)
+		if m.TeamID == "" || m.TeamID == a.activeTeamID {
+			a.SetChannelMembership(m.ChannelID, m.MemberIDs)
+		}
 		return nil, true
 
 	case ChannelJoinedMsg:
