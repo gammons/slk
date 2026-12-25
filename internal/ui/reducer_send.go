@@ -429,6 +429,12 @@ func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 			debuglog.Cache("NewMessageMsg: channel=%s ts=%s decision=active_hidden_stay_unread",
 				m.ChannelID, m.Message.TS)
 			a.notifyReadStateChanged()
+		case !a.messagepane.IsAtBottom():
+			// On screen, but the user is reading history above the
+			// newest messages. Unseen: do not advance the read cursor.
+			debuglog.Cache("NewMessageMsg: channel=%s ts=%s decision=active_scrolled_up_stay_unread",
+				m.ChannelID, m.Message.TS)
+			a.notifyReadStateChanged()
 		case a.terminalFocused:
 			// On screen AND the user can actually see it: stage a read-
 			// cursor advance. No notifyReadStateChanged, so this event

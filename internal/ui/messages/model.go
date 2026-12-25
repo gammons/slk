@@ -1014,7 +1014,14 @@ func (m *Model) followingBottom() bool {
 	if !m.list.HasSnapped() || m.list.Height() <= 0 {
 		return true
 	}
-	return m.list.YOffset()+m.list.Height() >= m.list.Total()
+	if m.list.YOffset()+m.list.Height() >= m.list.Total() {
+		return true
+	}
+	// A message taller than the viewport is snapped to its start, not its
+	// end; that is still following the newest message.
+	start, end := m.list.CursorSpan()
+	h := m.list.Height()
+	return h > 0 && end-start > h && m.list.YOffset() == start
 }
 
 // SwapLocalSent replaces an optimistic placeholder identified by

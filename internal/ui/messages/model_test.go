@@ -368,6 +368,24 @@ func TestAppendMessage_AtBottomFollows(t *testing.T) {
 // TestAppendMessage_ScrolledUpKeepsSelectionAndViewport asserts that an
 // incoming message does not pull a user reading history back to the
 // newest message, whether they moved the cursor up or wheel-scrolled.
+
+func TestAppendMessage_TallLastMessageKeepsFollowing(t *testing.T) {
+	long := strings.Repeat("word ", 400)
+	m := New([]MessageItem{{TS: "1.0", UserName: "alice", Text: "first", Timestamp: "10:00 AM"}}, "general")
+	_ = m.View(10, 60) // layout once so the pane is at bottom
+
+	m.AppendMessage(MessageItem{TS: "2.0", UserName: "bob", Text: long, Timestamp: "10:01 AM"})
+	_ = m.View(10, 60) // lays out the tall message
+
+	m.AppendMessage(MessageItem{TS: "3.0", UserName: "carol", Text: "third", Timestamp: "10:02 AM"})
+
+	if got := m.SelectedIndex(); got != 2 {
+		t.Fatalf("tall last message broke following: selected=%d want 2", got)
+	}
+	if !m.IsAtBottom() {
+		t.Fatal("expected IsAtBottom after following a tall last message")
+	}
+}
 func TestAppendMessage_ScrolledUpKeepsSelectionAndViewport(t *testing.T) {
 	t.Run("selection above bottom", func(t *testing.T) {
 		m := New([]MessageItem{
