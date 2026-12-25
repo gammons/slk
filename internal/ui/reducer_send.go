@@ -76,6 +76,9 @@ var reduceSend reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		a.noteForwardStandIn(m.message.TS)
 		for _, mm := range a.modelsForChannel(m.channelID) {
 			mm.AppendMessage(cloneMessageItem(m.message))
+			// A forward is the user's own action: show it even if they
+			// were scrolled up.
+			mm.GoToBottom()
 		}
 		return func() tea.Msg { return ToastMsg{Text: "Message forwarded to " + m.destination} }, true
 
@@ -536,6 +539,9 @@ func reduceSendMessage(a *App, m SendMessageMsg) tea.Cmd {
 			Text:      optimisticText,
 			Timestamp: a.nowFormatted(),
 		})
+		// Sending is the user's own action: show the placeholder even if
+		// they were scrolled up.
+		mm.GoToBottom()
 	}
 	messageSvc := a.messageSvc
 	chID, text := ids.ChannelID(m.ChannelID), m.Text

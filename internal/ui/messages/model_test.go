@@ -321,11 +321,27 @@ func TestHeaderGlyph_ByChannelType(t *testing.T) {
 	}
 }
 
-// TestAppendMessage_AlwaysScrollsToBottom asserts that an incoming
-// message scrolls the view to the bottom even when the user has
-// scrolled up (selection is not at the last index). This matches
-// chat-client expectations: new messages should always be visible.
-func TestAppendMessage_AlwaysScrollsToBottom(t *testing.T) {
+// GoToBottom must snap a wheel-scrolled-up viewport back to the newest
+// message even when the selection cursor was already on the last row.
+func TestGoToBottom_ForcesWheelScrolledViewportToBottom(t *testing.T) {
+	m := p3Messages(t, 40, 0)
+	_ = m.View(20, 80)
+	m.ScrollUp(30)
+	if _, ok := m.SelectedMessage(); !ok {
+		t.Fatal("test setup: pane has no selection")
+	}
+	before := p3MsgRows(m.View(20, 80))
+	if strings.Contains(strings.Join(before, "\n"), "mark039") {
+		t.Fatal("test setup: newest message already visible after scrolling up")
+	}
+
+	m.GoToBottom()
+	assertAtBottom(t, m.View(20, 80), "mark039")
+}
+
+// TestAppendMessage_AtBottomFollows asserts that an incoming message
+// follows to the bottom when the user was already there.
+func TestAppendMessage_AtBottomFollows(t *testing.T) {
 	msgs := make([]MessageItem, 5)
 	for i := range msgs {
 		msgs[i] = MessageItem{
@@ -336,23 +352,74 @@ func TestAppendMessage_AlwaysScrollsToBottom(t *testing.T) {
 		}
 	}
 	m := New(msgs, "general")
-
-	// Move selection up so we're explicitly NOT at the bottom.
-	m.MoveUp()
-	m.MoveUp()
-	if m.SelectedIndex() == len(msgs)-1 {
-		t.Fatalf("test setup: expected selection above bottom, got %d", m.SelectedIndex())
-	}
+	_ = m.View(10, 60)
 
 	m.AppendMessage(MessageItem{TS: "2.0", UserName: "bob", Text: "incoming", Timestamp: "10:01 AM"})
 
 	wantIdx := len(m.Messages()) - 1
 	if got := m.SelectedIndex(); got != wantIdx {
-		t.Errorf("AppendMessage should scroll to bottom: SelectedIndex=%d want=%d", got, wantIdx)
+		t.Errorf("AppendMessage at bottom should follow: SelectedIndex=%d want=%d", got, wantIdx)
 	}
 	if !m.IsAtBottom() {
-		t.Error("AppendMessage should leave model IsAtBottom() == true")
+		t.Error("AppendMessage at bottom should leave model IsAtBottom() == true")
 	}
+}
+
+// TestAppendMessage_ScrolledUpKeepsSelectionAndViewport asserts that an
+// incoming message does not pull a user reading history back to the
+// newest message, whether they moved the cursor up or wheel-scrolled.
+func TestAppendMessage_ScrolledUpKeepsSelectionAndViewport(t *testing.T) {
+	t.Run("selection above bottom", func(t *testing.T) {
+		m := New([]MessageItem{
+			{TS: "1.0", UserName: "alice", Text: "one", Timestamp: "10:00 AM"},
+			{TS: "2.0", UserName: "alice", Text: "two", Timestamp: "10:01 AM"},
+			{TS: "3.0", UserName: "alice", Text: "three", Timestamp: "10:02 AM"},
+			{TS: "4.0", UserName: "alice", Text: "four", Timestamp: "10:03 AM"},
+			{TS: "5.0", UserName: "alice", Text: "five", Timestamp: "10:04 AM"},
+		}, "general")
+		_ = m.View(10, 60)
+		m.MoveUp()
+		m.MoveUp()
+		sel := m.SelectedIndex()
+		if sel == len(m.Messages())-1 {
+			t.Fatalf("test setup: expected selection above bottom, got %d", sel)
+		}
+
+		m.AppendMessage(MessageItem{TS: "6.0", UserName: "bob", Text: "incoming", Timestamp: "10:05 AM"})
+
+		if got := m.SelectedIndex(); got != sel {
+			t.Errorf("AppendMessage moved selection: got %d want %d", got, sel)
+		}
+		if m.IsAtBottom() {
+			t.Error("AppendMessage should not report at bottom while scrolled up")
+		}
+	})
+
+	t.Run("wheel scrolled up with cursor at newest", func(t *testing.T) {
+		m := p3Messages(t, 40, 0)
+		_ = m.View(20, 80)
+		m.ScrollUp(30)
+		before := p3MsgRows(m.View(20, 80))
+		sel := m.SelectedIndex()
+		y := m.YOffset()
+		if m.IsAtBottom() && m.YOffset()+m.list.Height() >= m.list.Total() {
+			t.Fatal("test setup: viewport is still at the bottom")
+		}
+
+		m.AppendMessage(MessageItem{TS: "1800000000.000000", UserName: "carol", Text: "fresh", Timestamp: "11:00 AM"})
+
+		after := p3MsgRows(m.View(20, 80))
+		if got := m.SelectedIndex(); got != sel {
+			t.Errorf("selection moved: got %d want %d", got, sel)
+		}
+		if got := m.YOffset(); got != y {
+			t.Errorf("YOffset moved: got %d want %d", got, y)
+		}
+		if before[m.ChromeHeight()] != after[m.ChromeHeight()] {
+			t.Errorf("top visible row changed:\n before %q\n after  %q",
+				before[m.ChromeHeight()], after[m.ChromeHeight()])
+		}
+	})
 }
 
 // TestScrollPreservedAcrossRenders asserts that mouse-wheel-style scrolling
