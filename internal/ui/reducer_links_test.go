@@ -1513,3 +1513,63 @@ func TestOpenLink_UnknownDMReopensAfterLeaving(t *testing.T) {
 		t.Fatalf("reopened = %+v, want the DM", selected)
 	}
 }
+
+// Opening the selected message's thread must open THAT message's thread:
+// a bot message later in the channel must not become the parent.
+func TestOpenThreadForSelectedMessage_UsesSelectedParent(t *testing.T) {
+	app := newTestApp(t, withSize(100, 40), withActiveChannel("C1"))
+	app.SetUserNames(map[string]string{"UBOT": "chai-bot", "U1": "mtsirkin"})
+	app.setThreadFetcherForTest(func(ids.ChannelID, ids.ThreadTS) core.Msg { return nil })
+	msgs := []messages.MessageItem{
+		{TS: "1.0", UserID: "UBOT", UserName: "chai-bot", Text: "join us"},
+		{TS: "2.0", UserID: "U1", UserName: "mtsirkin", Text: "i do not use apenai now", ReplyCount: 1, ThreadTS: "2.0"},
+		{TS: "3.0", UserID: "UBOT", UserName: "chai-bot", Text: "moved to a new cluster"},
+	}
+	app.messagepane.SetMessages(msgs)
+	app.messagepane.SelectByIndex(1)
+
+	cmd := app.openThreadForSelectedMessage()
+
+	if !app.threadVisible {
+		t.Fatal("thread did not open")
+	}
+	if got := app.threadPanel.ParentMsg(); got.TS != "2.0" || got.UserName != "mtsirkin" {
+		t.Fatalf("thread parent = %+v, want mtsirkin's 2.0", got)
+	}
+	if got := app.threadPanel.ThreadTS(); got != "2.0" {
+		t.Fatalf("thread ts = %q, want 2.0", got)
+	}
+	_ = cmd
+}
+
+// Back must return to a DM opened by ID from a permalink: the history
+// walk's lookup check now consults openedConversations, not just the
+// workspace's conversation list.
+func TestNavigateBack_ReturnsToOpenedDM(t *testing.T) {
+	app, _ := linkTestApp(t)
+	app.setChannelInfoForTest(func(context.Context, ids.TeamID, ids.ChannelID) (core.ChannelInfo, error) {
+		return core.ChannelInfo{Type: "dm"}, nil
+	})
+	app.activeChannelID = "C054JFCBN69"
+	// Open the unknown DM by ID.
+	_, cmd := app.Update(OpenLinkMsg{URL: "https://myteam.slack.com/archives/D0FAKE12345/p1779284733270139"})
+	for _, m := range drainCmd(cmd) {
+		app.Update(m)
+	}
+	if app.activeChannelID != "D0FAKE12345" {
+		t.Fatalf("active channel = %q, want the DM", app.activeChannelID)
+	}
+
+	// Leave it, then go back.
+	app.Update(ChannelSelectedMsg{ID: "C054JFCBN69", Name: "general", Type: "channel", TeamID: "T1"})
+	back := app.walkNavCmd(-1)
+	var selected *ChannelSelectedMsg
+	for _, m := range drainCmd(back) {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			selected = &cs
+		}
+	}
+	if selected == nil || selected.ID != "D0FAKE12345" {
+		t.Fatalf("back = %+v, want the opened DM", selected)
+	}
+}

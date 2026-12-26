@@ -114,6 +114,18 @@ func (m *Model) RefreshUsers(users []User) {
 	if m.visible && m.highlight >= 0 && m.highlight < len(m.filtered) {
 		highlighted = m.users[m.filtered[m.highlight]].ID
 	}
+	// Selected rows survive: a typed user ID picked as a recipient is
+	// not in the roster, and dropping it here would silently remove
+	// that person from the conversation submit() opens.
+	if m.visible {
+		for id := range m.selected {
+			if !slices.ContainsFunc(users, func(k User) bool { return k.ID == id }) {
+				if cur, idx := m.userByID(id); idx >= 0 {
+					users = append(users, cur)
+				}
+			}
+		}
+	}
 	m.users = users
 	m.typed = -1
 	keepRemote := m.visible && m.remoteQuery != "" && m.remoteQuery == m.query
@@ -124,12 +136,28 @@ func (m *Model) RefreshUsers(users []User) {
 		return
 	}
 	if keepRemote && len(m.remoteUsers) > 0 {
+		// The seed's labels come from the name map (handle = display
+		// name) and its external flag can predate the search's
+		// correction; the server's answer is authoritative for both,
+		// so overlay it on rows it found, keeping the seed's fresh
+		// presence (the search result carries none).
+		byID := make(map[string]User, len(m.remoteUsers))
+		for _, ru := range m.remoteUsers {
+			byID[ru.ID] = ru
+		}
+		for i, u := range m.users {
+			if ru, ok := byID[u.ID]; ok {
+				u.Username = ru.Username
+				u.DisplayName = ru.DisplayName
+				u.IsExternal = ru.IsExternal
+				m.users[i] = u
+				delete(byID, u.ID)
+			}
+		}
 		// Clip so the append never writes into the caller's array.
 		m.users = slices.Clip(m.users)
-		for _, u := range m.remoteUsers {
-			if !slices.ContainsFunc(m.users, func(k User) bool { return k.ID == u.ID }) {
-				m.users = append(m.users, u)
-			}
+		for _, u := range byID {
+			m.users = append(m.users, u)
 		}
 	}
 	m.filter()
@@ -175,7 +203,9 @@ func (m *Model) AddRemote(query string, users []User) {
 		if idx := slices.IndexFunc(m.users, func(k User) bool { return k.ID == u.ID }); idx >= 0 {
 			// The server's answer is authoritative for the row's
 			// labels: a seed built before a correction (an external
-			// flag the grid filter later withdrew) must not stick.
+			// flag the grid filter later withdrew) must not stick. The
+			// presence mark stays: the search result carries none.
+			u.Presence = m.users[idx].Presence
 			m.users[idx] = u
 			continue
 		}
@@ -191,6 +221,16 @@ func (m *Model) AddRemote(query string, users []User) {
 // default: Slack user IDs are never typed.
 func (m *Model) SetTypedUserIDs(on bool) {
 	m.typedIDs = on
+}
+
+// userByID finds the index of the row with the given ID, or -1.
+func (m *Model) userByID(id string) (User, int) {
+	for i := range m.users {
+		if m.users[i].ID == id {
+			return m.users[i], i
+		}
+	}
+	return User{}, -1
 }
 
 // Users returns the user list most recently set via SetUsers. Used

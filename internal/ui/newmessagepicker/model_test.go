@@ -599,3 +599,69 @@ func TestAddRemote_UpdatesHeldRowLabels(t *testing.T) {
 		}
 	}
 }
+
+// A recipient picked from a typed user ID (not in the roster) survives
+// a presence refresh: submit() walks m.users, so dropping the row
+// would silently leave that person out.
+func TestRefreshUsers_KeepsSelectedTypedRecipient(t *testing.T) {
+	m := New()
+	m.SetTypedUserIDs(true)
+	m.SetUsers(testUsers())
+	m.Open()
+	m.setQuery("@stranger:example.com")
+	m.AddRemote("@stranger:example.com", []User{{ID: "@stranger:example.com", DisplayName: "stranger"}})
+	m.toggleHighlightedSelection()
+
+	m.RefreshUsers(testUsers())
+
+	if _, idx := m.userByID("@stranger:example.com"); idx < 0 {
+		t.Fatal("the selected typed recipient was dropped by the presence refresh")
+	}
+	res := m.submit()
+	if res == nil || len(res.UserIDs) != 1 || res.UserIDs[0] != "@stranger:example.com" {
+		t.Fatalf("submit = %+v, want the typed recipient", res)
+	}
+}
+
+// A search answer carries no presence; merging it must not clear the
+// mark the roster already showed.
+func TestAddRemote_KeepsPresence(t *testing.T) {
+	m := New()
+	seed := append(testUsers(), User{ID: "U9", DisplayName: "Colleague", Username: "colleague", Presence: "active"})
+	m.SetUsers(seed)
+	m.Open()
+	m.AddRemote("", []User{{ID: "U9", DisplayName: "Colleague", Username: "colleague"}})
+	for _, u := range m.Users() {
+		if u.ID == "U9" && u.Presence != "active" {
+			t.Fatalf("presence = %q, want the roster's value kept", u.Presence)
+		}
+	}
+}
+
+// A presence refresh must not undo labels learned from people search:
+// the seed's handle is the display name, and its external flag can
+// predate the search's grid correction.
+func TestRefreshUsers_KeepsRemoteLabels(t *testing.T) {
+	m := New()
+	// The seed has the wrong handle and the stale external flag.
+	m.SetUsers(append(testUsers(), User{ID: "U9", DisplayName: "Colleague", Username: "Colleague", Presence: "away", IsExternal: true}))
+	m.Open()
+	// The server's answer corrects both, and carries no presence.
+	m.AddRemote("", []User{{ID: "U9", DisplayName: "Colleague", Username: "colleague", IsExternal: false}})
+
+	m.RefreshUsers(testUsers())
+
+	for _, u := range m.Users() {
+		if u.ID == "U9" {
+			if u.Username != "colleague" {
+				t.Errorf("username = %q, want the server's handle", u.Username)
+			}
+			if u.IsExternal {
+				t.Error("the stale external flag returned")
+			}
+			if u.Presence != "away" {
+				t.Errorf("presence = %q, want the seed's fresh value", u.Presence)
+			}
+		}
+	}
+}

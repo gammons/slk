@@ -85,7 +85,7 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if a.openedConversations == nil {
 			a.openedConversations = map[string]openConversationInfo{}
 		}
-		a.openedConversations[m.ID] = openConversationInfo{name: m.Name, chType: m.Type}
+		a.openedConversations[m.ID] = openConversationInfo{name: m.Name, chType: m.Type, byID: m.Name == m.ID}
 		if m.LinkSeq != 0 && (m.LinkMessageTS != "" || m.LinkThreadTS != "") {
 			// The lookup result carries its target: an unrelated
 			// channel load may have cleared the pending navigation

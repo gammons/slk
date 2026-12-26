@@ -84,6 +84,17 @@ func (a *App) openFinderPermalink(rawURL string) tea.Cmd {
 		if switchCmd != nil {
 			msg = switchCmd()
 		}
+		if a.finderSwitchGen.Load() != gen {
+			// A newer jump landed while the switch was running: the
+			// backend has moved to the other workspace, but the screen
+			// shows the newer destination. Put the backend back in
+			// step and drop this switch's own message so the UI stays
+			// where the user went.
+			if a.workspaceSvc != nil {
+				a.workspaceSvc.Switch(a.activeTeamID)
+			}
+			return nil
+		}
 		sw, ok := msg.(WorkspaceSwitchedMsg)
 		if !ok {
 			return finderPermalinkDroppedMsg{URL: rawURL, Seq: seq}

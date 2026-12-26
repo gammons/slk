@@ -1641,7 +1641,20 @@ func (a *App) walkNavCmd(step int) tea.Cmd {
 	}
 	a.navHistory.UpdateCurrent(a.activeTeamID, a.currentPosition())
 
-	loc, ok := a.navHistory.Walk(a.activeTeamID, step, a.channels.Lookup)
+	// The walk's resolvability check knows the workspace's conversation
+	// list only; a conversation opened by ID from a permalink (a
+	// Grid-shared DM) is never in it, and Walk would drop its history
+	// entry before applyLocation could fall back to openedConversations.
+	lookup := func(channelID ids.ChannelID) (string, string, bool) {
+		if name, chType, found := a.channels.Lookup(channelID); found {
+			return name, chType, true
+		}
+		if known, seen := a.openedConversations[string(channelID)]; seen && known.byID {
+			return known.name, known.chType, true
+		}
+		return "", "", false
+	}
+	loc, ok := a.navHistory.Walk(a.activeTeamID, step, lookup)
 	if !ok {
 		return nil
 	}
