@@ -936,12 +936,16 @@ func (m *Model) GoToTop() {
 	}
 }
 
-// GoToBottom moves the selection to the last reply.
+// GoToBottom moves the selection to the last reply and forces the next
+// View to snap the viewport to it, even if the cursor was already there
+// while the viewport was scrolled up.
 func (m *Model) GoToBottom() {
-	if len(m.replies) > 0 && m.selected != len(m.replies)-1 {
-		m.selected = len(m.replies) - 1
-		m.dirty()
+	if len(m.replies) == 0 {
+		return
 	}
+	m.selected = len(m.replies) - 1
+	m.list.ResetSnap()
+	m.dirty()
 }
 
 // EnterReactionNav activates reaction navigation on the selected reply.

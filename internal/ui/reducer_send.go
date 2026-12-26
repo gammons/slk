@@ -76,6 +76,9 @@ var reduceSend reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		a.noteForwardStandIn(m.message.TS)
 		for _, mm := range a.modelsForChannel(m.channelID) {
 			mm.AppendMessage(cloneMessageItem(m.message))
+			// A forward is the user's own action: show it even if they
+			// were scrolled up.
+			mm.GoToBottom()
 		}
 		return func() tea.Msg { return ToastMsg{Text: "Message forwarded to " + m.destination} }, true
 
@@ -426,6 +429,12 @@ func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 			debuglog.Cache("NewMessageMsg: channel=%s ts=%s decision=active_hidden_stay_unread",
 				m.ChannelID, m.Message.TS)
 			a.notifyReadStateChanged()
+		case !a.messagepane.IsAtBottom():
+			// On screen, but the user is reading history above the
+			// newest messages. Unseen: do not advance the read cursor.
+			debuglog.Cache("NewMessageMsg: channel=%s ts=%s decision=active_scrolled_up_stay_unread",
+				m.ChannelID, m.Message.TS)
+			a.notifyReadStateChanged()
 		case a.terminalFocused:
 			// On screen AND the user can actually see it: stage a read-
 			// cursor advance. No notifyReadStateChanged, so this event
@@ -536,6 +545,9 @@ func reduceSendMessage(a *App, m SendMessageMsg) tea.Cmd {
 			Text:      optimisticText,
 			Timestamp: a.nowFormatted(),
 		})
+		// Sending is the user's own action: show the placeholder even if
+		// they were scrolled up.
+		mm.GoToBottom()
 	}
 	messageSvc := a.messageSvc
 	chID, text := ids.ChannelID(m.ChannelID), m.Text

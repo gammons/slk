@@ -988,14 +988,40 @@ func (m *Model) AppendMessage(msg MessageItem) {
 			}
 		}
 	}
+	follow := m.followingBottom()
 	m.messages = append(m.messages, msg)
 	m.dropCache("AppendMessage")
 	m.dirty()
 
-	// Always scroll to the newest message. Advancing `selected` to the
-	// last index forces View() to re-snap yOffset to the bottom on the
-	// next render (because the snap mark != selected).
-	m.selected = len(m.messages) - 1
+	// Follow new messages only when the user was already at the bottom.
+	// Advancing `selected` to the last index forces View() to re-snap
+	// yOffset to the bottom on the next render (because the snap mark !=
+	// selected); when the user is reading history, keeping both the
+	// selection and viewport leaves their place alone.
+	if follow {
+		m.selected = len(m.messages) - 1
+	}
+}
+
+// followingBottom reports whether the pane is at the live bottom: the
+// cursor is on the newest message and the viewport reaches the last row.
+// Before the first layout (or after a buffer replacement), the next View
+// positions the viewport, so it follows.
+func (m *Model) followingBottom() bool {
+	if !m.IsAtBottom() {
+		return false
+	}
+	if !m.list.HasSnapped() || m.list.Height() <= 0 {
+		return true
+	}
+	if m.list.YOffset()+m.list.Height() >= m.list.Total() {
+		return true
+	}
+	// A message taller than the viewport is snapped to its start, not its
+	// end; that is still following the newest message.
+	start, end := m.list.CursorSpan()
+	h := m.list.Height()
+	return h > 0 && end-start > h && m.list.YOffset() == start
 }
 
 // SwapLocalSent replaces an optimistic placeholder identified by
@@ -1099,6 +1125,19 @@ func (m *Model) Messages() []MessageItem {
 
 func (m *Model) SelectedIndex() int {
 	return m.selected
+}
+
+// NewestRealMessageTS returns the newest message timestamp that belongs to
+// Slack's saved history (not a local pending send and not an ephemeral).
+func (m *Model) NewestRealMessageTS() string {
+	for i := len(m.messages) - 1; i >= 0; i-- {
+		msg := m.messages[i]
+		if msg.TS == "" || msg.Ephemeral || strings.HasPrefix(msg.TS, "local:") {
+			continue
+		}
+		return msg.TS
+	}
+	return ""
 }
 
 func (m *Model) SelectedMessage() (MessageItem, bool) {
@@ -1256,10 +1295,14 @@ func (m *Model) GoToTop() {
 }
 
 func (m *Model) GoToBottom() {
-	if len(m.messages) > 0 && m.selected != len(m.messages)-1 {
-		m.selected = len(m.messages) - 1
-		m.dirty()
+	if len(m.messages) == 0 {
+		return
 	}
+	m.selected = len(m.messages) - 1
+	// Force the next View to snap to the newest row even if the cursor
+	// was already there while the viewport was wheel-scrolled up.
+	m.list.ResetSnap()
+	m.dirty()
 }
 
 func (m *Model) AtTop() bool {

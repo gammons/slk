@@ -225,9 +225,17 @@ var reduceIO reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		// Success resets only the source composer.
 		if mainUploading {
 			a.compose.Reset()
+			// Sending is the user's own action: show the sent message
+			// even if they were scrolled up.
+			for _, mm := range a.modelsForChannel(a.activeChannelID) {
+				mm.GoToBottom()
+			}
 		}
 		if threadUploading {
 			a.threadCompose.Reset()
+			if a.threadVisible {
+				a.threadPanel.GoToBottom()
+			}
 		}
 		// After the reset, so a sent thread caption isn't stored as a
 		// draft for the deleted thread.
