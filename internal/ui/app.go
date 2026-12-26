@@ -5525,12 +5525,15 @@ func (a *App) submitEdit(rawValue, translated string) tea.Cmd {
 }
 
 // truncateReason returns s truncated to max characters with an ellipsis.
-// Used for status-bar error toasts.
+// Used for status-bar error toasts and mark excerpts. ansi.Truncate does not
+// fit here: it measures the widest line, so a long message made of short lines
+// would come back whole.
 func truncateReason(s string, max int) string {
-	if len(s) <= max {
+	r := []rune(s)
+	if len(r) <= max {
 		return s
 	}
-	return s[:max] + "…"
+	return string(r[:max]) + "…"
 }
 
 // humanSize formats a byte count as "12 KB", "3.4 MB", or "<1 KB".
