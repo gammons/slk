@@ -3263,11 +3263,11 @@ func (a *App) maybeMarkActiveChannelRead() tea.Cmd {
 	if !channelDrawn {
 		return nil
 	}
-	msg, ok := a.messagepane.SelectedMessage()
-	if !ok || msg.TS == "" {
+	ts := a.messagepane.NewestRealMessageTS()
+	if ts == "" {
 		return nil
 	}
-	a.recordChannelMark(a.activeChannelID, msg.TS)
+	a.recordChannelMark(a.activeChannelID, ts)
 	return a.scheduleMarkFlush()
 }
 

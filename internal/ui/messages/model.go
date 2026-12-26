@@ -1127,6 +1127,19 @@ func (m *Model) SelectedIndex() int {
 	return m.selected
 }
 
+// NewestRealMessageTS returns the newest message timestamp that belongs to
+// Slack's saved history (not a local pending send and not an ephemeral).
+func (m *Model) NewestRealMessageTS() string {
+	for i := len(m.messages) - 1; i >= 0; i-- {
+		msg := m.messages[i]
+		if msg.TS == "" || msg.Ephemeral || strings.HasPrefix(msg.TS, "local:") {
+			continue
+		}
+		return msg.TS
+	}
+	return ""
+}
+
 func (m *Model) SelectedMessage() (MessageItem, bool) {
 	if len(m.messages) == 0 {
 		return MessageItem{}, false

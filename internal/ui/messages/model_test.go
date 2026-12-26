@@ -369,6 +369,17 @@ func TestAppendMessage_AtBottomFollows(t *testing.T) {
 // incoming message does not pull a user reading history back to the
 // newest message, whether they moved the cursor up or wheel-scrolled.
 
+func TestNewestRealMessageTS_SkipsLocalAndEphemeral(t *testing.T) {
+	m := New([]MessageItem{
+		{TS: "1.0", UserName: "a", Text: "real"},
+		{TS: "local:1", UserName: "me", Text: "pending"},
+		{TS: "2.0", UserName: "b", Text: "ephemeral", Ephemeral: true},
+	}, "general")
+	if got := m.NewestRealMessageTS(); got != "1.0" {
+		t.Fatalf("got %q want 1.0", got)
+	}
+}
+
 func TestAppendMessage_TallLastMessageKeepsFollowing(t *testing.T) {
 	long := strings.Repeat("word ", 400)
 	m := New([]MessageItem{{TS: "1.0", UserName: "alice", Text: "first", Timestamp: "10:00 AM"}}, "general")
