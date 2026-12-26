@@ -19,6 +19,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	bubblesansi "github.com/gammons/slk/internal/bubbles/ansi"
 	"github.com/gammons/slk/internal/bubbles/channelpicker"
 	"github.com/gammons/slk/internal/bubbles/confirmprompt"
 	"github.com/gammons/slk/internal/bubbles/linkpicker"
@@ -5525,12 +5526,22 @@ func (a *App) submitEdit(rawValue, translated string) tea.Cmd {
 }
 
 // truncateReason returns s truncated to max characters with an ellipsis.
-// Used for status-bar error toasts.
+// Used for mark excerpts, and through toastReason for status-bar error toasts.
+// ansi.Truncate alone does not fit here: it measures the widest line, so a long
+// message made of short lines would come back whole.
 func truncateReason(s string, max int) string {
-	if len(s) <= max {
+	r := []rune(s)
+	if len(r) <= max {
 		return s
 	}
-	return s[:max] + "…"
+	return string(r[:max]) + "…"
+}
+
+// toastReason is truncateReason for error toasts, which share one terminal
+// row: a Japanese or Chinese character takes two columns, so the result is
+// also limited to max columns plus the ellipsis on screen.
+func toastReason(s string, max int) string {
+	return bubblesansi.Truncate(truncateReason(s, max), max+1)
 }
 
 // humanSize formats a byte count as "12 KB", "3.4 MB", or "<1 KB".
