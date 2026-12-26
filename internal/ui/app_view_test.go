@@ -477,3 +477,291 @@ func shortAppViewRefetch(t *testing.T) {
 	appViewRefreshDelay = time.Millisecond
 	t.Cleanup(func() { appViewRefreshDelay = old })
 }
+
+// A view's input fields are editable and Enter submits them: the
+// service receives the typed values, and a push answer replaces the
+// dialog, a clear one closes it, and a stale answer (the dialog moved
+// on) is dropped.
+func TestAppViewSubmitFlow(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	view.Blocks = append(view.Blocks, blocks.InputBlock{
+		BlockID: "f1", ActionID: "a1", Label: "Search", ElementKind: "plain_text_input",
+	})
+	var gotValues map[string]map[string]core.ViewSubmitValue
+	a.setAppViewServiceForTest(func(fns *core.AppViewServiceFuncs) {
+		fns.Submit = func(teamID, viewID, serviceID string, values map[string]map[string]core.ViewSubmitValue) (*core.AppView, string, map[string]string, error) {
+			gotValues = values
+			return view, "push", nil, nil
+		}
+	})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+
+	// i edits the first field; typing goes into it; Enter submits.
+	a.Update(keyPress('i'))
+	a.Update(keyPress('d'))
+	a.Update(keyPress('a'))
+	_, enterCmd := a.Update(keyCode(tea.KeyEnter))
+	a.Update(drainCmd(enterCmd)[0])
+
+	if got := gotValues["f1"]["a1"].Value; got != "da" {
+		t.Fatalf("submitted value = %q, want da", got)
+	}
+	if a.mode != ModeAppView || a.appView.Current() == nil {
+		t.Fatal("the pushed answer did not replace the dialog")
+	}
+
+	// A submit that answers "clear" closes the dialog.
+	a.setAppViewServiceForTest(func(fns *core.AppViewServiceFuncs) {
+		fns.Submit = func(teamID, viewID, serviceID string, values map[string]map[string]core.ViewSubmitValue) (*core.AppView, string, map[string]string, error) {
+			return nil, "clear", nil, nil
+		}
+	})
+	cmd := a.submitAppViewCmd()
+	a.Update(drainCmd(cmd)[0])
+	if a.mode != ModeNormal {
+		t.Fatalf("mode = %v, want the dialog closed on clear", a.mode)
+	}
+}
+
+// A submission answered with field errors keeps the dialog and the
+// typed values, and surfaces the first error.
+func TestAppViewSubmitErrorsKeepsDialog(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	view.Blocks = append(view.Blocks, blocks.InputBlock{
+		BlockID: "f1", ActionID: "a1", Label: "Search", ElementKind: "plain_text_input",
+	})
+	a.setAppViewServiceForTest(func(fns *core.AppViewServiceFuncs) {
+		fns.Submit = func(teamID, viewID, serviceID string, values map[string]map[string]core.ViewSubmitValue) (*core.AppView, string, map[string]string, error) {
+			return nil, "errors", map[string]string{"f1": "Say why you need this"}, nil
+		}
+	})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+	for _, m := range pressKey(t, a, keyCode(tea.KeyEnter)) {
+		a.Update(m)
+	}
+	if a.mode != ModeAppView {
+		t.Fatalf("mode = %v, want the dialog kept", a.mode)
+	}
+	if !toastShows(a, "Say why you need this") {
+		t.Errorf("status bar = %q, want the field error", statusbarText(a))
+	}
+}
+
+// An answer for a view the dialog no longer shows is dropped.
+func TestAppViewSubmitStaleDropped(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	a.setAppViewServiceForTest(func(fns *core.AppViewServiceFuncs) {
+		fns.Submit = func(teamID, viewID, serviceID string, values map[string]map[string]core.ViewSubmitValue) (*core.AppView, string, map[string]string, error) {
+			return view, "push", nil, nil
+		}
+	})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+	cmd := a.submitAppViewCmd()
+	a.closeAppView() // the user dismissed while the submit was in flight
+	for _, m := range drainCmd(cmd) {
+		a.Update(m)
+	}
+	if a.appView.Current() != nil {
+		t.Fatal("a stale submission reopened the dialog")
+	}
+}
+
+// Tab cycles the fields of a modal form: the second field becomes
+// editable, and shift+tab goes back.
+func TestAppViewTabCyclesFields(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	view.Blocks = append(view.Blocks,
+		blocks.InputBlock{BlockID: "f1", ActionID: "a1", ElementKind: "plain_text_input"},
+		blocks.InputBlock{BlockID: "f2", ActionID: "a2", ElementKind: "plain_text_input"},
+	)
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+
+	a.Update(keyPress('i'))
+	a.Update(keyCode(tea.KeyTab))
+	if got := a.appView.EditingInput(); got != 1 {
+		t.Fatalf("editing = %d, want the second field", got)
+	}
+	a.Update(keyMod(tea.KeyTab, tea.ModShift))
+	if got := a.appView.EditingInput(); got != 0 {
+		t.Fatalf("editing = %d, want the first field", got)
+	}
+}
+
+// A click on a form field starts editing that field, as the field's
+// i key would; a click elsewhere in the body still selects text.
+func TestAppViewClickOnFieldStartsEdit(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	view.Blocks = append(view.Blocks,
+		blocks.InputBlock{BlockID: "f1", ActionID: "a1", Label: "Reason", ElementKind: "plain_text_input"},
+		blocks.InputBlock{BlockID: "f2", ActionID: "a2", Label: "Amount", ElementKind: "plain_text_input"},
+	)
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+
+	lines := strings.Split(ansi.Strip(a.View().Content), "\n")
+	y := -1
+	for i, l := range lines {
+		if strings.Contains(l, "Amount") {
+			y = i
+			break
+		}
+	}
+	if y < 0 {
+		t.Fatalf("no Amount label in frame:\n%s", strings.Join(lines, "\n"))
+	}
+	w, h := a.appView.BoxSize(a.width, a.height)
+	x := (a.width-w)/2 + 3
+	if y >= (a.height-h)/2+h {
+		t.Fatalf("label at row %d is outside the box", y)
+	}
+	a.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	a.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+	if got := a.appView.EditingInput(); got != 1 {
+		t.Fatalf("editing = %d after clicking the Amount field, want 1", got)
+	}
+	// Typing goes into the clicked field.
+	a.Update(keyPress('5'))
+	if a.appView.Current() == nil {
+		t.Fatal("the dialog closed")
+	}
+}
+
+// Typed text never crosses to another app's form: closing the dialog
+// clears it, and an unrelated app's same-shaped field starts empty.
+func TestAppViewInputsDoNotLeakAcrossDialogs(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.ServiceID = "B1"
+	view.SubmitLabel = "Submit"
+	view.Blocks = append(view.Blocks, blocks.InputBlock{BlockID: "f1", ActionID: "a1", ElementKind: "plain_text_input"})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+	a.Update(keyPress('i'))
+	a.Update(keyPress('x'))
+	a.closeAppView()
+
+	other := appViewFixture()
+	other.ServiceID = "B2"
+	other.SubmitLabel = "Submit"
+	other.Blocks = append(other.Blocks, blocks.InputBlock{BlockID: "f1", ActionID: "a1", ElementKind: "plain_text_input"})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: other})
+	if got := a.appView.InputText(0); got != "" {
+		t.Fatalf("text = %q, want the new dialog to start empty", got)
+	}
+}
+
+// A second Enter while a submission is in flight is refused, so the
+// app cannot act twice.
+func TestAppViewSubmitOnce(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	view.Blocks = append(view.Blocks, blocks.InputBlock{BlockID: "f1", ActionID: "a1", ElementKind: "plain_text_input"})
+	calls := 0
+	a.setAppViewServiceForTest(func(fns *core.AppViewServiceFuncs) {
+		fns.Submit = func(teamID, viewID, serviceID string, values map[string]map[string]core.ViewSubmitValue) (*core.AppView, string, map[string]string, error) {
+			calls++
+			return view, "push", nil, nil
+		}
+	})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+
+	_, first := a.Update(keyCode(tea.KeyEnter))
+	_, second := a.Update(keyCode(tea.KeyEnter))
+	if second != nil {
+		t.Fatal("a second submit was dispatched while one was in flight")
+	}
+	a.Update(drainCmd(first)[0])
+	if calls != 1 {
+		t.Fatalf("submit calls = %d, want 1", calls)
+	}
+	// After the answer lands, submitting works again.
+	if cmd := a.submitAppViewCmd(); cmd == nil {
+		t.Fatal("submit stayed refused after the answer landed")
+	}
+}
+
+// A bare Space types a space into the field (bubbletea names the key
+// "space", and TypeIntoEdit would reject the key name).
+func TestAppViewSpaceTypes(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	view.Blocks = append(view.Blocks, blocks.InputBlock{BlockID: "f1", ActionID: "a1", ElementKind: "plain_text_input"})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+	a.Update(keyPress('i'))
+	a.Update(keyCode(tea.KeySpace))
+	a.Update(keyPress('w'))
+	if got := a.appView.InputText(0); got != " w" {
+		t.Fatalf("text = %q, want a leading space", got)
+	}
+}
+
+// Pasting into the edited field inserts the text (single-line fields
+// flatten newlines).
+func TestAppViewPasteIntoEdit(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	view.Blocks = append(view.Blocks, blocks.InputBlock{BlockID: "f1", ActionID: "a1", ElementKind: "plain_text_input"})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+	a.Update(keyPress('i'))
+	a.Update(tea.PasteMsg{Content: "he\nllo"})
+	if got := a.appView.InputText(0); got != "he llo" {
+		t.Fatalf("text = %q, want pasted text flattened", got)
+	}
+}
+
+// The chooser cannot stay open across a submit: the answer replaces
+// the dialog, and `b` is refused while the submit runs.
+func TestAppViewSubmitClosesChooser(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 30))
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	a.setAppViewServiceForTest(func(fns *core.AppViewServiceFuncs) {
+		fns.Submit = func(teamID, viewID, serviceID string, values map[string]map[string]core.ViewSubmitValue) (*core.AppView, string, map[string]string, error) {
+			return view, "push", nil, nil
+		}
+	})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+
+	// The user presses b (chooser) while the submit is in flight...
+	_, enterCmd := a.Update(keyCode(tea.KeyEnter))
+	if _, cmd := a.Update(keyPress('b')); cmd != nil {
+		t.Fatal("b opened the chooser while a submit was in flight")
+	}
+	// ...and the answer installs without leaving a stale chooser.
+	a.Update(drainCmd(enterCmd)[0])
+	if a.mode != ModeAppView {
+		t.Fatalf("mode = %v, want the pushed dialog", a.mode)
+	}
+}
+
+// Tab into a field below the window scrolls it into view.
+func TestAppViewTabScrollsFieldIntoView(t *testing.T) {
+	a := newTestApp(t, withActiveTeam("T1"), withSize(100, 12)) // tiny window
+	view := appViewFixture()
+	view.SubmitLabel = "Submit"
+	view.Blocks = append(view.Blocks, blocks.InputBlock{BlockID: "f1", ActionID: "a1", ElementKind: "plain_text_input"})
+	a.Update(AppViewOpenedMsg{TeamID: "T1", View: view})
+	a.View() // record rows
+	before := a.appView.Current() != nil
+	a.Update(keyPress('i'))
+	a.Update(keyCode(tea.KeyTab))
+	plain := ansi.Strip(a.View().Content)
+	if !before {
+		t.Fatal("no dialog")
+	}
+	// The field's label must now be visible (the window snapped to it).
+	if !strings.Contains(plain, "Input") {
+		t.Fatalf("edited field scrolled out of view:\n%s", plain)
+	}
+}

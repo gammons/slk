@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -613,11 +614,15 @@ type App struct {
 	// buttons. appViewGen numbers the inline content installed, so a
 	// fetch started before a newer frame is discarded; the fetch fields
 	// order fetches among themselves.
-	appView          appview.Model
-	appViewSvc       core.AppViewService
-	appViewGen       uint64
-	appViewFetchSeq  uint64
-	appViewFetchDone uint64
+	appView    appview.Model
+	appViewSvc core.AppViewService
+	appViewGen uint64
+	// appViewSubmitting is set while a form submission is in flight, so a
+	// second Enter cannot queue another views.submit against the same
+	// dialog. Cleared when the answer lands or the dialog changes.
+	appViewSubmitting bool
+	appViewFetchSeq   uint64
+	appViewFetchDone  uint64
 	// actionQueue holds ephemerals with buttons waiting for the action
 	// dialog, oldest first; promptToasted records which have shown the
 	// "press b" toast, so it appears once per message.
@@ -716,6 +721,27 @@ type App struct {
 	// walks) records its target here via applyLocation.
 	pendingLinkNav *pendingLinkNav
 
+	// openedConversations remembers the name and type of every
+	// conversation the App has selected, so applyLocation can reopen one
+	// ChannelService.Lookup cannot resolve: a DM or group DM opened by ID
+	// from a permalink is never in the workspace's conversation list, and
+	// without this, Back/Forward and a thread's `p` strand the user.
+	openedConversations map[string]openConversationInfo
+
+	// linkSeq numbers in-app link jumps. A jump's delayed result (a
+	// channel selection after a server lookup, a join) carries the
+	// number it was started with; a result whose number is no longer
+	// current belongs to a jump the user has since replaced, so it may
+	// still update the sidebar but is dropped instead of overriding the
+	// newer destination.
+	linkSeq uint64
+
+	// joiningChannel is the channel an archive-link join is bringing in.
+	// Until that join answers, a load for another channel must not cancel
+	// the pending navigation that selects the linked message once the
+	// joined channel arrives. Empty when no link join is in flight.
+	joiningChannel string
+
 	// permalinkAroundChannel and permalinkAroundTS identify the
 	// FetchAround one jump started. If that fetch finds no target, the
 	// cached row may name a thread parent, and the jump opens that
@@ -740,6 +766,12 @@ type App struct {
 	// cleared request; zero is never a live seq.
 	pendingFinderPermalink *pendingFinderPermalink
 	finderPermalinkSeq     uint64
+	// finderSwitchGen stamps each pending cross-workspace switch. The
+	// switch command reads it before running: a newer jump that clears
+	// the request first makes the switch a no-op, instead of landing
+	// later and taking the user away from that newer jump. Atomic
+	// because the command runs off the Update goroutine.
+	finderSwitchGen atomic.Uint64
 
 	// slackLinkInput is the Open Slack link dialog's single line.
 	// slackLinkError is the inline validation message; empty hides it.
@@ -1613,7 +1645,20 @@ func (a *App) walkNavCmd(step int) tea.Cmd {
 	}
 	a.navHistory.UpdateCurrent(a.activeTeamID, a.currentPosition())
 
-	loc, ok := a.navHistory.Walk(a.activeTeamID, step, a.channels.Lookup)
+	// The walk's resolvability check knows the workspace's conversation
+	// list only; a conversation opened by ID from a permalink (a
+	// Grid-shared DM) is never in it, and Walk would drop its history
+	// entry before applyLocation could fall back to openedConversations.
+	lookup := func(channelID ids.ChannelID) (string, string, bool) {
+		if name, chType, found := a.channels.Lookup(channelID); found {
+			return name, chType, true
+		}
+		if known, seen := a.openedConversations[string(channelID)]; seen && known.byID {
+			return known.name, known.chType, true
+		}
+		return "", "", false
+	}
+	loc, ok := a.navHistory.Walk(a.activeTeamID, step, lookup)
 	if !ok {
 		return nil
 	}
@@ -2070,8 +2115,14 @@ func (a *App) linkOpensInApp(rawURL string) bool {
 	if !ok || !a.permalinkBelongsToActiveWorkspace(pl) {
 		return false
 	}
-	_, _, found := a.channels.Lookup(pl.ChannelID)
-	return found
+	if _, _, found := a.channels.Lookup(pl.ChannelID); found {
+		return true
+	}
+	// routeLink joins an unknown public channel the link names, so the
+	// picker must badge it in-app too. An unknown DM is not this path's
+	// business; it opens in the browser.
+	id := string(pl.ChannelID)
+	return id != "" && id[0] == 'C'
 }
 
 func (a *App) saveThreadToFile() tea.Cmd {
@@ -2528,6 +2579,10 @@ func (a *App) handleEnter() tea.Cmd {
 		if a.sidebar.IsActivitySelected() {
 			return func() tea.Msg { return ActivityViewActivatedMsg{KeepFocus: keep} }
 		}
+		if a.sidebar.IsFindDMSelected() {
+			a.openDMFinder()
+			return nil
+		}
 		if a.sidebar.IsCatchUpSelected() {
 			return a.jumpToUnread(1, keep)
 		}
@@ -2689,8 +2744,12 @@ func (a *App) openThreadPanel(parent messages.MessageItem, channelID, threadTS s
 	}
 	// A user-requested thread open supersedes an around-fetch still in
 	// flight: its late result must not reopen the old thread over this
-	// one and take focus away.
+	// one and take focus away. It also supersedes an archive-link join
+	// still bringing in a channel, whose result must not replace this
+	// thread once it lands.
 	a.cancelAroundFetch()
+	a.linkSeq++
+	a.joiningChannel = ""
 	a.cancelEdit()
 	a.threadVisible = true
 	a.statusbar.SetInThread(true)
@@ -4133,22 +4192,65 @@ func (a *App) SetUserGroups(groups map[string]string) {
 //   - Self (a.currentUserID) is excluded both at slice-build time
 //     and via SetCurrentUserID (belt-and-suspenders).
 func (a *App) seedNewMessagePicker() {
+	a.newMessagePicker.SetCurrentUserID(a.currentUserID)
+	a.newMessagePicker.SetUsers(a.newMessagePickerUsers())
+}
+
+// newMessagePickerUsers builds the picker's rows with each person's
+// current presence. The sidebar answers all of them in one pass, so a
+// large workspace does not rescan its conversation list per person.
+func (a *App) newMessagePickerUsers() []newmessagepicker.User {
 	users := make([]newmessagepicker.User, 0, len(a.userNames))
 	hidden := a.hiddenUsers()
-	for id, name := range a.userNames {
+	ids := make([]string, 0, len(a.userNames))
+	for id := range a.userNames {
 		if id == a.currentUserID || hidden[id] {
 			continue
 		}
+		ids = append(ids, id)
+	}
+	presence := a.sidebar.DisplayPresenceFor(ids, time.Now())
+	for _, id := range ids {
 		users = append(users, newmessagepicker.User{
 			ID:          id,
-			DisplayName: name,
-			Username:    name, // see scoping note; replaceable when a handle map lands
+			DisplayName: a.userNames[id],
+			Username:    a.userNames[id], // see scoping note; replaceable when a handle map lands
 			IsExternal:  a.externalUsers[id],
+			Presence:    presence[id],
 		})
 	}
+	return users
+}
 
-	a.newMessagePicker.SetCurrentUserID(a.currentUserID)
-	a.newMessagePicker.SetUsers(users)
+// refreshNewMessagePickerPresence re-seeds an open new-message picker
+// when presence, DND or a custom status changes, so its rows do not
+// freeze at the values captured when it opened.
+func (a *App) refreshNewMessagePickerPresence() {
+	if !a.newMessagePicker.IsVisible() {
+		return
+	}
+	a.newMessagePicker.RefreshUsers(a.newMessagePickerUsers())
+}
+
+// openDMFinder opens the new-message picker in its Find a DM variant.
+// The sidebar's search row calls it; Ctrl+N keeps the normal variant.
+func (a *App) openDMFinder() {
+	// A conversation open still in flight (a /msg's, a link's) would
+	// close the finder when its reply lands. Cancel it first, as Enter
+	// on the normal picker does.
+	if a.openingConversation() {
+		a.newMessageCancelled = true
+		a.abandonMsgPrefill()
+	}
+	// The preview swallows the picker's search keys and h/l, so close it
+	// before the finder takes over the screen.
+	if a.preview.Active() {
+		a.preview.Close()
+	}
+	a.seedNewMessagePicker()
+	a.newMessagePicker.SetFinder(true)
+	a.newMessagePicker.Open()
+	a.SetMode(ModeNewMessage)
 }
 
 // SetExternalUsers replaces the set of user IDs known to be Slack

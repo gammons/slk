@@ -312,6 +312,23 @@ func TestMessageLinks(t *testing.T) {
 			want: []Link{{URL: "https://myslack.slack.com/archives/C1/p1697000000000000", Label: "Shared message"}},
 		},
 		{
+			name: "title falls back to from_url like the renderer",
+			msg: MessageItem{LegacyAttachments: []blocks.LegacyAttachment{{
+				Title:   "Some page",
+				FromURL: "https://example.com/page",
+			}}},
+			want: []Link{{URL: "https://example.com/page", Label: "Some page"}},
+		},
+		{
+			name: "titled shared message keeps its title label",
+			msg: MessageItem{LegacyAttachments: []blocks.LegacyAttachment{{
+				Title:      "A chat",
+				AuthorName: "Alice",
+				FromURL:    "https://myslack.slack.com/archives/C1/p1697000000000000",
+			}}},
+			want: []Link{{URL: "https://myslack.slack.com/archives/C1/p1697000000000000", Label: "A chat"}},
+		},
+		{
 			name: "non-slack from_url skipped as unfurl",
 			msg: MessageItem{LegacyAttachments: []blocks.LegacyAttachment{{
 				FromURL: "https://example.com/page",

@@ -91,9 +91,11 @@ func TestOpenLinkKey_PastedPermalinkAndUnfurl_Dedupes(t *testing.T) {
 	}
 }
 
-// Only Slack permalinks count: a non-Slack from_url (an ordinary link
-// unfurl) is not offered, so bot cards don't grow extra links.
-func TestOpenLinkKey_NonSlackFromURL_Ignored(t *testing.T) {
+// A non-Slack from_url backs the card title's hyperlink when there is
+// no TitleLink (a link unfurl), and the renderer draws it as one, so
+// `o` offers it too. Only a from_url nothing draws stays out of the
+// picker.
+func TestOpenLinkKey_NonSlackFromURL_OffersTitleFallback(t *testing.T) {
 	app := NewApp()
 	app.focusedPanel = PanelMessages
 	app.messagepane.SetMessages([]messages.MessageItem{{
@@ -102,6 +104,31 @@ func TestOpenLinkKey_NonSlackFromURL_Ignored(t *testing.T) {
 		LegacyAttachments: []blockkit.LegacyAttachment{{
 			FromURL: "https://github.com/foo/bar",
 			Title:   "foo/bar",
+		}},
+	}})
+	cmd := pressO(app)
+	if cmd == nil {
+		t.Fatal("expected cmd")
+	}
+	msg, ok := cmd().(OpenLinkMsg)
+	if !ok {
+		t.Fatalf("expected OpenLinkMsg, got %#v", cmd())
+	}
+	if msg.URL != "https://github.com/foo/bar" {
+		t.Errorf("URL = %q", msg.URL)
+	}
+}
+
+// An untitled attachment's non-Slack from_url is drawn nowhere, so it
+// is not offered.
+func TestOpenLinkKey_NonSlackFromURL_WithoutTitle_Ignored(t *testing.T) {
+	app := NewApp()
+	app.focusedPanel = PanelMessages
+	app.messagepane.SetMessages([]messages.MessageItem{{
+		TS:   "1.0",
+		Text: "no links here",
+		LegacyAttachments: []blockkit.LegacyAttachment{{
+			FromURL: "https://github.com/foo/bar",
 		}},
 	}})
 	cmd := pressO(app)

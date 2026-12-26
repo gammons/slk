@@ -89,6 +89,20 @@ func displayedAuthor(msg MessageItem, names map[string]string) string {
 	return HuddleView(msg, names).UserID
 }
 
+// authorDisplayName is the name the header draws. A row can be built
+// before its author resolved (a cache load at startup, a live event
+// racing the resolver) and carry the raw user ID as its name; the
+// roster knows it by then, so prefer that over the ID.
+func authorDisplayName(msg MessageItem, names map[string]string) string {
+	if msg.UserName != "" && msg.UserName != msg.UserID {
+		return msg.UserName
+	}
+	if name, ok := names[msg.UserID]; ok && name != "" {
+		return name
+	}
+	return msg.UserName
+}
+
 // messageShowsUser reports whether a rendered row displays userID: as
 // its author, a huddle participant, or an <@id> mention or bare
 // slack://user link in a lane the pane draws.
@@ -284,6 +298,12 @@ func walkBlocks(bs []blockkit.Block, fn func(string)) {
 			}
 		case blockkit.RichTextBlock:
 			if s := blockkit.RichTextToMrkdwn(v); s != "" {
+				fn(s)
+			}
+		case blockkit.TaskCardBlock:
+			// The card's details and output are rich text a name or
+			// mention can resolve after the card first appears.
+			if s := blockkit.TaskCardText(v); s != "" {
 				fn(s)
 			}
 		}

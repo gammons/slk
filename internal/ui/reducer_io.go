@@ -433,6 +433,17 @@ func reducePaste(a *App, m tea.PasteMsg) tea.Cmd {
 		a.sidebar.SetFilter(a.sidebar.Filter() + txt)
 		return nil
 	}
+	if a.mode == ModeAppView && a.appView.EditingInput() >= 0 {
+		// Into the field being edited. A single-line field flattens
+		// newlines to spaces; a multiline one keeps them.
+		if a.appView.MultilineEdit() {
+			a.appView.PasteEdit(m.Content)
+		} else {
+			txt := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(m.Content)
+			a.appView.PasteEdit(txt)
+		}
+		return nil
+	}
 	if a.mode == ModeStatusDialog {
 		a.statusDialog.Insert(m.Content)
 		return nil

@@ -107,6 +107,12 @@ func (a *App) setChannelLookupFuncForTest(fn core.ChannelLookupFunc) {
 	setChannelFuncsForTest(a, fns)
 }
 
+func (a *App) setChannelInfoForTest(fn func(ctx context.Context, teamID ids.TeamID, channelID ids.ChannelID) (core.ChannelInfo, error)) {
+	fns := channelFuncsForTest(a)
+	fns.Info = fn
+	setChannelFuncsForTest(a, fns)
+}
+
 func (a *App) setChannelVisitRecorderForTest(fn core.ChannelVisitRecorder) {
 	fns := channelFuncsForTest(a)
 	fns.RecordVisit = fn
@@ -247,4 +253,12 @@ func (a *App) setCommandRunnerForTest(fn func(string, ids.ChannelID, ids.ThreadT
 
 func (a *App) setDraftServiceForTest(fns core.DraftServiceFuncs) {
 	a.SetDraftService(core.NewDraftService(fns))
+}
+
+func (a *App) setAppViewServiceForTest(fn func(fns *core.AppViewServiceFuncs)) {
+	fns := core.AppViewServiceFuncs{}
+	if fn != nil {
+		fn(&fns)
+	}
+	a.SetAppViewService(core.NewAppViewService(fns))
 }

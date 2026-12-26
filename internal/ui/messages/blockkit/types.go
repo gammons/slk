@@ -39,6 +39,7 @@ type (
 	InputBlock       = blocks.InputBlock
 	UnknownBlock     = blocks.UnknownBlock
 	RichTextBlock    = blocks.RichTextBlock
+	TaskCardBlock    = blocks.TaskCardBlock
 	TableBlock       = blocks.TableBlock
 	AccessoryElement = blocks.AccessoryElement
 	ImageAccessory   = blocks.ImageAccessory
@@ -62,6 +63,7 @@ type RenderResult struct {
 	SixelRows   map[int]SixelEntry      // sixel sentinel rows keyed by row index into Lines (same coord system as HitRect.RowStart)
 	Height      int                     // == len(Lines); cached for caller's row math
 	Hits        []HitRect               // clickable image footprints
+	InputRows   []int                   // per input block, the row its label starts on
 	ActionHits  []ActionHit             // rendered actions-block buttons (same row/col system as Lines)
 	Interactive bool                    // any interactive element rendered
 }
