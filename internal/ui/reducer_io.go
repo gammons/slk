@@ -153,26 +153,26 @@ var reduceIO reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		return toastWithClear(a, "Marked unread", 2*time.Second), true
 
 	case statusbar.MarkUnreadFailedMsg:
-		return toastWithClear(a, "Mark unread failed: "+truncateReason(m.Reason, 40), 3*time.Second), true
+		return toastWithClear(a, "Mark unread failed: "+toastReason(m.Reason, 40), 3*time.Second), true
 
 	case statusbar.ThreadSavedMsg:
 		return toastWithClear(a, "Saved "+filepath.Base(m.Path), 2*time.Second), true
 
 	case statusbar.ThreadSaveFailedMsg:
-		return toastWithClear(a, "Save failed: "+truncateReason(m.Reason, 40), 3*time.Second), true
+		return toastWithClear(a, "Save failed: "+toastReason(m.Reason, 40), 3*time.Second), true
 
 	case statusbar.EditFailedMsg:
-		return toastWithClear(a, "Edit failed: "+truncateReason(m.Reason, 40), 3*time.Second), true
+		return toastWithClear(a, "Edit failed: "+toastReason(m.Reason, 40), 3*time.Second), true
 
 	case editEmptyToastMsg:
 		_ = m
 		return toastWithClear(a, "Edit must have text (use D to delete)", 3*time.Second), true
 
 	case statusbar.DeleteFailedMsg:
-		return toastWithClear(a, "Delete failed: "+truncateReason(m.Reason, 40), 3*time.Second), true
+		return toastWithClear(a, "Delete failed: "+toastReason(m.Reason, 40), 3*time.Second), true
 
 	case statusbar.SendFailedMsg:
-		return toastWithClear(a, "Send failed: "+truncateReason(m.Reason, 40), 3*time.Second), true
+		return toastWithClear(a, "Send failed: "+toastReason(m.Reason, 40), 3*time.Second), true
 
 	case statusbar.EditNotOwnMsg:
 		_ = m
@@ -218,7 +218,7 @@ var reduceIO reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 				a.CloseThread()
 			}
 			return toastWithClear(a,
-				"Upload failed: "+truncateReason(m.Err.Error(), 40),
+				"Upload failed: "+toastReason(m.Err.Error(), 40),
 				3*time.Second,
 			), true
 		}
