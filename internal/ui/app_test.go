@@ -17,6 +17,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/emoji"
 	"github.com/gammons/slk/internal/ids"
 	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/ui/mentionpicker"
@@ -805,6 +806,18 @@ func TestToastReason(t *testing.T) {
 				t.Errorf("toastReason = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// With emoji drawn as images a known emoji counts as two columns, even when
+// lipgloss measures it as one, and the toast limit uses the wider figure.
+func TestToastReasonImageModeEmoji(t *testing.T) {
+	emoji.SetImageMode(true, 2)
+	t.Cleanup(func() { emoji.SetImageMode(false, 2) })
+
+	got := toastReason(strings.Repeat("\u2764", 30), 40)
+	if want := strings.Repeat("\u2764", 20) + "…"; got != want {
+		t.Errorf("toastReason = %q, want %q", got, want)
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	bubblesansi "github.com/gammons/slk/internal/bubbles/ansi"
 	"github.com/gammons/slk/internal/bubbles/channelpicker"
 	"github.com/gammons/slk/internal/bubbles/confirmprompt"
 	"github.com/gammons/slk/internal/bubbles/linkpicker"
@@ -5540,7 +5541,7 @@ func truncateReason(s string, max int) string {
 // row: a Japanese or Chinese character takes two columns, so the result is
 // also limited to max columns plus the ellipsis on screen.
 func toastReason(s string, max int) string {
-	return ansi.Truncate(truncateReason(s, max), max+1, "…")
+	return bubblesansi.Truncate(truncateReason(s, max), max+1)
 }
 
 // humanSize formats a byte count as "12 KB", "3.4 MB", or "<1 KB".
