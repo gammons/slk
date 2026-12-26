@@ -1713,6 +1713,23 @@ func run() error {
 				defer cancel()
 				return pressAppHomeAction(ctx, orgOrOwnClient(router, wctx), viewID, serviceID, action)
 			},
+			Submit: func(teamID, viewID, serviceID string, values map[string]map[string]core.ViewSubmitValue) (*core.AppView, string, map[string]string, error) {
+				wctx := router.ByID(teamID)
+				if wctx == nil || wctx.Client == nil {
+					return nil, "", nil, fmt.Errorf("app view: workspace %q is unavailable", teamID)
+				}
+				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				view, action, errs, err := orgOrOwnClient(router, wctx).ViewSubmit(ctx, viewID, convertViewSubmitValues(values))
+				if err != nil {
+					return nil, "", nil, err
+				}
+				var av *core.AppView
+				if view != nil {
+					av = convertAppView(view)
+				}
+				return av, action, errs, nil
+			},
 		}))
 
 		if cfg.EffectiveSyncDrafts() {

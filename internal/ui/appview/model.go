@@ -58,6 +58,32 @@ type Model struct {
 	plain       []entrylist.PlainLine
 	lastBodyTop int
 	lastLeftPad int
+
+	// editIdx is the input field being edited, an index into inputs;
+	// -1 when none. editCur is the cursor column within the last line
+	// of its text.
+	editIdx int
+	editCur int
+	// inputs are the view's input fields (block index into
+	// view.Blocks, ids, and the typed text, seeded from the field's
+	// initial value).
+	inputs []inputField
+	// inputRows is the row each input's label starts on, aligned with
+	// inputs, from the last View.
+	inputRows []int
+}
+
+// inputField is one editable input of the view. teamID and appID
+// bound the field to the dialog it belongs to: typed text survives a
+// re-shown view of the same app only.
+type inputField struct {
+	block     int // index into view.Blocks
+	blockID   string
+	actionID  string
+	teamID    string
+	appID     string
+	multiline bool
+	text      string
 }
 
 // actionKey identifies a rendered button the way a press echoes it.
@@ -82,6 +108,196 @@ func (m *Model) SetView(v *core.AppView) {
 	m.yOffset = 0
 	m.plain = nil
 	m.clearSelection()
+	m.seedInputs()
+}
+
+// InputCount is how many editable input fields the view has.
+func (m *Model) InputCount() int { return len(m.inputs) }
+
+// EditingInput is the input field being edited, or -1.
+func (m *Model) EditingInput() int { return m.editIdx }
+
+// BeginEdit starts editing input i.
+func (m *Model) BeginEdit(i int) {
+	if i < 0 || i >= len(m.inputs) {
+		return
+	}
+	m.editIdx = i
+	m.editCur = len([]rune(m.inputs[i].text))
+}
+
+// MultilineEdit reports whether the field being edited takes newlines.
+func (m *Model) MultilineEdit() bool {
+	return m.editIdx >= 0 && m.inputs[m.editIdx].multiline
+}
+
+// PasteEdit inserts text at the cursor of the field being edited.
+func (m *Model) PasteEdit(text string) {
+	if m.editIdx < 0 || text == "" {
+		return
+	}
+	f := &m.inputs[m.editIdx]
+	runes := []rune(f.text)
+	f.text = string(runes[:m.editCur]) + text + string(runes[m.editCur:])
+	m.editCur += len([]rune(text))
+}
+
+// NextInput moves editing to the following field, wrapping to none
+// when the last one is edited (the caller then submits or scrolls).
+func (m *Model) NextInput() {
+	if m.editIdx < 0 {
+		return
+	}
+	if m.editIdx+1 < len(m.inputs) {
+		m.editIdx++
+		m.editCur = len([]rune(m.inputs[m.editIdx].text))
+		return
+	}
+	m.editIdx, m.editCur = -1, 0
+}
+
+// PrevInput moves editing to the previous field, or to the first one.
+func (m *Model) PrevInput() {
+	if len(m.inputs) == 0 {
+		return
+	}
+	i := m.editIdx - 1
+	if i < 0 {
+		i = 0
+	}
+	m.editIdx = i
+	m.editCur = len([]rune(m.inputs[i].text))
+}
+
+// StopEdit leaves the input field without changing its text.
+func (m *Model) StopEdit() { m.editIdx, m.editCur = -1, 0 }
+
+// InputText is the text of input i.
+func (m *Model) InputText(i int) string {
+	if i < 0 || i >= len(m.inputs) {
+		return ""
+	}
+	return m.inputs[i].text
+}
+
+// typeIntoEdit applies one keystroke to the field being edited: a rune
+// appends at the cursor, backspace deletes before it. Returns whether
+// anything changed.
+func (m *Model) typeIntoEdit(key string) bool {
+	if m.editIdx < 0 {
+		return false
+	}
+	f := &m.inputs[m.editIdx]
+	runes := []rune(f.text)
+	switch key {
+	case "backspace":
+		if m.editCur <= 0 || len(runes) == 0 {
+			return false
+		}
+		f.text = string(runes[:m.editCur-1]) + string(runes[m.editCur:])
+		m.editCur--
+	case "enter":
+		if !f.multiline {
+			return false // the caller submits the form instead
+		}
+		f.text = string(runes[:m.editCur]) + "\n" + string(runes[m.editCur:])
+		m.editCur++
+	default:
+		r := []rune(key)
+		if len(r) != 1 {
+			return false
+		}
+		f.text = string(runes[:m.editCur]) + string(r) + string(runes[m.editCur:])
+		m.editCur++
+	}
+	return true
+}
+
+// TypeIntoEdit applies one keystroke to the field being edited (see
+// typeIntoEdit). Returns whether anything changed.
+func (m *Model) TypeIntoEdit(key string) bool { return m.typeIntoEdit(key) }
+
+// InputState is the submission state of every input field:
+// values[block_id][action_id] = {type, value}.
+func (m *Model) InputState() map[string]map[string]core.ViewSubmitValue {
+	out := make(map[string]map[string]core.ViewSubmitValue, len(m.inputs))
+	for _, f := range m.inputs {
+		v, ok := out[f.blockID]
+		if !ok {
+			v = map[string]core.ViewSubmitValue{}
+			out[f.blockID] = v
+		}
+		v[f.actionID] = core.ViewSubmitValue{Type: "plain_text_input", Value: f.text}
+	}
+	return out
+}
+
+// applyEditedValues copies the typed texts into the parsed blocks so the
+// next render shows them. Called by View before rendering.
+func (m *Model) applyEditedValues() {
+	if m.view == nil {
+		return
+	}
+	for _, f := range m.inputs {
+		if b, ok := m.view.Blocks[f.block].(blockkit.InputBlock); ok {
+			b.Value = f.text
+			m.view.Blocks[f.block] = b
+		}
+	}
+}
+
+// seedInputs collects the view's input fields, keeping their typed
+// text when the same field is already being edited (a submit that
+// answers with "errors" re-shows the view; the user's typing must
+// survive), and clears the editing state otherwise.
+func (m *Model) seedInputs() {
+	var prev map[string]string
+	if len(m.inputs) > 0 {
+		// The old fields, before the slice is rebuilt, keyed by the
+		// dialog they belong to so an unrelated app's form can never
+		// inherit another app's typed text.
+		prev = make(map[string]string, len(m.inputs))
+		for _, f := range m.inputs {
+			prev[f.teamID+"\x00"+f.appID+"\x00"+f.blockID+"\x00"+f.actionID] = f.text
+		}
+	}
+	// A re-delivery of the same view (the app pushes view_opened
+	// again, or a refetch of it lands) must not kick the user out of
+	// the field being edited: restore the edit onto the same field,
+	// cursor at its end, when it still exists.
+	var editing string
+	if m.editIdx >= 0 && m.editIdx < len(m.inputs) {
+		f := m.inputs[m.editIdx]
+		editing = f.teamID + "\x00" + f.appID + "\x00" + f.blockID + "\x00" + f.actionID
+	}
+	m.inputs = m.inputs[:0]
+	m.editIdx, m.editCur = -1, 0
+	if m.view == nil {
+		return
+	}
+	for i, b := range m.view.Blocks {
+		in, ok := b.(blockkit.InputBlock)
+		if !ok || in.ElementKind != "plain_text_input" {
+			continue
+		}
+		text := in.Value
+		key := m.view.TeamID + "\x00" + m.view.AppID + "\x00" + in.BlockID + "\x00" + in.ActionID
+		if prev != nil {
+			if t, seen := prev[key]; seen {
+				text = t
+			}
+		}
+		f := inputField{
+			block: i, blockID: in.BlockID, actionID: in.ActionID,
+			teamID: m.view.TeamID, appID: m.view.AppID,
+			multiline: in.Multiline, text: text,
+		}
+		m.inputs = append(m.inputs, f)
+		if editing != "" && key == editing {
+			m.editIdx = i
+			m.editCur = len([]rune(f.text))
+		}
+	}
 }
 
 // actionIndexMap maps each action's (block_id, action_id) to its index
@@ -113,13 +329,38 @@ func (m *Model) HitAction(row, col int) (int, bool) {
 }
 
 // ClickAt records the button under the box-local cell and reports
-// whether there was one (the pointClickable contract).
+// whether there was one (the pointClickable contract). A cell that is
+// not on a button may still be on a form field; the caller can ask
+// HitInput before falling back to a text selection.
 func (m *Model) ClickAt(_, _, localX, localY int) bool {
 	action, ok := m.HitAction(localY, localX)
 	if ok {
 		m.clicked = action
 	}
 	return ok
+}
+
+// HitInput returns the index in inputs of the form field drawn at the
+// box-local row, and whether the row is inside one. A field spans from
+// its label row to the next field's label row (label, value and hint
+// all start its edit), the last one to the end of the body.
+func (m *Model) HitInput(localRow int) (int, bool) {
+	if m.view == nil {
+		return 0, false
+	}
+	end := len(m.plain)
+	for i, start := range m.inputRows {
+		stop := end
+		if i+1 < len(m.inputRows) {
+			stop = m.inputRows[i+1]
+		}
+		rowStart := m.lastBodyTop + start - m.yOffset
+		rowEnd := m.lastBodyTop + stop - m.yOffset
+		if localRow >= rowStart && localRow < rowEnd {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // LastClickAction is the action the last successful ClickAt landed on.
@@ -136,6 +377,8 @@ func (m *Model) Clear() {
 	m.yOffset = 0
 	m.lastWidth, m.lastHeight = 0, 0
 	m.plain = nil
+	m.inputs = nil
+	m.editIdx, m.editCur = -1, 0
 	m.clearSelection()
 }
 
@@ -228,6 +471,7 @@ func (m *Model) View(termWidth, termHeight int, ctx blockkit.Context) string {
 		innerW = 1
 	}
 
+	m.applyEditedValues()
 	res := blockkit.Render(m.view.Blocks, ctx, innerW)
 	lines := res.Lines
 	m.lastTotal = len(lines)
@@ -243,6 +487,7 @@ func (m *Model) View(termWidth, termHeight int, ctx blockkit.Context) string {
 		bodyH = 1
 	}
 	m.lastBody = bodyH
+	m.inputRows = append(m.inputRows[:0], res.InputRows...)
 	m.plain = make([]entrylist.PlainLine, len(lines))
 	for i, line := range lines {
 		if p := entrylist.PlainLines(line); len(p) > 0 {
@@ -257,6 +502,18 @@ func (m *Model) View(termWidth, termHeight int, ctx blockkit.Context) string {
 	}
 	if m.yOffset < 0 {
 		m.yOffset = 0
+	}
+	if m.editIdx >= 0 && m.editIdx < len(m.inputRows) {
+		// Keep the field being edited in view: Tab into a field below
+		// the window, or a multiline answer growing past it, must not
+		// move the typing out of sight. The edit handler owns the
+		// navigation keys, so the user cannot scroll it back.
+		row := m.inputRows[m.editIdx]
+		if row < m.yOffset {
+			m.yOffset = row
+		} else if row >= m.yOffset+bodyH {
+			m.yOffset = row - bodyH + 1
+		}
 	}
 	end := m.yOffset + bodyH
 	if end > len(lines) {
@@ -302,7 +559,7 @@ func (m *Model) View(termWidth, termHeight int, ctx blockkit.Context) string {
 		Title:  title,
 		Body:   body,
 		Empty:  "This dialog has no content.",
-		Footer: s.Footer.Render(footer(m.view)),
+		Footer: s.Footer.Render(m.footer(m.view)),
 	}.Render(s, boxW)
 	m.lastWidth = lipgloss.Width(box)
 	m.lastHeight = lipgloss.Height(box)
@@ -312,10 +569,18 @@ func (m *Model) View(termWidth, termHeight int, ctx blockkit.Context) string {
 // footer is the key hint under the dialog. The view's own button labels
 // are not drawn: slk closes the dialog locally, and a submit slk cannot
 // perform would only mislead.
-func footer(v *core.AppView) string {
-	parts := make([]string, 0, 2)
+func (m *Model) footer(v *core.AppView) string {
+	parts := make([]string, 0, 3)
 	if len(v.Actions) > 0 {
 		parts = append(parts, "b buttons")
+	}
+	if len(m.inputs) > 0 {
+		// i starts editing the first field; the field's own keys then
+		// apply (enter submits a single-line field, esc stops editing).
+		parts = append(parts, "i edit")
+		if v.SubmitLabel != "" {
+			parts = append(parts, "enter submit")
+		}
 	}
 	parts = append(parts, "esc close")
 	return strings.Join(parts, " · ")

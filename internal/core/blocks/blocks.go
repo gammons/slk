@@ -148,6 +148,8 @@ func (TaskCardBlock) blockType() string { return "task_card" }
 // label, the current value or placeholder, and the hint.
 type InputBlock struct {
 	BlockID string
+	// ActionID is the input element's action_id, echoed on submission.
+	ActionID string
 	// Label is the field's plain-text label.
 	Label string
 	// Hint is the optional help line under the field.

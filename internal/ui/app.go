@@ -614,11 +614,15 @@ type App struct {
 	// buttons. appViewGen numbers the inline content installed, so a
 	// fetch started before a newer frame is discarded; the fetch fields
 	// order fetches among themselves.
-	appView          appview.Model
-	appViewSvc       core.AppViewService
-	appViewGen       uint64
-	appViewFetchSeq  uint64
-	appViewFetchDone uint64
+	appView    appview.Model
+	appViewSvc core.AppViewService
+	appViewGen uint64
+	// appViewSubmitting is set while a form submission is in flight, so a
+	// second Enter cannot queue another views.submit against the same
+	// dialog. Cleared when the answer lands or the dialog changes.
+	appViewSubmitting bool
+	appViewFetchSeq   uint64
+	appViewFetchDone  uint64
 	// actionQueue holds ephemerals with buttons waiting for the action
 	// dialog, oldest first; promptToasted records which have shown the
 	// "press b" toast, so it appears once per message.

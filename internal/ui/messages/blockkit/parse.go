@@ -98,6 +98,9 @@ func parseInput(in *slack.InputBlock) InputBlock {
 		Hint:     textOf(in.Hint),
 		Optional: in.Optional,
 	}
+	if el, ok := in.Element.(*slack.PlainTextInputBlockElement); ok {
+		out.ActionID = el.ActionID
+	}
 	switch el := in.Element.(type) {
 	case *slack.PlainTextInputBlockElement:
 		out.ElementKind = "plain_text_input"

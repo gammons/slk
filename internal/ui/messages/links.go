@@ -114,10 +114,11 @@ func ExtractLinks(text string) []Link {
 // (a hidden fallback label must not shadow a visible block link's
 // label in the dedup). A message shared via Slack's "Share message" /
 // forward action shows as an embedded preview whose permalink exists
-// only in the attachment's from_url, never in the text. Non-Slack
-// from_urls (ordinary unfurls) are skipped; their URL is already in
-// the text or the block body. Deduplicated by URL, first occurrence
-// wins.
+// only in the attachment's from_url, never in the text. A non-Slack
+// from_url is offered only as the fallback link of a title with no
+// TitleLink (how the renderer draws it); otherwise it is skipped as
+// an ordinary unfurl, whose URL is already in the text or the block
+// body. Deduplicated by URL, first occurrence wins.
 func MessageLinks(msg MessageItem) []Link {
 	var out []Link
 	inBody := blockkit.BodyBlocks(msg.Blocks)
@@ -134,6 +135,13 @@ func MessageLinks(msg MessageItem) []Link {
 		// without a Title is a link the user never sees; skip it.
 		if att.Title != "" && att.TitleLink != "" {
 			out = append(out, Link{URL: att.TitleLink, Label: att.Title})
+		}
+		// The renderer falls back to FromURL for a title with no
+		// TitleLink (a link unfurl stores the original URL there);
+		// the picker offers the same link, so a mouse user can click
+		// what the o picker shows.
+		if att.Title != "" && att.TitleLink == "" && att.FromURL != "" {
+			out = append(out, Link{URL: att.FromURL, Label: att.Title})
 		}
 		if att.Text != "" {
 			out = append(out, ExtractLinks(att.Text)...)
@@ -205,7 +213,17 @@ func linksFromBlocks(bs []blocks.Block, inBody []bool) []Link {
 					out = append(out, ExtractLinks(e.Text)...)
 				}
 			}
+		case blocks.TaskCardBlock:
+			// The card's details and output are rich text; a card can
+			// carry its source links only there.
+			// The card's details and output are rich text; a card can
+			// carry its source links only there. The extraction lives in
+			// blockkit so this file stays free of slack-go.
+			if text := blockkit.TaskCardText(v); text != "" {
+				out = append(out, ExtractLinks(text)...)
+			}
 		}
+
 	}
 	return out
 }

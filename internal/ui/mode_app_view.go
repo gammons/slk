@@ -6,8 +6,6 @@
 package ui
 
 import (
-	"time"
-
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -15,6 +13,37 @@ func handleAppViewMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	if a.appView.Current() == nil {
 		// The view is gone (a refresh found none): do not trap the keys.
 		a.SetMode(ModeNormal)
+		return nil
+	}
+	// While a field is edited, its keys come first: the dialog's
+	// navigation keys (space, escape, tab) must not run instead. Enter
+	// submits a single-line field or the whole form; a modified enter
+	// (ctrl+enter) submits even while editing a multiline one.
+	if a.appView.EditingInput() >= 0 {
+		switch {
+		case msg.String() == "esc":
+			a.appView.StopEdit()
+			return nil
+		case msg.String() == "enter":
+			if a.appView.TypeIntoEdit("enter") {
+				return nil // a multiline field takes the newline
+			}
+			return a.submitAppViewCmd()
+		case msg.Key().Code == tea.KeyEnter: // ctrl+enter and friends
+			return a.submitAppViewCmd()
+		case msg.String() == "tab":
+			a.appView.NextInput()
+			return nil
+		case msg.String() == "shift+tab":
+			a.appView.PrevInput()
+			return nil
+		}
+		if key := msg.String(); key != "" {
+			if key == "space" {
+				key = " " // bubbletea names the bare Space key "space"
+			}
+			a.appView.TypeIntoEdit(key)
+		}
 		return nil
 	}
 	switch msg.Key().Code {
@@ -41,9 +70,7 @@ func handleAppViewMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		return nil
 	case tea.KeyEnter:
 		if v := a.appView.Current(); v != nil && v.SubmitLabel != "" {
-			// The dialog has a form to submit, which slk cannot fill
-			// in yet. Say so rather than swallow the key.
-			return toastWithClear(a, "slk can't submit this dialog yet", 3*time.Second)
+			return a.submitAppViewCmd()
 		}
 		return nil
 	}
@@ -59,7 +86,23 @@ func handleAppViewMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	case "G":
 		a.appView.GoToBottom()
 	case "b":
+		if a.appViewSubmitting {
+			// The submit's answer will replace the dialog; opening the
+			// chooser now would leave its buttons pressing the old
+			// actions.
+			return nil
+		}
 		return a.openAppViewActions()
+	case "i":
+		if n := a.appView.InputCount(); n > 0 {
+			a.appView.BeginEdit(0)
+		}
+	case "tab":
+		a.appView.NextInput()
+		return nil
+	case "shift+tab":
+		a.appView.PrevInput()
+		return nil
 	}
 	return nil
 }

@@ -214,6 +214,23 @@ func appendBlock(out *RenderResult, b Block, ctx Context, width int, recordHits 
 // the title on one line, then the details and the output as wrapped
 // mrkdwn. The card is transient (agents replace it when a step
 // finishes), so nothing here is interactive.
+// TaskCardText is the card's details and output as mrkdwn, for a host
+// that collects links from the card's rich text (its sources can appear
+// only there).
+func TaskCardText(t TaskCardBlock) string {
+	mrkdwn := ""
+	if len(t.Details) > 0 {
+		mrkdwn += RichTextToMrkdwn(RichTextBlock{Elements: t.Details})
+	}
+	if len(t.Output) > 0 {
+		if mrkdwn != "" {
+			mrkdwn += "\n"
+		}
+		mrkdwn += RichTextToMrkdwn(RichTextBlock{Elements: t.Output})
+	}
+	return mrkdwn
+}
+
 func appendTaskCard(out *RenderResult, t TaskCardBlock, ctx Context, width int) {
 	glyph := "○"
 	switch t.Status {
@@ -451,6 +468,8 @@ func appendInput(out *RenderResult, in InputBlock, ctx Context, width int) {
 	if in.Optional {
 		label += " (optional)"
 	}
+	// The field's row, for a host that keeps the edited field in view.
+	out.InputRows = append(out.InputRows, len(out.Lines))
 	out.Lines = append(out.Lines, fieldLabelStyle().Render(truncateToWidth(label, width)))
 
 	text, style := in.Value, lipgloss.NewStyle().

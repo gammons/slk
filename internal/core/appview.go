@@ -48,13 +48,26 @@ type AppView struct {
 type AppViewService interface {
 	Fetch(teamID, viewID string) Msg
 	Press(teamID, viewID, serviceID string, action AppHomeAction) error
+	// Submit sends the form a modal's input fields hold. values is the
+	// submission state, values[block_id][action_id] = {type, value}. It
+	// returns the view the response carries (nil when the app clears
+	// the stack), the response action ("push", "update", "clear"), and
+	// any per-field errors the app answered with.
+	Submit(teamID, viewID, serviceID string, values map[string]map[string]ViewSubmitValue) (*AppView, string, map[string]string, error)
+}
+
+// ViewSubmitValue is one input's state in a submission.
+type ViewSubmitValue struct {
+	Type  string // the element type, e.g. "plain_text_input"
+	Value string
 }
 
 // AppViewServiceFuncs bundles the closures behind an AppViewService.
 // A nil func makes its method return errors.ErrUnsupported.
 type AppViewServiceFuncs struct {
-	Fetch func(teamID, viewID string) Msg
-	Press func(teamID, viewID, serviceID string, action AppHomeAction) error
+	Fetch  func(teamID, viewID string) Msg
+	Press  func(teamID, viewID, serviceID string, action AppHomeAction) error
+	Submit func(teamID, viewID, serviceID string, values map[string]map[string]ViewSubmitValue) (*AppView, string, map[string]string, error)
 }
 
 // NewAppViewService builds an AppViewService from fns. Used by
@@ -77,4 +90,11 @@ func (s appViewAdapter) Press(teamID, viewID, serviceID string, action AppHomeAc
 		return errors.ErrUnsupported
 	}
 	return s.fns.Press(teamID, viewID, serviceID, action)
+}
+
+func (s appViewAdapter) Submit(teamID, viewID, serviceID string, values map[string]map[string]ViewSubmitValue) (*AppView, string, map[string]string, error) {
+	if s.fns.Submit == nil {
+		return nil, "", nil, errors.ErrUnsupported
+	}
+	return s.fns.Submit(teamID, viewID, serviceID, values)
 }

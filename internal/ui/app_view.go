@@ -39,6 +39,43 @@ type appViewRefreshMsg struct {
 	viewID string
 }
 
+// appViewSubmittedMsg is the answer to a form submission: the view the
+// app answered with (nil when it cleared the stack), the response
+// action, per-field errors, and the view id the submit was sent for
+// (stale results are dropped when the dialog moved on).
+type appViewSubmittedMsg struct {
+	teamID string
+	viewID string
+	view   *core.AppView
+	action string
+	errors map[string]string
+	err    error
+}
+
+// submitAppViewCmd sends the form the dialog's input fields hold. The
+// typed values are captured now: a view the response replaces keeps
+// whatever the user last typed, and the editing state ends here.
+func (a *App) submitAppViewCmd() tea.Cmd {
+	v := a.appView.Current()
+	if v == nil || v.SubmitLabel == "" {
+		return nil
+	}
+	if a.appViewSubmitting {
+		// A submission for this dialog is still in flight; the app
+		// could act twice on a second one.
+		return nil
+	}
+	a.appViewSubmitting = true
+	svc := a.appViewSvc
+	team, viewID, serviceID := a.activeTeamID, v.ViewID, v.ServiceID
+	values := a.appView.InputState()
+	a.appView.StopEdit()
+	return func() tea.Msg {
+		view, action, errs, err := svc.Submit(team, viewID, serviceID, values)
+		return appViewSubmittedMsg{teamID: team, viewID: viewID, view: view, action: action, errors: errs, err: err}
+	}
+}
+
 // openAppView shows v over the current screen, replacing any modal
 // already open (a pushed view included). The view's blocks come from
 // Slack; nothing is fetched here.
@@ -71,6 +108,7 @@ func (a *App) closeAppViewPrompt() {
 // closeAppView dismisses the modal at the user's request.
 func (a *App) closeAppView() {
 	a.appView.Clear()
+	a.appViewSubmitting = false
 	if a.mode == ModeAppView {
 		a.SetMode(ModeNormal)
 	}
