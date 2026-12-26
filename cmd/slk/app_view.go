@@ -28,6 +28,20 @@ func fetchAppView(ctx context.Context, client *slackclient.Client, teamID, viewI
 	return msg
 }
 
+// convertViewSubmitValues converts the UI's submission state to the
+// client's: values[block_id][action_id] = {type, value}.
+func convertViewSubmitValues(values map[string]map[string]core.ViewSubmitValue) map[string]map[string]slackclient.ViewSubmitValue {
+	out := make(map[string]map[string]slackclient.ViewSubmitValue, len(values))
+	for blockID, acts := range values {
+		m := make(map[string]slackclient.ViewSubmitValue, len(acts))
+		for actionID, v := range acts {
+			m[actionID] = slackclient.ViewSubmitValue{Type: v.Type, Value: v.Value}
+		}
+		out[blockID] = m
+	}
+	return out
+}
+
 // convertAppView turns the client's view into the UI's: parsed blocks
 // for rendering, and the pressable buttons in render order. The action
 // fields come from the same slack.Blocks the parser reads, so a

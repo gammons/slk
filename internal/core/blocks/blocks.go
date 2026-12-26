@@ -134,6 +134,8 @@ func (RichTextBlock) blockType() string { return "rich_text" }
 // label, the current value or placeholder, and the hint.
 type InputBlock struct {
 	BlockID string
+	// ActionID is the input element's action_id, echoed on submission.
+	ActionID string
 	// Label is the field's plain-text label.
 	Label string
 	// Hint is the optional help line under the field.
@@ -142,11 +144,26 @@ type InputBlock struct {
 	Placeholder string
 	// Value is the field's initial value, when the view carries one.
 	Value string
+	// Cursor is the rune index of the editing cursor in Value, set
+	// while the field is being edited (-1 otherwise: no cursor drawn).
+	Cursor int
 	// ElementKind is the Slack element type ("plain_text_input",
 	// "static_select", ...).
 	ElementKind string
 	Optional    bool
 	Multiline   bool
+}
+
+// IsTextInput reports whether an input block's element is one a user
+// types text into (plain, number, email, url): editable in the app
+// dialog, and submitted as a string value. Other element kinds
+// (pickers, checkboxes) are drawn as controls and are not editable.
+func (b InputBlock) IsTextInput() bool {
+	switch b.ElementKind {
+	case "plain_text_input", "number_input", "email_text_input", "url_text_input":
+		return true
+	}
+	return false
 }
 
 func (InputBlock) blockType() string { return "input" }

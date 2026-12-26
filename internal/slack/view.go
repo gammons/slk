@@ -40,6 +40,13 @@ type viewText struct {
 	Text string `json:"text"`
 }
 
+// ViewSubmitValue is one input's state in a submission; the map shape
+// is values[block_id][action_id].
+type ViewSubmitValue struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
 // viewWire is the `view` object Slack sends on views.get and inside
 // view_opened / view_updated frames. Only the fields slk draws or sends
 // back are decoded.
@@ -157,6 +164,52 @@ func parseViewOpened(raw []byte) (*View, error) {
 type viewUpdatedEvent struct {
 	ViewID string          `json:"view_id"`
 	View   json.RawMessage `json:"view"`
+}
+
+// ViewSubmit sends a modal's form the way Slack's web client does
+// (views.submit; request shape from the 2026-10-12 captures — see
+// docs/superpowers/specs/2026-10-12-app-modals-research.md). values is
+// the submission state: values[block_id][action_id] = {type, value}; a
+// view with no inputs submits empty values.
+//
+// No retry: like a button press, a submission can have side effects the
+// app acts on. Returns the view the response carries (nil when the
+// response action clears the stack), the response action ("push",
+// "update", "clear"), and any per-field errors the app answered with
+// (response action "errors").
+func (c *Client) ViewSubmit(ctx context.Context, viewID string, values map[string]map[string]ViewSubmitValue) (*View, string, map[string]string, error) {
+	state, err := json.Marshal(map[string]any{"values": values})
+	if err != nil {
+		return nil, "", nil, err
+	}
+	raw, err := c.postForm(ctx, "views.submit", url.Values{
+		"client_token": {newClientToken()},
+		"view_id":      {viewID},
+		"state":        {string(state)},
+	})
+	if err != nil {
+		return nil, "", nil, err
+	}
+	var resp struct {
+		OK             bool              `json:"ok"`
+		Error          string            `json:"error"`
+		View           json.RawMessage   `json:"view"`
+		ResponseAction string            `json:"response_action"`
+		Errors         map[string]string `json:"errors"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, "", nil, fmt.Errorf("parsing views.submit: %w (body=%s)", err, truncateForLog(raw))
+	}
+	if !resp.OK {
+		return nil, "", nil, fmt.Errorf("views.submit: %s (body=%s)", resp.Error, truncateForLog(raw))
+	}
+	var view *View
+	if len(resp.View) > 0 && string(resp.View) != "null" {
+		if v, err := parseView(resp.View); err == nil {
+			view = v
+		}
+	}
+	return view, resp.ResponseAction, resp.Errors, nil
 }
 
 // GetView fetches a modal's current content (views.get). The view may

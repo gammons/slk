@@ -3,6 +3,7 @@
 package blockkit
 
 import (
+	"github.com/rivo/uniseg"
 	"image"
 	"strings"
 
@@ -400,6 +401,8 @@ func appendInput(out *RenderResult, in InputBlock, ctx Context, width int) {
 	if in.Optional {
 		label += " (optional)"
 	}
+	// The field's row, for a host that keeps the edited field in view.
+	out.InputRows = append(out.InputRows, len(out.Lines))
 	out.Lines = append(out.Lines, fieldLabelStyle().Render(truncateToWidth(label, width)))
 
 	text, style := in.Value, lipgloss.NewStyle().
@@ -409,15 +412,23 @@ func appendInput(out *RenderResult, in InputBlock, ctx Context, width int) {
 		style = mutedStyle().Italic(true)
 	}
 	switch in.ElementKind {
-	case "", "plain_text_input", "unknown":
+	case "", "plain_text_input", "unknown",
+		"number_input", "email_text_input", "url_text_input":
+		cursor := -1
+		if in.Cursor >= 0 {
+			cursor = in.Cursor
+		}
 		if text == "" {
 			text = "—"
+			if cursor > 0 {
+				cursor = 0 // the placeholder is one rune; the cursor sits on it
+			}
 		}
 		body := text
 		if ctx.WrapText != nil {
 			body = ctx.WrapText(text, max(1, width-2))
 		}
-		rows := strings.Split(body, "\n")
+		rows := inputCursorRows(text, strings.Split(body, "\n"), cursor)
 		bar := controlStyle().Render("▌ ")
 		out.Lines = append(out.Lines, fitFallbackLine(width, bar+style.Render(rows[0])))
 		for _, row := range rows[1:] {
@@ -427,6 +438,9 @@ func appendInput(out *RenderResult, in InputBlock, ctx Context, width int) {
 		out.Lines = append(out.Lines, fitFallbackLine(width,
 			renderControlLabel(in.ElementKind, text, ctx.RenderPlainText)))
 	}
+	// The row after the field's value, so a host can map a click on a
+	// wrapped value row back to a place in the text.
+	out.InputValueEnds = append(out.InputValueEnds, len(out.Lines))
 	if in.Hint != "" {
 		hint := in.Hint
 		if ctx.WrapText != nil {
@@ -436,6 +450,138 @@ func appendInput(out *RenderResult, in InputBlock, ctx Context, width int) {
 			out.Lines = append(out.Lines, fitFallbackLine(width, mutedStyle().Render(row)))
 		}
 	}
+}
+
+// inputRowStarts maps each wrapped value row to the rune index in the
+// field's text where the row's first rune sits. The spaces and
+// newlines a wrap drops between rows belong to no row: their indices
+// are skipped, so a cursor on them snaps to the next row's first rune.
+func inputRowStarts(text string, rows []string) []int {
+	tr := []rune(text)
+	starts := make([]int, len(rows))
+	ti := 0
+	for ri, row := range rows {
+		rr := []rune(row)
+		first := rune(0)
+		if len(rr) > 0 {
+			first = rr[0]
+		}
+		for ti < len(tr) && (tr[ti] == '\n' || tr[ti] == ' ') && tr[ti] != first {
+			ti++
+		}
+		starts[ri] = ti
+		ti += len(rr)
+	}
+	return starts
+}
+
+// cellWidth is the display width of one rune of a field's text,
+// measured the way the composer's textarea measures its own text
+// (uniseg.StringWidth), never less than one cell.
+func CellWidth(r string) int {
+	if w := uniseg.StringWidth(r); w > 0 {
+		return w
+	}
+	return 1
+}
+
+// InputCursorFromCell returns the rune index the editing cursor takes
+// when clicked at (row, col) in a field's wrapped value rows: the
+// first rune of the row whose start cell is at or past col.
+func InputCursorFromCell(text string, rows []string, row, col int) int {
+	if len(rows) == 0 {
+		return len([]rune(text))
+	}
+	starts := inputRowStarts(text, rows)
+	if row < 0 {
+		row, col = 0, 0
+	}
+	if row >= len(rows) {
+		row = len(rows) - 1
+		col = 1 << 30
+	}
+	if col < 0 {
+		col = 0
+	}
+	rr := []rune(rows[row])
+	cells := 0
+	for k, r := range rr {
+		if cells >= col {
+			return clampToRunes(text, starts[row]+k)
+		}
+		cells += CellWidth(string(r))
+	}
+	return clampToRunes(text, starts[row]+len(rr))
+}
+
+// clampToRunes keeps a click-derived cursor inside the text: the rows
+// an empty field was drawn from hold its placeholder, whose runes the
+// empty answer does not have.
+func clampToRunes(text string, idx int) int {
+	if n := len([]rune(text)); idx > n {
+		return n
+	}
+	if idx < 0 {
+		return 0
+	}
+	return idx
+}
+
+// InputCursorCell returns the row and the rune index within it where
+// the cursor at rune index cursor is drawn. ok is false when the
+// cursor sits past the last row's runes (the end of the text), where
+// the caller draws a trailing reverse space.
+func InputCursorCell(text string, rows []string, cursor int) (row, k int, ok bool) {
+	if len(rows) == 0 {
+		return 0, 0, false
+	}
+	starts := inputRowStarts(text, rows)
+	for ri, rowStr := range rows {
+		rr := []rune(rowStr)
+		if cursor < starts[ri]+len(rr) {
+			if cursor < starts[ri] {
+				// The cursor is on a character the wrap dropped (a
+				// newline, or the space at a break): typing there
+				// lands at the end of the previous row, so that is
+				// where the cursor block is drawn.
+				if ri == 0 {
+					return 0, 0, true
+				}
+				return ri - 1, len([]rune(rows[ri-1])), false
+			}
+			return ri, cursor - starts[ri], true
+		}
+	}
+	last := len(rows) - 1
+	return last, len([]rune(rows[last])), false
+}
+
+// inputCursorRows draws the editing cursor (reverse video on the cell
+// at rune index cursor, a trailing reverse space at the end of the
+// text) across a field's wrapped value rows, mapping the cursor onto
+// the rows the wrap actually produced. cursor < 0 draws none; the
+// returned rows are plain text, for the caller's style.Render.
+func inputCursorRows(text string, rows []string, cursor int) []string {
+	if cursor < 0 || len(rows) == 0 {
+		return rows
+	}
+	out := make([]string, len(rows))
+	copy(out, rows)
+	curStyle := lipgloss.NewStyle().Reverse(true)
+	row, k, ok := InputCursorCell(text, rows, cursor)
+	if ok {
+		rr := []rune(rows[row])
+		if len(rr) == 0 || k >= len(rr) {
+			// An empty row (a leading newline) holds no cell to
+			// highlight; the trailing block below covers it.
+			out[row] = out[row] + curStyle.Render(" ")
+			return out
+		}
+		out[row] = string(rr[:k]) + curStyle.Render(string(rr[k:k+1])) + string(rr[k+1:])
+		return out
+	}
+	out[row] = out[row] + curStyle.Render(" ")
+	return out
 }
 
 func appendActions(out *RenderResult, a ActionsBlock, ctx Context, width int, recordHits bool) {

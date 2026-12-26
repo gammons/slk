@@ -96,6 +96,17 @@ func parseInput(in *slack.InputBlock) InputBlock {
 		Hint:     textOf(in.Hint),
 		Optional: in.Optional,
 	}
+	if el, ok := in.Element.(*slack.PlainTextInputBlockElement); ok {
+		out.ActionID = el.ActionID
+	}
+	switch el := in.Element.(type) {
+	case *slack.NumberInputBlockElement:
+		out.ActionID = el.ActionID
+	case *slack.EmailTextInputBlockElement:
+		out.ActionID = el.ActionID
+	case *slack.URLTextInputBlockElement:
+		out.ActionID = el.ActionID
+	}
 	switch el := in.Element.(type) {
 	case *slack.PlainTextInputBlockElement:
 		out.ElementKind = "plain_text_input"
@@ -111,6 +122,18 @@ func parseInput(in *slack.InputBlock) InputBlock {
 	case *slack.DatePickerBlockElement:
 		out.ElementKind = "datepicker"
 		out.Value = el.InitialDate
+	case *slack.NumberInputBlockElement:
+		out.ElementKind = "number_input"
+		out.Placeholder = textOf(el.Placeholder)
+		out.Value = el.InitialValue
+	case *slack.EmailTextInputBlockElement:
+		out.ElementKind = "email_text_input"
+		out.Placeholder = textOf(el.Placeholder)
+		out.Value = el.InitialValue
+	case *slack.URLTextInputBlockElement:
+		out.ElementKind = "url_text_input"
+		out.Placeholder = textOf(el.Placeholder)
+		out.Value = el.InitialValue
 	case *slack.TimePickerBlockElement:
 		out.ElementKind = "timepicker"
 		out.Value = el.InitialTime
