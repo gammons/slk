@@ -300,6 +300,12 @@ func walkBlocks(bs []blockkit.Block, fn func(string)) {
 			if s := blockkit.RichTextToMrkdwn(v); s != "" {
 				fn(s)
 			}
+		case blockkit.TaskCardBlock:
+			// The card's details and output are rich text a name or
+			// mention can resolve after the card first appears.
+			if s := blockkit.TaskCardText(v); s != "" {
+				fn(s)
+			}
 		}
 	}
 }

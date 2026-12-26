@@ -46,6 +46,12 @@ type pendingLinkNav struct {
 type openConversationInfo struct {
 	name   string
 	chType string
+	// byID marks a conversation opened from a permalink by its ID:
+	// one of those is never in the workspace's list, so navigation
+	// must fall back to this record. A conversation that WAS listed
+	// and turned stale does not set it: the history walk keeps
+	// dropping such entries.
+	byID bool
 }
 
 // Only permalink loads carry this envelope; ordinary thread refreshes must
