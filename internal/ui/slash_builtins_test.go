@@ -99,7 +99,7 @@ func openSlashApp(t *testing.T) (*App, *[]runCall, *[]string, *[]string) {
 	joins := &[]string{}
 	searches := &[]string{}
 	a.SetChannelService(core.NewChannelService(core.ChannelServiceFuncs{
-		Join: func(id ids.ChannelID, name string) core.Msg {
+		Join: func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
 			*joins = append(*joins, string(id))
 			return ChannelJoinedMsg{ID: string(id), Name: name}
 		},

@@ -15,6 +15,7 @@
 package ui
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,18 @@ type pendingLinkNav struct {
 	loadsDone    int
 	fetchApplied bool
 	fromTodo     bool // invalidated with the to-do list's workspace scope
+}
+
+// openConversationInfo is one entry of App.openedConversations.
+type openConversationInfo struct {
+	name   string
+	chType string
+	// byID marks a conversation opened from a permalink by its ID:
+	// one of those is never in the workspace's list, so navigation
+	// must fall back to this record. A conversation that WAS listed
+	// and turned stale does not set it: the history walk keeps
+	// dropping such entries.
+	byID bool
 }
 
 // Only permalink loads carry this envelope; ordinary thread refreshes must
@@ -82,7 +95,7 @@ var reduceLinks reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		a.clearFinderPermalink()
-		return a.browserOpener(dropped.URL), true
+		return tea.Batch(a.browserOpener(dropped.URL), a.cancelJoinForBrowser()), true
 	}
 	m, ok := msg.(OpenLinkMsg)
 	if !ok {
@@ -119,7 +132,11 @@ var reduceLinks reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		})
 		return nil, true
 	}
-	return a.routeLink(m.URL), true
+	// A clicked Slack permalink may belong to another connected
+	// workspace (a shared DM shows links with the workspace that owns
+	// them). Reuse the paste path so the workspace switch happens
+	// before the in-app jump; non-Slack links still go to the browser.
+	return a.openFinderPermalink(m.URL), true
 }
 
 // maxDisplayBudget caps how many cells of a link target the prompt shows.
@@ -204,20 +221,106 @@ func opensWithoutConfirm(rawURL string) bool {
 
 // routeLink decides between in-app navigation and the browser.
 func (a *App) routeLink(rawURL string) tea.Cmd {
+	// A local jump supersedes any paste still waiting for another
+	// workspace's switch; that switch's late result must not navigate
+	// its older link over this one. Every local jump path reaches here
+	// or applyLocation, including a forwarded permalink's Enter.
+	a.clearFinderPermalink()
 	pl, ok := slackurl.Parse(rawURL)
 	if !ok || !a.permalinkBelongsToActiveWorkspace(pl) {
-		return a.browserOpener(rawURL)
+		return tea.Batch(a.browserOpener(rawURL), a.cancelJoinForBrowser())
 	}
-	cmd, ok := a.applyLocation(Location{
+	loc := Location{
 		TeamID:    ids.TeamID(a.activeTeamID),
 		ChannelID: pl.ChannelID,
 		MessageTS: pl.MessageTS,
 		ThreadTS:  pl.ThreadTS,
-	}, false)
+	}
+	cmd, ok := a.applyLocation(loc, false)
 	if ok {
 		return cmd
 	}
-	return a.browserOpener(rawURL)
+	id := string(pl.ChannelID)
+	switch {
+	// A public channel the sidebar does not hold (one the user is not
+	// in, resolved only from the link) is joined first, the same as a
+	// clicked #channel mention; the join folds it into the sidebar and
+	// the channel load completes the pending navigation.
+	case id != "" && id[0] == 'C':
+		name := a.channelNames[id]
+		team := a.activeTeamID
+		seq := a.linkSeq
+		a.joiningChannel = id
+		a.pendingLinkNav = &pendingLinkNav{Location: Location{
+			TeamID:    ids.TeamID(team),
+			ChannelID: pl.ChannelID,
+			MessageTS: pl.MessageTS,
+			ThreadTS:  pl.ThreadTS,
+		}}
+		channels := a.channels
+		return func() tea.Msg {
+			var msg tea.Msg
+			if channels != nil {
+				msg = channels.Join(ids.TeamID(team), ids.ChannelID(id), name)
+			} else {
+				msg = ChannelSelectedMsg{ID: id, Name: name, Type: "channel", TeamID: team, LinkSeq: seq}
+			}
+			// Stamp the workspace and the jump the join was started
+			// in: a switch or a newer jump while it ran must not let
+			// this result take the user away from where they went.
+			switch m := msg.(type) {
+			case ChannelJoinedMsg:
+				m.TeamID = team
+				m.LinkSeq = seq
+				return m
+			case ChannelJoinFailedMsg:
+				m.TeamID = team
+				m.LinkSeq = seq
+				return m
+			}
+			return msg
+		}
+	// A DM or group DM can be absent from the sidebar and cache (a
+	// Grid-shared conversation) while the permalink target is still
+	// readable. A D ID is a DM; a G ID is either a group DM or a private
+	// channel, which the ID alone does not tell apart, so ask the server
+	// for the kind before labelling the conversation. The fetch fills
+	// the messages either way.
+	case id != "" && (id[0] == 'D' || id[0] == 'G'):
+		seq := a.linkSeq
+		a.pendingLinkNav = &pendingLinkNav{Location: loc}
+		team := a.activeTeamID
+		channels := a.channels
+		return func() tea.Msg {
+			chType := unknownConversationType(id)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if info, err := channels.Info(ctx, ids.TeamID(team), ids.ChannelID(id)); err == nil && info.Type != "" {
+				chType = info.Type
+			}
+			// The conversation may not be in the name map (a
+			// Grid-shared DM); show its ID rather than an empty header
+			// until the fetched messages arrive. LinkSeq lets the
+			// receiver drop this answer if a newer jump replaced it
+			// while the server was asked; the target lets it re-arm the
+			// navigation if an unrelated channel load cleared it.
+			return ChannelSelectedMsg{
+				ID: id, Name: id, Type: chType, TeamID: team, LinkSeq: seq,
+				LinkMessageTS: string(loc.MessageTS), LinkThreadTS: string(loc.ThreadTS),
+			}
+		}
+	}
+	return tea.Batch(a.browserOpener(rawURL), a.cancelJoinForBrowser())
+}
+
+// unknownConversationType is the kind an unknown conversation ID falls
+// back to when the server cannot say: D is a DM, G may be a group DM or
+// a private channel.
+func unknownConversationType(id string) string {
+	if id != "" && id[0] == 'G' {
+		return "group_dm"
+	}
+	return "dm"
 }
 
 // reopenLinkAsThread completes a permalink jump whose target is a thread
@@ -261,11 +364,27 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 	if a.compose.Uploading() || a.threadCompose.Uploading() {
 		return toastWithClear(a, "Upload in progress", 2*time.Second), true
 	}
-	// A new jump supersedes any earlier link fetch that never answered.
+	// A new jump supersedes any delayed result from an older one, a
+	// link join still bringing in a channel, any around-fetch that
+	// never answered, and any `/` search still in flight: its jump
+	// would bump linkSeq and strand the join this jump started, and
+	// its reply would keep the status bar busy after this jump moved
+	// the user. clearActiveSearch bumps the search generation itself.
+	a.linkSeq++
+	a.clearFinderPermalink()
+	a.joiningChannel = ""
 	a.cancelAroundFetch()
+	a.clearActiveSearch()
 	name, chType, found := a.channels.Lookup(loc.ChannelID)
 	if !found {
-		return nil, false
+		// A conversation opened by ID from a permalink (a Grid-shared DM)
+		// is never in the workspace's list; what the App learned when it
+		// was selected still lets navigation reopen it.
+		known, seen := a.openedConversations[string(loc.ChannelID)]
+		if !seen || known.name == "" {
+			return nil, false
+		}
+		name, chType = known.name, known.chType
 	}
 	a.pendingLinkNav = &pendingLinkNav{Location: loc}
 	// A channel-only location (a channel mark) always reopens: the buffer
@@ -302,8 +421,13 @@ func (a *App) applyLocation(loc Location, fromHistory bool) (tea.Cmd, bool) {
 		return a.completePendingLinkNav(a.activeChannelID, authoritative), true
 	}
 	id, n, t, team := string(loc.ChannelID), name, chType, a.activeTeamID
+	seq := a.linkSeq
 	return func() tea.Msg {
-		return ChannelSelectedMsg{ID: id, Name: n, Type: t, FromHistory: fromHistory, TeamID: team}
+		// Tag the selection with the jump that queued it: if a newer
+		// jump starts before this lands, the receiver drops it instead
+		// of mistaking it for a fresh user pick and cancelling that
+		// newer jump.
+		return ChannelSelectedMsg{ID: id, Name: n, Type: t, FromHistory: fromHistory, TeamID: team, LinkSeq: seq}
 	}, true
 }
 
@@ -332,11 +456,21 @@ func (a *App) completePendingLinkNav(channelID string, authoritative bool) tea.C
 		return nil
 	}
 	if string(p.ChannelID) != channelID || (p.TeamID != "" && string(p.TeamID) != a.activeTeamID) {
+		if a.joiningChannel != "" && string(p.ChannelID) == a.joiningChannel &&
+			(p.TeamID == "" || string(p.TeamID) == a.activeTeamID) {
+			// The join is still bringing the target channel in; a load
+			// for the channel the user is leaving must not cancel the
+			// navigation that selects the linked message once it lands.
+			return nil
+		}
 		// The user navigated somewhere unrelated before the link
 		// target finished loading; the pending nav is stale.
+		a.joiningChannel = ""
 		a.pendingLinkNav = nil
 		return nil
 	}
+	// A load for the join's target: the channel is here.
+	a.joiningChannel = ""
 	if p.threadOpened {
 		// A channel history refresh must not reopen/reset the thread while
 		// its own cache/fetch commands are still completing.

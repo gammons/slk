@@ -39,6 +39,7 @@ type (
 	InputBlock       = blocks.InputBlock
 	UnknownBlock     = blocks.UnknownBlock
 	RichTextBlock    = blocks.RichTextBlock
+	TaskCardBlock    = blocks.TaskCardBlock
 	TableBlock       = blocks.TableBlock
 	AccessoryElement = blocks.AccessoryElement
 	ImageAccessory   = blocks.ImageAccessory

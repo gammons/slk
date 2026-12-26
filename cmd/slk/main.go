@@ -33,6 +33,7 @@ import (
 	"github.com/gammons/slk/internal/notify"
 	"github.com/gammons/slk/internal/service"
 	slackclient "github.com/gammons/slk/internal/slack"
+	"github.com/gammons/slk/internal/slack/edge"
 	"github.com/gammons/slk/internal/slackdesktop"
 	"github.com/gammons/slk/internal/slackhttp"
 	"github.com/gammons/slk/internal/text"
@@ -892,7 +893,17 @@ func run() error {
 				if wctx == nil {
 					return nil
 				}
-				return searchChannelsRemote(ctx, wctx.Edge, wctx.LastVisitedByChannel, query)
+				e := orgOrOwnEdge(router, wctx)
+				var openable openableChannelFilter
+				if e != nil && e != wctx.Edge {
+					// Org-routed: only this workspace's channels
+					// (context team unknown counts as openable; the
+					// member search never saw another team's rows).
+					openable = func(ch edge.Channel) bool {
+						return ch.ContextTeam == "" || ch.ContextTeam == wctx.TeamID
+					}
+				}
+				return searchChannelsRemote(ctx, e, wctx.LastVisitedByChannel, query, openable)
 			},
 			// The new-message picker's people search. Debounced by the
 			// App (see scheduleUserSearch), like SearchRemote above.
@@ -901,7 +912,8 @@ func run() error {
 				if wctx == nil {
 					return nil
 				}
-				return wctx.searchUsers(ctx, query, currentChannel, topUsers)
+				e := orgOrOwnEdge(router, wctx)
+				return wctx.searchUsers(ctx, e, isInternalTeamForSearch(router, wctx, e), query, currentChannel, topUsers)
 			},
 			MembershipFetch: func(channelID ids.ChannelID) {
 				wctx := router.Active()
@@ -1091,18 +1103,7 @@ func run() error {
 				}
 				return ui.MessagesAroundLoadedMsg{ChannelID: chIDStr, TargetTS: string(ts), ThreadTS: threadTS, Messages: msgItems}
 			},
-			Join: func(channelID ids.ChannelID, channelName string) core.Msg {
-				chIDStr := string(channelID)
-				wctx := router.Active()
-				if wctx == nil {
-					return nil
-				}
-				ctx := context.Background()
-				if err := wctx.Client.JoinChannel(ctx, chIDStr); err != nil {
-					return ui.ChannelJoinFailedMsg{ID: chIDStr, Name: channelName, Err: err}
-				}
-				return ui.ChannelJoinedMsg{ID: chIDStr, Name: channelName}
-			},
+			Join: joinChannelFor(router),
 		}))
 
 		app.SetSearchService(core.NewSearchService(core.SearchServiceFuncs{
@@ -1750,6 +1751,7 @@ func run() error {
 		// workspace being displayed, not the profile's first cache owner.
 		// Best-effort: nil on error (the picker shows no external flags).
 		external, _ := db.ExternalUsers(wctx.TeamID)
+		external = gridExternalUsers(db, router, wctx, external)
 		// Global, not per workspace: the cache's whole set plus this
 		// workspace's IM peers Slack flagged.
 		deactivated, deactivatedAsOf := deactivatedUsers(db)
@@ -2073,6 +2075,7 @@ func run() error {
 			// including profiles first cached by a different workspace.
 			// Best-effort: nil on error, until live resolution fills the flags.
 			external, _ := db.ExternalUsers(wctx.TeamID)
+			external = gridExternalUsers(db, router, wctx, external)
 			// Bootstrap revalidation has already refreshed the cache's
 			// deactivated flags by now.
 			deactivated, deactivatedAsOf := deactivatedUsers(db)

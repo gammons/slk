@@ -236,6 +236,7 @@ func (p *presenceController) Handle(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	case PresenceChangeMsg:
 		// Per-user presence dot in the DM list; not workspace-scoped.
 		a.sidebar.UpdatePresenceByUser(m.UserID, m.Presence)
+		a.refreshNewMessagePickerPresence()
 		return nil, true
 
 	case UserStatusChangeMsg:
@@ -244,6 +245,7 @@ func (p *presenceController) Handle(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		}
 		a.sidebar.UpdateStatusByUser(m.UserID, m.Emoji, m.Text, m.Expires)
 		a.sidebar.UpdateHuddleByUser(m.UserID, m.Huddle, m.HuddleExpires)
+		a.refreshNewMessagePickerPresence()
 		st := p.peers[m.UserID].WithStatus(m.Emoji, m.Text, m.Expires).WithHuddle(m.Huddle, m.HuddleExpires)
 		return p.applyPeer(a, m.UserID, st), true
 
@@ -252,6 +254,7 @@ func (p *presenceController) Handle(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		a.sidebar.UpdateDNDByUser(m.UserID, m.Enabled, m.EndTS)
+		a.refreshNewMessagePickerPresence()
 		return p.applyPeer(a, m.UserID, p.peers[m.UserID].WithDND(m.Enabled, m.EndTS)), true
 
 	case peerStatusTickMsg:
@@ -400,6 +403,7 @@ func (p *presenceController) setChannelHeader(a *App, mp *messages.Model, name, 
 // while any remaining one still has a deadline.
 func (p *presenceController) expirePeers(a *App, now time.Time) tea.Cmd {
 	a.sidebar.ExpireStatuses(now)
+	a.refreshNewMessagePickerPresence()
 	for _, mp := range a.allWinModels() {
 		mp.ExpireStatuses(now)
 	}

@@ -73,6 +73,17 @@ type (
 		// workspace's channel in another. Empty means "the active
 		// workspace", which is what every other sender means.
 		TeamID string
+		// LinkSeq numbers the link jump that produced this selection.
+		// Zero means the selection is not a link jump's delayed result
+		// and is always applied; a non-zero stale number means a newer
+		// jump replaced it, and the receiver drops it.
+		LinkSeq uint64
+		// LinkMessageTS and LinkThreadTS are the target the link jump
+		// asked for. A lookup result carries them so the receiver can
+		// re-arm the pending navigation after an unrelated channel load
+		// cleared it while the lookup was running.
+		LinkMessageTS string
+		LinkThreadTS  string
 		// KeepFocus leaves focus where it is instead of moving it to
 		// the messages pane: Enter in the sidebar, and the channel
 		// restore after Enter in the workspace rail
@@ -1057,13 +1068,23 @@ type UploadResultMsg struct {
 type ChannelJoinedMsg struct {
 	ID   string
 	Name string
+	// TeamID is the workspace the join was started in. A result for a
+	// workspace the user has since left is dropped, so it cannot add a
+	// row to another workspace's sidebar or open its channel there.
+	TeamID string
+	// LinkSeq numbers the link jump that started the join. A superseded
+	// join still folds its channel into the sidebar, but must not open
+	// it over the newer destination.
+	LinkSeq uint64
 }
 
 // ChannelJoinFailedMsg is sent when the join API call fails.
 type ChannelJoinFailedMsg struct {
-	ID   string
-	Name string
-	Err  error
+	ID      string
+	Name    string
+	TeamID  string
+	LinkSeq uint64
+	Err     error
 }
 
 // ChannelStarSetMsg is the answer to a /star or /unstar (the

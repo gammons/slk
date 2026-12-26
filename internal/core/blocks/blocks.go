@@ -129,6 +129,20 @@ type RichTextBlock struct {
 
 func (RichTextBlock) blockType() string { return "rich_text" }
 
+// TaskCardBlock is the Slack `task_card` block: an AI agent's working
+// step, with a status, optional details and an output. Status is
+// "pending", "in_progress", "complete" or "error" ("" means pending).
+// Details and Output are single rich_text blocks.
+type TaskCardBlock struct {
+	TaskID  string
+	Title   string
+	Status  string
+	Details []slack.RichTextElement
+	Output  []slack.RichTextElement
+}
+
+func (TaskCardBlock) blockType() string { return "task_card" }
+
 // InputBlock is the Slack `input` block of an app view (a form field).
 // slk cannot fill in forms yet, so it draws the field read-only: its
 // label, the current value or placeholder, and the hint.
