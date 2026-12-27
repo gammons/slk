@@ -1,6 +1,9 @@
 package sidebar
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // presenceOf returns the Presence of the DM item with the given DMUserID.
 func presenceOf(m *Model, userID string) string {
@@ -55,6 +58,34 @@ func TestResetPresenceClearsRememberedState(t *testing.T) {
 	m.SetItems([]ChannelItem{{ID: "D1", Type: "dm", DMUserID: "U1", Presence: "away"}})
 	if got := presenceOf(&m, "U1"); got != "away" {
 		t.Errorf("presence = %q, want away (reset must forget prior presence)", got)
+	}
+}
+
+// DisplayPresenceFor answers a whole batch from live state, the DM rows
+// and DND, and drops DND once its deadline passes.
+func TestDisplayPresenceFor_BatchesLiveItemsAndDND(t *testing.T) {
+	m := New([]ChannelItem{
+		{ID: "D1", Type: "dm", DMUserID: "U1", Presence: "away"},
+		{ID: "D2", Type: "dm", DMUserID: "U2", Presence: "active"},
+	})
+	m.UpdatePresenceByUser("U2", "away")
+	end := time.Now().Add(time.Hour)
+	m.UpdateDNDByUser("U1", true, end)
+
+	got := m.DisplayPresenceFor([]string{"U1", "U2", "U3"}, time.Now())
+	if got["U1"] != "dnd" {
+		t.Errorf("U1 = %q, want dnd (DND overrides the row's presence)", got["U1"])
+	}
+	if got["U2"] != "away" {
+		t.Errorf("U2 = %q, want away (live presence overrides the row)", got["U2"])
+	}
+	if got["U3"] != "" {
+		t.Errorf("U3 = %q, want empty (no row, no live value)", got["U3"])
+	}
+
+	got = m.DisplayPresenceFor([]string{"U1"}, end.Add(time.Minute))
+	if got["U1"] != "away" {
+		t.Errorf("after the DND deadline: U1 = %q, want away", got["U1"])
 	}
 }
 
