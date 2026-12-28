@@ -78,22 +78,22 @@ func spellMsgText(msg tea.Msg) string {
 
 func TestStartSpellcheckGivesUpOnASlowDictionary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var got []string
+		sent := make(chan string, 10)
 		slow := func(string, string) (*spell.Checker, error, error) {
 			time.Sleep(time.Minute)
 			return &spell.Checker{}, nil, nil
 		}
 		cfg := config.Compose{Spellcheck: true, SpellcheckLanguages: []string{"tr_TR"}}
-		startSpellcheck(cfg, "", slow, func(msg tea.Msg) { got = append(got, spellMsgText(msg)) })
+		startSpellcheck(cfg, "", slow, func(msg tea.Msg) { sent <- spellMsgText(msg) })
 		time.Sleep(9 * time.Second)
-		synctest.Wait()
-		if len(got) != 0 {
-			t.Errorf("sent %q before the limit", got)
+		if len(sent) != 0 {
+			t.Errorf("sent %q before the limit", <-sent)
 		}
 		time.Sleep(2 * time.Minute)
-		synctest.Wait()
-		want := []string{"Spellcheck is off: the tr_TR dictionary took too long to load"}
-		if fmt.Sprint(got) != fmt.Sprint(want) {
+		if len(sent) != 1 {
+			t.Fatalf("sent %d messages, want 1", len(sent))
+		}
+		if got, want := <-sent, "Spellcheck is off: the tr_TR dictionary took too long to load"; got != want {
 			t.Errorf("sent %q, want %q", got, want)
 		}
 	})
