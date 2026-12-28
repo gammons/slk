@@ -36,7 +36,7 @@ func TestSearchChannelsRemote_MapsTypesTheFinderUnderstands(t *testing.T) {
 		{ID: "C4", Name: "group", IsMPIM: true},
 	}}
 
-	got := searchChannelsRemote(context.Background(), fake, nil, "x")
+	got := searchChannelsRemote(context.Background(), fake, nil, "x", nil)
 	if len(got) != 4 {
 		t.Fatalf("got %d items; want 4 (%+v)", len(got), got)
 	}
@@ -56,7 +56,7 @@ func TestSearchChannelsRemote_SkipsArchivedChannels(t *testing.T) {
 		{ID: "C1", Name: "live", IsChannel: true},
 		{ID: "C2", Name: "dead", IsChannel: true, IsArchived: true},
 	}}
-	got := searchChannelsRemote(context.Background(), fake, nil, "x")
+	got := searchChannelsRemote(context.Background(), fake, nil, "x", nil)
 	if len(got) != 1 || got[0].ID != "C1" {
 		t.Errorf("got %+v; want only the live channel", got)
 	}
@@ -69,7 +69,7 @@ func TestSearchChannelsRemote_CarriesLastVisitedAndTheFrecencyHint(t *testing.T)
 	visits := map[string]int64{"C_OLD": 100, "C_NEW": 300, "C_MID": 200}
 	fake := &fakeChannelSearch{channels: []edge.Channel{{ID: "C_MID", Name: "mid", IsChannel: true}}}
 
-	got := searchChannelsRemote(context.Background(), fake, visits, "x")
+	got := searchChannelsRemote(context.Background(), fake, visits, "x", nil)
 	if len(got) != 1 || got[0].LastVisited != 200 {
 		t.Errorf("got %+v; want LastVisited 200 carried through", got)
 	}
@@ -80,7 +80,7 @@ func TestSearchChannelsRemote_CarriesLastVisitedAndTheFrecencyHint(t *testing.T)
 
 func TestSearchChannelsRemote_EmptyQueryMakesNoRequest(t *testing.T) {
 	fake := &fakeChannelSearch{}
-	if got := searchChannelsRemote(context.Background(), fake, nil, ""); got != nil {
+	if got := searchChannelsRemote(context.Background(), fake, nil, "", nil); got != nil {
 		t.Errorf("got %+v; want nil", got)
 	}
 	if fake.calls != 0 {
@@ -93,7 +93,7 @@ func TestSearchChannelsRemote_ErrorLeavesTheFinderOnLocalMatches(t *testing.T) {
 	// user already sees stays on screen. Anything else would blank the
 	// list because a search failed.
 	fake := &fakeChannelSearch{err: errors.New("ratelimited")}
-	if got := searchChannelsRemote(context.Background(), fake, nil, "x"); got != nil {
+	if got := searchChannelsRemote(context.Background(), fake, nil, "x", nil); got != nil {
 		t.Errorf("got %+v; want nil on error", got)
 	}
 }
@@ -101,7 +101,27 @@ func TestSearchChannelsRemote_ErrorLeavesTheFinderOnLocalMatches(t *testing.T) {
 func TestSearchChannelsRemote_NilSearcherIsSafe(t *testing.T) {
 	// A workspace whose edge client failed to construct must not panic
 	// the finder on the first keystroke.
-	if got := searchChannelsRemote(context.Background(), nil, nil, "x"); got != nil {
+	if got := searchChannelsRemote(context.Background(), nil, nil, "x", nil); got != nil {
 		t.Errorf("got %+v; want nil", got)
+	}
+}
+
+// An org-routed grid search returns channels from every workspace on
+// the grid; only the active workspace's rows may reach the finder,
+// because the others cannot be joined from it.
+func TestSearchChannelsRemote_FilterDropsOtherWorkspaces(t *testing.T) {
+	fake := &fakeChannelSearch{channels: []edge.Channel{
+		{ID: "C1", Name: "ours", IsChannel: true, ContextTeam: "T1"},
+		{ID: "C2", Name: "theirs", IsChannel: true, ContextTeam: "T2"},
+		{ID: "C3", Name: "unknown", IsChannel: true},
+	}}
+	openable := func(ch edge.Channel) bool { return ch.ContextTeam == "" || ch.ContextTeam == "T1" }
+	got := searchChannelsRemote(context.Background(), fake, nil, "x", openable)
+	ids := make([]string, 0, len(got))
+	for _, it := range got {
+		ids = append(ids, it.ID)
+	}
+	if !reflect.DeepEqual(ids, []string{"C1", "C3"}) {
+		t.Errorf("ids = %v, want C1 and C3 only", ids)
 	}
 }

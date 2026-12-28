@@ -324,3 +324,25 @@ func (db *DB) UpdateUserStatus(userID, emoji, text string, expiration int64, hud
 	}
 	return nil
 }
+
+// UsersHomeTeams returns every cached user's home team: id →
+// HomeTeamID, empty when unknown. A caller that knows which teams are
+// internal (an Enterprise Grid's member workspaces) uses it to take
+// them back out of ExternalUsers, whose home_team_id != workspace_id
+// rule cannot know the grid.
+func (db *DB) UsersHomeTeams() map[string]string {
+	rows, err := db.conn.Query(`SELECT id, home_team_id FROM users WHERE home_team_id != ''`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := make(map[string]string)
+	for rows.Next() {
+		var id, team string
+		if err := rows.Scan(&id, &team); err != nil {
+			return out
+		}
+		out[id] = team
+	}
+	return out
+}
