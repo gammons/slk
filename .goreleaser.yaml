@@ -83,6 +83,9 @@ archives:
     files:
       - README.md
       - LICENSE
+      # What slk's spellcheck bundles (internal/spell/data).
+      - src: internal/spell/data/LICENSE-*.txt
+        strip_parent: true
 
 checksum:
   name_template: "checksums.txt"
@@ -145,6 +148,10 @@ nfpms:
         dst: /usr/share/doc/slk/LICENSE
       - src: ./README.md
         dst: /usr/share/doc/slk/README.md
+      - src: ./internal/spell/data/LICENSE-en_US.txt
+        dst: /usr/share/doc/slk/LICENSE-en_US.txt
+      - src: ./internal/spell/data/LICENSE-go-hunspell.txt
+        dst: /usr/share/doc/slk/LICENSE-go-hunspell.txt
 
 release:
   github:
