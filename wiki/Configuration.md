@@ -199,12 +199,13 @@ channels = ["eng-general:1", "eng-alerts:2", "eng-*"]
 order = 2
 collapsed = true                # start this section collapsed
 
-# The built-in sections ("Channels", "Direct Messages", "Apps") take
-# the same keys, without channels. order places one among the sections
-# above; built-ins without an order come last, in that order:
-# Direct Messages, Apps, Channels. collapsed sets whether a section
-# starts collapsed, over start_collapsed and the built-in default
-# (Channels and Apps collapsed); toggling a header still wins.
+# The built-in sections ("Starred", "Channels", "Direct Messages",
+# "Apps") take the same keys, without channels. order places one
+# among the sections above; built-ins without an order come last, in
+# that order: Starred, Direct Messages, Apps, Channels. collapsed sets
+# whether a section starts collapsed, over start_collapsed and the
+# built-in default (Channels and Apps collapsed); toggling a header
+# still wins.
 [sections."Channels"]
 order = 0                       # before Alerts
 collapsed = false
@@ -299,6 +300,13 @@ per-workspace, to opt into glob-based sections instead.
 Per-workspace `[workspaces.<slug>.sections.*]` blocks fully replace the
 global `[sections.*]` for that workspace. Workspaces that define no
 sections of their own fall back to the global table.
+
+In config-based modes (glob sections, or Matrix, which has no Slack section
+store), a starred or favourite conversation with no configured section packs
+into a built-in `Starred` section ahead of Direct Messages and Channels; an
+explicit `[sections.*]` match keeps the conversation in its configured
+section. Matrix rooms tagged `m.favourite` by any client appear there and
+update live when the tag changes.
 
 ### Ordering channels within a section
 
