@@ -74,6 +74,12 @@ func (b *Backend) Services() core.Services {
 			SearchChannel: b.searchChannel,
 		}),
 		File: core.NewFileService(b.upload, b.download),
+		Command: core.NewCommandService(core.CommandServiceFuncs{
+			// Matrix has no remote slash-command catalog. A non-nil empty
+			// list says the catalog is loaded with nothing in it, so the
+			// picker still offers slk's built-ins.
+			List: func() []core.SlashCommand { return []core.SlashCommand{} },
+		}),
 		Profile: core.NewProfileService(core.ProfileServiceFuncs{
 			Profile: b.profile,
 		}),

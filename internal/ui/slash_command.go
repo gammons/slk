@@ -94,17 +94,20 @@ func builtinSlashCommands() []core.SlashCommand {
 	}
 }
 
-// slashCommandsForPicker is what both composers complete. An empty
+// slashCommandsForPicker is what both composers complete. A nil
 // workspace list (the fetch has not landed, or it failed) returns nil,
-// so the picker stays closed and commands still run as typed. Otherwise
-// it is client.appCommands, then any built-in that list does not already
-// name. Workspace entries win on a shared name. The picker hides AliasOf.
+// so the picker stays closed and commands still run as typed. An empty
+// non-nil list means the engine has no remote commands of its own
+// (Matrix) or its fetch found none, and the built-ins still show.
+// Otherwise it is client.appCommands, then any built-in that list does
+// not already name. Workspace entries win on a shared name. The picker
+// hides AliasOf.
 func (a *App) slashCommandsForPicker() []core.SlashCommand {
 	var listed []core.SlashCommand
 	if a != nil && a.commandSvc != nil {
 		listed = a.commandSvc.List()
 	}
-	if len(listed) == 0 {
+	if listed == nil {
 		return nil
 	}
 	return mergeSlashCommands(listed, builtinSlashCommands())
