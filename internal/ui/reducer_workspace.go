@@ -308,6 +308,7 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 		if m.SidebarWidth != 0 {
 			a.sidebar.SetWidth(m.SidebarWidth)
 		}
+		a.threadWidth = m.ThreadWidth
 		a.sidebar.SetSectionsProvider(m.SectionsProvider)
 		a.sidebar.SetSectionDefaults(m.SectionDefaults)
 		a.setSlackChannelSort(m.ChannelSort, m.BoostUnreads)
@@ -538,6 +539,8 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	if m.SidebarWidth != 0 {
 		a.sidebar.SetWidth(m.SidebarWidth)
 	}
+	a.threadWidth = m.ThreadWidth
+	a.resize = paneResize{} // a drag belongs to the workspace it started in
 	a.workspaceRail.SelectByID(m.TeamID)
 	a.syncStatusWorkspace()
 

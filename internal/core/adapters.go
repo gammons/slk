@@ -742,14 +742,16 @@ func (p presenceAdapter) SendTyping(channelID string) {
 // NewSettingsService builds a SettingsService from closures.
 func NewSettingsService(
 	saveTheme func(teamID, name string, scope ThemeScope),
-	saveSidebarWidth func(width int),
+	saveSidebarWidth func(teamID string, width int),
+	saveThreadWidth func(teamID string, width int),
 ) SettingsService {
-	return settingsAdapter{saveTheme: saveTheme, saveSidebarWidth: saveSidebarWidth}
+	return settingsAdapter{saveTheme: saveTheme, saveSidebarWidth: saveSidebarWidth, saveThreadWidth: saveThreadWidth}
 }
 
 type settingsAdapter struct {
 	saveTheme        func(teamID, name string, scope ThemeScope)
-	saveSidebarWidth func(width int)
+	saveSidebarWidth func(teamID string, width int)
+	saveThreadWidth  func(teamID string, width int)
 }
 
 func (s settingsAdapter) SaveTheme(teamID, name string, scope ThemeScope) {
@@ -758,9 +760,15 @@ func (s settingsAdapter) SaveTheme(teamID, name string, scope ThemeScope) {
 	}
 }
 
-func (s settingsAdapter) SaveSidebarWidth(width int) {
+func (s settingsAdapter) SaveSidebarWidth(teamID string, width int) {
 	if s.saveSidebarWidth != nil {
-		s.saveSidebarWidth(width)
+		s.saveSidebarWidth(teamID, width)
+	}
+}
+
+func (s settingsAdapter) SaveThreadWidth(teamID string, width int) {
+	if s.saveThreadWidth != nil {
+		s.saveThreadWidth(teamID, width)
 	}
 }
 

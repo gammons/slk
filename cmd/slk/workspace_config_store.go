@@ -53,6 +53,18 @@ func (s *workspaceConfigStore) SaveSidebarWidth(teamID string, width int) (tomlK
 	return tomlKey
 }
 
+// SaveThreadWidth is SaveTheme's sibling for thread pane width.
+func (s *workspaceConfigStore) SaveThreadWidth(teamID string, width int) (tomlKey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tomlKey = s.tomlKeyFor(teamID)
+	ws := s.cfg.Workspaces[tomlKey]
+	ws.TeamID = teamID
+	ws.ThreadWidth = width
+	s.cfg.Workspaces[tomlKey] = ws
+	return tomlKey
+}
+
 // KeyFor returns the TOML key of teamID's block (see tomlKeyFor).
 func (s *workspaceConfigStore) KeyFor(teamID string) string {
 	s.mu.Lock()

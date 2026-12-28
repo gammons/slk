@@ -35,7 +35,7 @@ func TestIsTeamIDKey(t *testing.T) {
 // the named block left empty.
 func TestWorkspaceStateOnlyAllowList(t *testing.T) {
 	want := []string{
-		"TeamID", "Theme", "PermalinkDomains", "Order", "SidebarWidth",
+		"TeamID", "Theme", "PermalinkDomains", "Order", "SidebarWidth", "ThreadWidth",
 		"UseSlackSections", "Sections", "DefaultChannel", "VersionTS", "Suppress",
 	}
 	rt := reflect.TypeOf(Workspace{})
@@ -59,7 +59,8 @@ func TestWorkspaceStateOnlyAllowList(t *testing.T) {
 		{name: "version_ts", w: Workspace{VersionTS: "1795162663"}, want: true},
 		{name: "theme", w: Workspace{Theme: "nord"}, want: true},
 		{name: "sidebar width", w: Workspace{SidebarWidth: 28}, want: true},
-		{name: "all state", w: Workspace{TeamID: key, VersionTS: "1795162663", Theme: "nord", SidebarWidth: 28}, want: true},
+		{name: "thread width", w: Workspace{ThreadWidth: 60}, want: true},
+		{name: "all state", w: Workspace{TeamID: key, VersionTS: "1795162663", Theme: "nord", SidebarWidth: 28, ThreadWidth: 60}, want: true},
 		{name: "order", w: Workspace{Order: 1}},
 		{name: "use slack sections", w: Workspace{UseSlackSections: &on}},
 		{name: "permalink domains", w: Workspace{PermalinkDomains: []string{"alias.slack.com"}}},
@@ -96,5 +97,14 @@ func TestSlugify(t *testing.T) {
 		if got := Slugify(tc.in); got != tc.want {
 			t.Errorf("Slugify(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestMergeWorkspaceState_ThreadWidth(t *testing.T) {
+	if got := mergeWorkspaceState(Workspace{}, Workspace{ThreadWidth: 60}).ThreadWidth; got != 60 {
+		t.Errorf("an unset width became %d, want the folded block's 60", got)
+	}
+	if got := mergeWorkspaceState(Workspace{ThreadWidth: 90}, Workspace{ThreadWidth: 60}).ThreadWidth; got != 90 {
+		t.Errorf("the named block's width became %d, want its own 90", got)
 	}
 }
