@@ -110,6 +110,13 @@ var reduceWorkspace reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		// App.Update only mutates the active workspace's UI models.
 		return nil, true
 
+	case ChannelFinderItemUpdatedMsg:
+		if m.Item.ID != "" {
+			a.channelFinder.Upsert(m.Item)
+			a.presence.syncChannelHeaders(a)
+		}
+		return nil, true
+
 	case SectionsRefreshedMsg:
 		if m.TeamID == a.activeTeamID {
 			a.SetChannels(m.Channels)
@@ -301,6 +308,7 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 		if m.SidebarWidth != 0 {
 			a.sidebar.SetWidth(m.SidebarWidth)
 		}
+		a.threadWidth = m.ThreadWidth
 		a.sidebar.SetSectionsProvider(m.SectionsProvider)
 		a.sidebar.SetSectionDefaults(m.SectionDefaults)
 		a.setSlackChannelSort(m.ChannelSort, m.BoostUnreads)
@@ -321,6 +329,9 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 		// the current user — production never calls SetCurrentUserID
 		// otherwise, which would leave live self-reactions unstyled.
 		a.SetCurrentUserID(m.UserID)
+		if a.activeTeamID != m.TeamID {
+			a.typing.clearWorkspaceActivity()
+		}
 		a.activeTeamID = m.TeamID
 		// The back-jump slot is not per-workspace: it holds the latest
 		// departure, which is meaningless once the workspace changes.
@@ -472,6 +483,8 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	// cross-workspace channel. The queued ChannelSelectedMsg for
 	// this workspace re-populates it.
 	a.resetWindowTree()
+	a.unreadChannelIDs = nil
+	a.pendingThreadMark.unreadTS = ""
 	// Note: the outgoing workspace's composer draft was detached above
 	// (SetDraftContext) rather than Reset, so the saved text +
 	// attachments survive a switch back.
@@ -508,6 +521,9 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	// Route through the setter so messagepane/threadPanel also learn the
 	// current user (see WorkspaceReadyMsg above).
 	a.SetCurrentUserID(m.UserID)
+	if a.activeTeamID != m.TeamID {
+		a.typing.clearWorkspaceActivity()
+	}
 	a.activeTeamID = m.TeamID
 	// The back-jump slot is not per-workspace: clear it on switch (see
 	// WorkspaceReadyMsg).
@@ -523,6 +539,8 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	if m.SidebarWidth != 0 {
 		a.sidebar.SetWidth(m.SidebarWidth)
 	}
+	a.threadWidth = m.ThreadWidth
+	a.resize = paneResize{} // a drag belongs to the workspace it started in
 	a.workspaceRail.SelectByID(m.TeamID)
 	a.syncStatusWorkspace()
 

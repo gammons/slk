@@ -8,6 +8,7 @@
 | `Enter` | Normal (sidebar) | Open the selected channel, the Threads view, the Drafts view, or the Activity view (focus moves to the messages pane; `[sidebar] enter_keeps_focus = true` keeps it in the sidebar), or toggle a section header |
 | `j` / `k`, `Enter` | Normal (workspace rail) | Move the rail cursor; switch to that workspace |
 | `Space` | Normal (sidebar) | Toggle the selected section header (collapse/expand) |
+| Click | Normal (sidebar) | The `Find a DM...` box above Direct Messages opens the workspace people search; the `⇅` / `A-Z` control on the Direct Messages header changes its order |
 | `Enter` | Normal (message) | Open thread (focus moves to the thread; `[sidebar] enter_keeps_focus = true` keeps it on the messages when the thread fits beside them) |
 | `i` | Normal | Enter insert mode |
 | `Esc` | Insert / Command | Return to normal mode |
@@ -20,7 +21,7 @@
 | `Shift+Enter` | Insert | Newline |
 | `Ctrl+V` | Insert | Smart paste — image / file path / text (use `Ctrl+V`, not the terminal's `Ctrl+Shift+V`) |
 | `:moon` (or any emoji name fragment) | Insert | Emoji autocomplete opens on `:` at a word boundary (start of a line or after whitespace) followed by at least two valid shortcode characters (`a-z`, `A-Z`, `0-9`, `_`, `+`, `-`), and matches anywhere in a name. Use `↑` / `↓` to scroll through matches and `Tab` or `Enter` to insert the highlighted emoji. |
-| `Ctrl+U` | Insert | Clear compose (text + pending attachments) |
+| `Ctrl+U` / `Ctrl+C` | Insert | Clear compose (text + pending attachments); `Ctrl+C` does not open the quit prompt while typing |
 | `Ctrl+E` | Insert | Edit the draft in `$VISUAL` / `$EDITOR` (or `compose.editor`) |
 | `Ctrl+E` | Normal | Show the currently selected message in `$VISUAL` / `$EDITOR` (or `compose.editor`) |
 | `Ctrl+O` | Insert (thread) | Toggle "also send to channel" for the next thread reply |
@@ -50,6 +51,8 @@
 | `Ctrl+b` | Any | Toggle sidebar |
 | `Ctrl+g` | Normal | Toggle the workspace rail (with it hidden, the status bar shows the active workspace's initials) |
 | `Ctrl+]` | Any | Toggle thread panel |
+| `[` / `]` | Normal | Narrow / widen the sidebar (saved per workspace) |
+| `{` / `}` | Normal | Narrow / widen the thread panel when it is beside the messages (saved per workspace) |
 | `f` | Normal | Toggle fullscreen for the focused pane (channel list, messages or thread); while fullscreen, moving focus (`Tab`, `h`/`l`, `Enter`) shows the newly focused pane fullscreen, and closing a fullscreen thread yourself (`Esc`, `q`, `Ctrl+]`) returns to the panes |
 | `Enter` | Normal (drafts) | Open the highlighted draft's channel or thread, with the draft in the composer |
 | `d` | Normal (drafts) | Delete the highlighted draft (asks first) |
@@ -99,7 +102,7 @@
 | `Enter` / `Esc` | Set a status | Set the status / cancel without changing it |
 | `q` | Normal | Close the thread pane (does nothing when none is open) |
 | `Q` | Normal | Quit (with confirmation) |
-| `Ctrl+c` | Any | Quit (with confirmation) |
+| `Ctrl+c` | Any except Insert | Quit (with confirmation); in Insert mode it clears the active compose |
 | `K` | Normal (message) | Show the selected message author's profile |
 | `K` | Normal (sidebar) | Show the selected DM's profile, or the selected channel's info (type, members, created date, topic, purpose) |
 | `e` | Profile dialog | Copy the email shown in the dialog (or click its 📋) |

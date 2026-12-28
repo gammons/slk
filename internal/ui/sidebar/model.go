@@ -24,6 +24,11 @@ import (
 // Default section names used when an item has no custom Section assigned.
 // These always sort after any user-defined custom sections.
 const (
+	// defaultStarredSection holds conversations flagged IsStarred when no
+	// Slack-native sections provider is active (Matrix, or Slack's
+	// config-glob fallback). Slack's own Starred section arrives through
+	// the provider with Type "stars".
+	defaultStarredSection  = "Starred"
 	defaultChannelsSection = "Channels"
 	defaultDMSection       = "Direct Messages"
 	// defaultAppsSection groups DMs whose peer is a Slack app or bot,
@@ -53,9 +58,12 @@ func formatMentionBadge(n int) string {
 }
 
 type ChannelItem struct {
-	ID           string
-	Name         string
-	Type         string // channel, dm, group_dm, private, app
+	ID   string
+	Name string
+	Type string // channel, dm, group_dm, private, app
+	// Topic is the conversation's topic when the engine exposes one
+	// (Matrix room topic); the message pane's header draws it.
+	Topic        string
 	Section      string // section name for grouping (e.g. "Engineering", "Starred")
 	SectionOrder int    // sort order from config; lower = higher in sidebar (custom sections only)
 	// ChannelOrder is the per-channel sort position within a section,
@@ -126,12 +134,6 @@ func sectionFor(item ChannelItem) string {
 	return sectionForLegacy(item)
 }
 
-// sectionForLegacy returns the config-mode section name an item belongs
-// to, applying default fallback rules for items that have no explicit
-// Section set. The Slack-mode dispatcher is the *Model.sectionFor
-// method; this function is the back-compat path for callers without a
-// Model and the implementation Slack-mode delegates to when no
-// provider is wired.
 // isDMRow reports whether item is a one-to-one or group DM, the rows
 // whose order follows activity rather than name.
 func isDMRow(item ChannelItem) bool {
@@ -142,9 +144,19 @@ func isChannelRow(item ChannelItem) bool {
 	return item.Type == "channel" || item.Type == "private"
 }
 
+// sectionForLegacy returns the config-mode section name an item belongs
+// to, applying default fallback rules for items that have no explicit
+// Section set. A configured Section wins; otherwise starred items land
+// in Starred, then type-default sections. The Slack-mode dispatcher is
+// the *Model.sectionFor method; this function is the back-compat path
+// for callers without a Model and the implementation Slack-mode
+// delegates to when no provider is wired.
 func sectionForLegacy(item ChannelItem) string {
 	if item.Section != "" {
 		return item.Section
+	}
+	if item.IsStarred {
+		return defaultStarredSection
 	}
 	if item.Type == "app" {
 		return defaultAppsSection
@@ -165,9 +177,9 @@ func orderedSections(items []ChannelItem, filtered []int) []string {
 
 // SectionDefault is what a [sections."<name>"] entry says about a
 // config-mode section beyond its patterns. A built-in section
-// ("Channels", "Direct Messages", "Apps") with an Order is placed among
-// the custom ones; without one it stays at the end. Collapsed, when set,
-// is the section's state until the user toggles it.
+// ("Starred", "Channels", "Direct Messages", "Apps") with an Order is
+// placed among the custom ones; without one it stays at the end.
+// Collapsed, when set, is the section's state until the user toggles it.
 type SectionDefault struct {
 	Order     *int
 	Collapsed *bool
@@ -177,9 +189,9 @@ type SectionDefault struct {
 // currently filtered items. Custom (user-defined) sections, and built-in
 // sections that have an order in defaults, come first, sorted by order
 // ascending then by first-appearance for ties. The remaining built-in
-// fallback sections are appended at the end in this order: "Direct
-// Messages" (humans you talk to one-on-one), "Apps" (Slack apps and bots),
-// then "Channels" (the firehose).
+// fallback sections are appended at the end in this order: "Starred",
+// "Direct Messages" (humans you talk to one-on-one), "Apps" (Slack apps
+// and bots), then "Channels" (the firehose).
 func orderedSectionsLegacy(items []ChannelItem, filtered []int, defaults map[string]SectionDefault) []string {
 	type placedInfo struct {
 		name      string
@@ -219,11 +231,11 @@ func orderedSectionsLegacy(items []ChannelItem, filtered []int, defaults map[str
 		return placed[i].firstSeen < placed[j].firstSeen
 	})
 
-	out := make([]string, 0, len(placed)+3)
+	out := make([]string, 0, len(placed)+4)
 	for _, p := range placed {
 		out = append(out, p.name)
 	}
-	for _, name := range []string{defaultDMSection, defaultAppsSection, defaultChannelsSection} {
+	for _, name := range []string{defaultStarredSection, defaultDMSection, defaultAppsSection, defaultChannelsSection} {
 		if _, isPlaced := placedSeen[name]; trailing[name] && !isPlaced {
 			out = append(out, name)
 		}
@@ -252,6 +264,7 @@ const (
 	navThreads navKind = iota
 	navDrafts
 	navActivity
+	navFindDM
 	navCatchUp
 	navHeader
 	navChannel
@@ -1148,6 +1161,15 @@ func (m *Model) IsActivitySelected() bool {
 	return m.nav[m.cursor].kind == navActivity
 }
 
+// IsFindDMSelected reports whether the cursor is on the "Find a DM..."
+// row above Direct Messages.
+func (m *Model) IsFindDMSelected() bool {
+	if m.cursor < 0 || m.cursor >= len(m.nav) {
+		return false
+	}
+	return m.nav[m.cursor].kind == navFindDM
+}
+
 // IsCatchUpSelected reports whether the "Catch up" row is the selected
 // entry.
 func (m *Model) IsCatchUpSelected() bool {
@@ -1421,17 +1443,19 @@ func (m *Model) UpsertItem(item ChannelItem) {
 // SetItemStarred moves channelID's row into or out of the Starred
 // section: the optimistic half of /star and /unstar, applied before
 // Slack answers and reverted by the ChannelStarSetMsg arm when it
-// refuses. Starring sets the item's Section to the provider's stars
-// section (Slack-native sections mode; the engine side updates the
-// same membership in its SectionStore). Un-starring clears the
-// Section, which drops the row into its type's default section — a
-// channel that was in a custom section before it was starred lands
-// there instead, until the next section refresh re-resolves it.
-// Without a stars section (config-glob sections, or a workspace whose
-// Slack sections have not loaded) the Section is left alone: there is
-// no Starred group to move the row into, and erasing a configured
-// section would silently ungroup it. Reports whether the item was
-// found.
+// refuses. Starring sets the item's IsStarred flag always. In
+// Slack-native sections mode it also sets the item's Section to the
+// provider's stars section (the engine side updates the same
+// membership in its SectionStore); config mode (Matrix, glob sections)
+// groups an unsectioned starred row under the built-in "Starred"
+// header from the flag. Un-starring clears the Section in Slack mode
+// and drops the row into its type's default section — a channel that
+// was in a custom section before it was starred lands there instead,
+// until the next section refresh re-resolves it. Without a provider a
+// configured Section is left alone, so starring it does not erase the
+// configured section and silently ungroup the row; an unsectioned row
+// still moves to the built-in Starred group. Reports whether the item
+// was found.
 func (m *Model) SetItemStarred(channelID string, starred bool) bool {
 	found := false
 	key, hadKey := m.currentCursorKey()
@@ -1735,6 +1759,16 @@ func (m *Model) Items() []ChannelItem {
 	return m.items
 }
 
+// Item returns the channel item with the given ID, if present.
+func (m *Model) Item(channelID string) (ChannelItem, bool) {
+	for _, it := range m.items {
+		if it.ID == channelID {
+			return it, true
+		}
+	}
+	return ChannelItem{}, false
+}
+
 // SetFilter narrows the list to items whose folded name contains the
 // folded filter (text.Fold: case- and accent-insensitive). While a
 // filter is set the cursor goes to the first matching channel, so Enter
@@ -1781,8 +1815,67 @@ func (m *Model) VisibleItems() []ChannelItem {
 // recorded at all. Used by the user-profile dialog, which shows
 // presence only when it is known.
 func (m *Model) PresenceByUser(userID string) (string, bool) {
-	p, ok := m.presenceByUser[userID]
-	return p, ok
+	if p, ok := m.presenceByUser[userID]; ok {
+		return p, true
+	}
+	// A workspace switch clears presenceByUser and restores the cached
+	// value onto the items; read it from the DM row in that window.
+	for i := range m.items {
+		if m.items[i].DMUserID == userID && m.items[i].Presence != "" {
+			return m.items[i].Presence, true
+		}
+	}
+	return "", false
+}
+
+// DisplayPresenceFor returns the presence each of userIDs shows at now:
+// the authoritative live value when one is recorded, else the value on
+// the user's DM row, with DND overriding both while its deadline holds.
+// It walks the item list once, so seeding a picker for a whole workspace
+// does not rescan the list once per user. Users with no row and no live
+// value get "".
+func (m *Model) DisplayPresenceFor(userIDs []string, now time.Time) map[string]string {
+	out := make(map[string]string, len(userIDs))
+	if len(userIDs) == 0 {
+		return out
+	}
+	itemPresence := make(map[string]string, len(m.items))
+	itemStatus := make(map[string]peerstatus.Status, len(m.items))
+	for i := range m.items {
+		uid := m.items[i].DMUserID
+		if uid == "" {
+			continue
+		}
+		if p := m.items[i].Presence; p != "" {
+			if _, ok := itemPresence[uid]; !ok {
+				itemPresence[uid] = p
+			}
+		}
+		if _, ok := itemStatus[uid]; !ok {
+			itemStatus[uid] = m.items[i].Status
+		}
+	}
+	for _, uid := range userIDs {
+		p, ok := m.presenceByUser[uid]
+		if !ok {
+			p = itemPresence[uid]
+		}
+		st, ok := m.statusByUser[uid]
+		if !ok {
+			st = itemStatus[uid]
+		}
+		if st.InDND(now) {
+			p = "dnd"
+		}
+		out[uid] = p
+	}
+	return out
+}
+
+// DNDByUser reports whether the user is in Do Not Disturb at now,
+// including a status whose deadline has not passed yet.
+func (m *Model) DNDByUser(userID string, now time.Time) bool {
+	return m.statusFor(userID).InDND(now)
 }
 
 // UpdatePresenceByUser records the authoritative live presence for a user
@@ -1985,7 +2078,7 @@ func (m *Model) rebuildFilter() {
 func (m *Model) sortFiltered(readState map[string]core.ReadState) {
 	// Sort filtered indices to match the visual section display order so that
 	// j/k navigation traverses items in the same order they're rendered.
-	// Within the real Slack stars section, channels form one block before
+	// Within the stars section, channels form one block before
 	// people/app/group conversations. Within each block (and other sections):
 	//   1. Channels with ChannelOrder > 0 come first, sorted ascending
 	//      (from SectionDef "<pattern>:<N>" suffixes; config-mode only).
@@ -1995,14 +2088,17 @@ func (m *Model) sortFiltered(readState map[string]core.ReadState) {
 	//      unpinned channel slots when sortChannelsByRecency is on.
 	//      Section order is preserved.
 	// Snapshot star identities once per rebuild, not inside the comparator.
-	// Names are presentation only: a custom section named Starred is ordinary.
+	// Slack mode takes them from the provider's stars section; config mode
+	// (Matrix, glob sections) has the built-in Starred section.
 	stars := make(map[string]bool)
-	if m.sectionsProvider != nil && m.sectionsProvider.Ready() {
+	if m.useSlackSections() {
 		for _, sec := range m.sectionsProvider.OrderedSlackSections() {
 			if sec.Type == "stars" {
 				stars[sec.ID] = true
 			}
 		}
+	} else {
+		stars[defaultStarredSection] = true
 	}
 	sectionOrder := m.modelOrderedSections(m.filtered)
 	rank := make(map[string]int, len(sectionOrder))
@@ -2154,6 +2250,8 @@ func (m *Model) currentCursorKey() (cursorKey, bool) {
 		return cursorKey{kind: navDrafts}, true
 	case navActivity:
 		return cursorKey{kind: navActivity}, true
+	case navFindDM:
+		return cursorKey{kind: navFindDM}, true
 	case navCatchUp:
 		return cursorKey{kind: navCatchUp}, true
 	case navHeader:
@@ -2186,10 +2284,11 @@ func (m *Model) rebuildNav() {
 		readState = m.readStateReader()
 	}
 
-	nav := make([]navItem, 0, 4+len(sectionOrder))
+	nav := make([]navItem, 0, 5+len(sectionOrder))
 	nav = append(nav, navItem{kind: navThreads})
 	nav = append(nav, navItem{kind: navDrafts})
 	nav = append(nav, navItem{kind: navActivity})
+	// Catch up belongs directly under Activity, like Slack's mobile app.
 	m.catchUpCount = 0
 	if m.catchUp {
 		for _, idx := range m.filtered {
@@ -2202,7 +2301,13 @@ func (m *Model) rebuildNav() {
 	if m.catchUpCount > 0 {
 		nav = append(nav, navItem{kind: navCatchUp})
 	}
+	if !m.hasDMSection(sectionOrder) {
+		nav = append(nav, navItem{kind: navFindDM})
+	}
 	for _, name := range sectionOrder {
+		if m.isDMSection(name) {
+			nav = append(nav, navItem{kind: navFindDM})
+		}
 		nav = append(nav, navItem{kind: navHeader, header: name})
 		for _, fi := range bucket[name] {
 			if m.hiddenByCollapse(name, m.items[m.filtered[fi]], readState) {
@@ -2244,6 +2349,9 @@ func (m *Model) rebuildNavWithCursor(key cursorKey, hadKey bool) {
 			m.cursor = i
 			return
 		case key.kind == navActivity && n.kind == navActivity:
+			m.cursor = i
+			return
+		case key.kind == navFindDM && n.kind == navFindDM:
 			m.cursor = i
 			return
 		case key.kind == navCatchUp && n.kind == navCatchUp:
@@ -2377,6 +2485,8 @@ type renderRow struct {
 	// isActivityRow flags the synthetic Activity row so View() can swap
 	// in the `active` variant whenever m.activeView is viewActivity.
 	isActivityRow bool
+	// isFindDMRow flags the "Find a DM..." row above Direct Messages.
+	isFindDMRow bool
 	// sortStart/sortEnd are the row columns of a section header's sort
 	// control. Both 0 when the row has none.
 	sortStart, sortEnd int
@@ -2427,6 +2537,7 @@ func (m *Model) buildCache(width int) {
 	threadsIdx := -1
 	draftsIdx := -1
 	activityIdx := -1
+	findDMIdx := -1
 	catchUpIdx := -1
 	for i, n := range m.nav {
 		switch n.kind {
@@ -2436,6 +2547,8 @@ func (m *Model) buildCache(width int) {
 			draftsIdx = i
 		case navActivity:
 			activityIdx = i
+		case navFindDM:
+			findDMIdx = i
 		case navCatchUp:
 			catchUpIdx = i
 		case navHeader:
@@ -2579,6 +2692,12 @@ func (m *Model) buildCache(width int) {
 		catchUpRow := unreadRow("⇣ Catch up", m.catchUpCount)
 		catchUpRow.navIdx = catchUpIdx
 		m.cacheRows = append(m.cacheRows, catchUpRow)
+	}
+
+	// With no Direct Messages section, the finder sits just above the
+	// first section, still reachable after Activity.
+	if !m.hasDMSection(sectionOrder) {
+		m.cacheRows = append(m.cacheRows, m.findDMRow(width, bgAnsi, cursorSelected, findDMIdx))
 	}
 
 	// Blank separator between the Threads/Drafts/Activity rows and the first
@@ -2850,6 +2969,9 @@ func (m *Model) buildCache(width int) {
 		if i > 0 {
 			m.cacheRows = append(m.cacheRows, renderRow{height: 1, navIdx: -1})
 		}
+		if m.isDMSection(name) {
+			m.cacheRows = append(m.cacheRows, m.findDMRow(width, bgAnsi, cursorSelected, findDMIdx))
+		}
 		group := sectionMap[name]
 		headerLabel, headerLabelSelected, headerMentions, sortStart, sortEnd := m.renderSectionHeaderLabel(name, width, cursorSelected, dotStyle, bgAnsi)
 		ni, ok := headerNavIdx[name]
@@ -2866,6 +2988,24 @@ func (m *Model) buildCache(width int) {
 			sortEnd:   sortEnd,
 		})
 		m.cacheRows = append(m.cacheRows, group.rows...)
+	}
+}
+
+// findDMRow is the always-visible "Find a DM..." search box above the
+// Direct Messages header. It is not a section header or a conversation;
+// clicking it opens the finder.
+func (m *Model) findDMRow(width int, bgAnsi, cursor string, navIdx int) renderRow {
+	style := styles.SectionHeader.Bold(false)
+	normal := style.Width(width - 2).Render(
+		messages.ReapplyBgAfterResets(" 🔍 Find a DM...", bgAnsi))
+	selected := style.Width(width - 2).Render(
+		messages.ReapplyBgAfterResets(cursor+"🔍 Find a DM...", bgAnsi))
+	return renderRow{
+		normal:      normal,
+		selected:    selected,
+		height:      1,
+		navIdx:      navIdx,
+		isFindDMRow: true,
 	}
 }
 
@@ -3054,6 +3194,18 @@ func (m *Model) isDMSection(section string) bool {
 	for _, meta := range m.sectionsProvider.OrderedSlackSections() {
 		if meta.ID == section {
 			return meta.Type == "direct_messages"
+		}
+	}
+	return false
+}
+
+// hasDMSection reports whether order contains the Direct Messages
+// section. When it does not, the Find a DM row takes the slot just
+// above the first section instead.
+func (m *Model) hasDMSection(order []string) bool {
+	for _, name := range order {
+		if m.isDMSection(name) {
+			return true
 		}
 	}
 	return false
@@ -3288,6 +3440,19 @@ func mentionPill(arrow string, width int) string {
 	}
 	return lipgloss.PlaceHorizontal(width-2, lipgloss.Center, pill,
 		lipgloss.WithWhitespaceStyle(lipgloss.NewStyle().Background(styles.SidebarBackground)))
+}
+
+// HitTestFindDM reports whether y is the "Find a DM..." row.
+func (m *Model) HitTestFindDM(y int) bool {
+	// View() replaces these rows with the "Unread mentions" pills.
+	if (y == m.pillTop && m.mentionAbove >= 0) || (y == m.pillBottom && m.mentionBelow >= 0) {
+		return false
+	}
+	absoluteY := y + m.yOffset
+	if absoluteY < 0 || absoluteY >= len(m.cacheRows) {
+		return false
+	}
+	return m.cacheRows[absoluteY].isFindDMRow
 }
 
 // HitTestSectionSort reports whether (y, x) is a section header's sort

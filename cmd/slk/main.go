@@ -688,23 +688,27 @@ func run() error {
 		}
 	}
 
-	// Wire sidebar width saver: always persist to the active workspace.
-	saveSidebarWidth := func(width int) {
-		active := router.Active()
-		if active == nil {
-			return
+	// Wire the pane width savers, which name their workspace like saveTheme.
+	saveWidth := func(teamID, widthKey string, width int, remember func(teamID string, width int) string) {
+		if teamID == "" {
+			return // no workspace was showing yet
 		}
-		teamID := active.TeamID
 		teamName := teamID
 		if wctx := router.ByID(teamID); wctx != nil && wctx.TeamName != "" {
 			teamName = wctx.TeamName
 		}
-		tomlKey := workspacesStore.SaveSidebarWidth(teamID, width)
-		if err := saveWorkspaceWidth(configPath, tomlKey, teamID, teamName, width); err != nil {
-			log.Printf("save workspace sidebar width: %v", err)
+		tomlKey := remember(teamID, width)
+		if err := saveWorkspaceWidth(configPath, tomlKey, teamID, teamName, widthKey, width); err != nil {
+			log.Printf("save workspace %s: %v", widthKey, err)
 		}
 	}
-	app.SetSettingsService(core.NewSettingsService(saveTheme, saveSidebarWidth))
+	app.SetSettingsService(core.NewSettingsService(saveTheme,
+		func(teamID string, width int) {
+			saveWidth(teamID, sidebarWidthKey, width, workspacesStore.SaveSidebarWidth)
+		},
+		func(teamID string, width int) {
+			saveWidth(teamID, threadWidthKey, width, workspacesStore.SaveThreadWidth)
+		}))
 
 	// Suppression rules (:suppress, [[workspaces.<key>.suppress]]):
 	// the store is the one copy, read by every workspace's event
@@ -1791,6 +1795,7 @@ func run() error {
 			UserHandles:      userIDHandles(db),
 			Theme:            snap.ResolveTheme(teamID),
 			SidebarWidth:     snap.ResolveWidth(teamID),
+			ThreadWidth:      snap.ThreadWidth(teamID),
 			Channels:         channels,
 			FinderItems:      wctx.FinderItems,
 			// A private copy: the UI must never share a map with the
@@ -1873,7 +1878,8 @@ func run() error {
 	// every protocol — flows through the frame-correlated writer: it is
 	// a serialized pass-through for non-sixel frames (no marker present)
 	// and the sixel paint site for marked frames.
-	p = tea.NewProgram(app, tea.WithOutput(terminalOutput))
+	model := withChatStatus(app, terminalOutput, terminalChatStatusOSC())
+	p = tea.NewProgram(model, tea.WithOutput(terminalOutput))
 
 	// `slk --open <permalink>` from another terminal lands here.
 	if ctl, err := startControlSocket(controlSocketPath(), p.Send); err != nil {
@@ -2107,6 +2113,7 @@ func run() error {
 				UserHandles:      userIDHandles(db),
 				Theme:            cfgSnap.ResolveTheme(wctx.TeamID),
 				SidebarWidth:     cfgSnap.ResolveWidth(wctx.TeamID),
+				ThreadWidth:      cfgSnap.ThreadWidth(wctx.TeamID),
 				// Detach both UI snapshots before the event owner starts.
 				Channels:    slices.Clone(wctx.Channels),
 				FinderItems: slices.Clone(wctx.FinderItems),
@@ -2238,7 +2245,7 @@ func run() error {
 		}
 	}).Run(wakeCtx)
 
-	_, err = p.Run()
+	err = runChatProgram(p, model)
 	shutdown(app, router)
 
 	return err

@@ -645,7 +645,7 @@ func TestInsertModeKeys(t *testing.T) {
 		},
 
 		// =============================================================
-		// Ctrl+U -> clear the active compose (mode_insert.go:127-130)
+		// Ctrl+U / Ctrl+C -> clear the active compose (mode_insert.go:127-136)
 		// =============================================================
 		{
 			name: "ctrl+u clears the channel compose",
@@ -677,6 +677,46 @@ func TestInsertModeKeys(t *testing.T) {
 				typeInto(t, &a.compose, "draft")
 			},
 			key:      keyMod('u', tea.ModCtrl),
+			wantMode: ModeInsert,
+			assert: func(t *testing.T, a *App, _ tea.Cmd) {
+				if got := a.threadCompose.Value(); got != "" {
+					t.Errorf("thread compose value = %q, want empty", got)
+				}
+				if got := a.compose.Value(); got != "draft" {
+					t.Errorf("channel compose value = %q, want %q untouched", got, "draft")
+				}
+			},
+		},
+		{
+			name: "ctrl+c clears the channel compose like ctrl+u",
+			opts: insertOpts(),
+			setup: func(t *testing.T, a *App) {
+				typeInto(t, &a.compose, "draft")
+				typeInto(t, &a.threadCompose, "reply")
+			},
+			key:      keyMod('c', tea.ModCtrl),
+			wantMode: ModeInsert,
+			assert: func(t *testing.T, a *App, cmd tea.Cmd) {
+				if got := a.compose.Value(); got != "" {
+					t.Errorf("compose value = %q, want empty", got)
+				}
+				if got := a.threadCompose.Value(); got != "reply" {
+					t.Errorf("thread compose value = %q, want %q untouched", got, "reply")
+				}
+				if cmd != nil {
+					t.Errorf("cmd = %T, want nil", cmd)
+				}
+			},
+		},
+		{
+			name: "ctrl+c clears the THREAD compose when the thread panel is focused and visible",
+			opts: insertOpts(),
+			setup: func(t *testing.T, a *App) {
+				showThread(t, a)
+				typeInto(t, &a.threadCompose, "reply")
+				typeInto(t, &a.compose, "draft")
+			},
+			key:      keyMod('c', tea.ModCtrl),
 			wantMode: ModeInsert,
 			assert: func(t *testing.T, a *App, _ tea.Cmd) {
 				if got := a.threadCompose.Value(); got != "" {
@@ -1499,4 +1539,49 @@ func TestInsertModeHotkeysOnEmptyComposer(t *testing.T) {
 			wantMode: ModeInsert,
 		},
 	})
+}
+
+// TestInsertModeCtrlCClearsComposeThroughUpdate proves Ctrl+C reaches
+// insert mode's clear-compose arm through the production Update/handleKey
+// path, instead of being swallowed by the global quit-confirm intercept.
+func TestInsertModeCtrlCClearsComposeThroughUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		thread bool
+	}{
+		{name: "channel compose"},
+		{name: "thread compose", thread: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp(t, append(insertOpts(), withSize(120, 30), withMode(ModeInsert))...)
+			typeInto(t, &a.compose, "draft")
+			typeInto(t, &a.threadCompose, "reply")
+			target, other := &a.compose, &a.threadCompose
+			if tc.thread {
+				showThread(t, a)
+				target, other = &a.threadCompose, &a.compose
+			}
+
+			_, cmd := a.Update(keyMod('c', tea.ModCtrl))
+			if cmd != nil {
+				t.Errorf("cmd = %T, want nil", cmd)
+			}
+			if a.mode != ModeInsert {
+				t.Errorf("mode = %v, want ModeInsert", a.mode)
+			}
+			if a.confirmPrompt.IsVisible() {
+				t.Error("ctrl+c in insert mode opened the quit prompt")
+			}
+			if got := target.Value(); got != "" {
+				t.Errorf("active compose value = %q, want empty", got)
+			}
+			wantOther := "reply"
+			if tc.thread {
+				wantOther = "draft"
+			}
+			if got := other.Value(); got != wantOther {
+				t.Errorf("inactive compose value = %q, want %q untouched", got, wantOther)
+			}
+		})
+	}
 }

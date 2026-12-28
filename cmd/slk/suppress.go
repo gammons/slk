@@ -236,14 +236,7 @@ func removeFirstSuppressBlock(lines []string, header string, rule core.SuppressR
 		if strings.TrimSpace(lines[start]) != header {
 			continue
 		}
-		next := len(lines)
-		for j := start + 1; j < len(lines); j++ {
-			if strings.HasPrefix(strings.TrimSpace(lines[j]), "[") {
-				next = j
-				break
-			}
-		}
-		end := next
+		end := tableEnd(lines, start)
 		for end > start+1 {
 			t := strings.TrimSpace(lines[end-1])
 			if t != "" && !strings.HasPrefix(t, "#") {

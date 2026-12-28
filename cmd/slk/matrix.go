@@ -159,6 +159,11 @@ func runMatrix() error {
 		return fmt.Errorf("loading account: %w", err)
 	}
 	p := newMatrixPrompter()
+	if userID == "" {
+		printMatrixOnboardingHeader(p.st, "Sign in with your Matrix account. slk verifies this device to read encrypted rooms.")
+	} else if !b.Verification().IsVerified {
+		printMatrixOnboardingHeader(p.st, "Verify this device to read encrypted rooms.")
+	}
 	password := ""
 	if userID == "" {
 		if password, err = matrixLogin(ctx, b, p); err != nil {
@@ -269,7 +274,7 @@ func runMatrix() error {
 	}))
 	app.SetMarksPersistAll(cfg.Marks.PersistAll)
 	// Themes are not saved per space yet: a switch lasts the session.
-	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(int) {}))
+	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(string, int) {}, func(string, int) {}))
 	avatars := setupMatrixAvatars(app, b, images.fetcher, images.proto)
 	installServices(app, b.Services())
 

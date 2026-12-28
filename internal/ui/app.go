@@ -286,7 +286,12 @@ type App struct {
 	// View() into tea.View.WindowTitle. Bubbletea's renderer emits OSC 2
 	// only when the value changes between renders -- no per-frame work.
 	// See docs/superpowers/specs/2026-05-21-tab-title-unread-indicator-design.md.
-	windowTitle string
+	windowTitle  string
+	dynamicTitle bool
+	// Shared with the window title's active-workspace count.
+	unreadChannelIDs map[string]bool
+	// Indices into threadsView.Summaries; the read flags can change in place.
+	threadSummaryIndex map[threadChatKey]int
 	// Callbacks
 	// channels is the App's ChannelService collaborator (Slack
 	// channels API + local cache + session bookkeeping). See
@@ -811,10 +816,13 @@ type App struct {
 	// stacks are session-only by design.
 	navHistory *navHistoryStore
 
-	// sidebarMouseResize enables dragging the sidebar's right border;
-	// sidebarResizeFrom is the width a drag started at, 0 when none is on.
-	sidebarMouseResize bool
-	sidebarResizeFrom  int
+	// threadWidth is the active workspace's chosen thread pane width in
+	// columns, 0 for the automatic width (panelLayout.Compute).
+	threadWidth int
+	// mouseResize enables dragging pane borders; resize is the drag in
+	// progress (pane_resize.go).
+	mouseResize bool
+	resize      paneResize
 	// sortChannels is [sidebar] sort_channels, and slackChannelSort and
 	// slackBoostUnreads the active workspace's Slack prefs it follows
 	// when "auto" (see applyChannelSort).
@@ -1003,6 +1011,9 @@ type pendingThreadMarkState struct {
 	channelID string
 	threadTS  string
 	ts        string
+	// Latest unseen reply while blurred, separate from the cursor a mark
+	// will advance (which can also include focused arrivals or own sends).
+	unreadTS string
 }
 
 // selfMarkLimit caps the number of DISTINCT keys ONE selfMarkDedup
@@ -1346,7 +1357,7 @@ func (a *App) threadDrawnAlone() bool {
 		return false
 	}
 	var scratch panelLayout
-	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(),
+	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(), a.threadWidth,
 		a.sidebarVisible, a.threadVisible, a.threadInFront(), a.compact)
 	return frame.MsgWidth == 0
 }
@@ -1359,7 +1370,7 @@ func (a *App) threadBesideMessages() bool {
 		return false
 	}
 	var scratch panelLayout
-	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(),
+	frame := scratch.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(), a.threadWidth,
 		a.sidebarVisible, true, false, a.compact)
 	return frame.MsgWidth > 0 && frame.ThreadWidth > 0
 }
@@ -1402,7 +1413,7 @@ func (a *App) frameInto(l *panelLayout) panelLayoutFrame {
 	if a.fullscreen {
 		return l.ComputeFullscreen(a.width, a.height, a.fullscreenPanel(), a.compact)
 	}
-	return l.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(),
+	return l.Compute(a.width, a.height, a.railWidth(), a.sidebar.Width(), a.threadWidth,
 		a.sidebarVisible, a.threadVisible, a.threadInFront(), a.compact)
 }
 
@@ -1435,7 +1446,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if cmd, handled := dispatchReducers(a, msg,
 		a.presence,
 		a.preview,
-		reduceSidebarResize,
+		reducePaneResize,
 		a.drag,
 		a.typing,
 		a.bootstrap,
@@ -1548,11 +1559,13 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (a *App) handleKey(msg tea.KeyMsg) tea.Cmd {
 	// Ctrl+C is intercepted globally and routed through the same
 	// confirm prompt as lowercase `q`, so an accidental Ctrl+C while
-	// reading or typing doesn't yank the whole app out from under the
-	// user. `Q` (capital) remains the no-prompt force-quit, and an
-	// already-open quit prompt isn't reopened (Enter confirms, Esc
-	// cancels via the existing confirm-mode handler).
-	if key.Matches(msg, a.keys.Quit) {
+	// reading doesn't yank the whole app out from under the user.
+	// Insert mode owns Ctrl+C instead: it clears the active composer
+	// like Ctrl+U rather than opening the quit prompt. `Q` (capital)
+	// remains the no-prompt force-quit, and an already-open quit prompt
+	// isn't reopened (Enter confirms, Esc cancels via the existing
+	// confirm-mode handler).
+	if key.Matches(msg, a.keys.Quit) && a.mode != ModeInsert {
 		if a.mode != ModeConfirm {
 			a.openQuitConfirm()
 		}
@@ -2528,6 +2541,10 @@ func (a *App) handleEnter() tea.Cmd {
 		if a.sidebar.IsActivitySelected() {
 			return func() tea.Msg { return ActivityViewActivatedMsg{KeepFocus: keep} }
 		}
+		if a.sidebar.IsFindDMSelected() {
+			a.openDMFinder()
+			return nil
+		}
 		if a.sidebar.IsCatchUpSelected() {
 			return a.jumpToUnread(1, keep)
 		}
@@ -2915,7 +2932,15 @@ func (a *App) clearSelections() {
 	a.threadPanel.ClearSelection()
 }
 
-func (a *App) FocusNext() {
+// FocusNext moves focus right (l/right). At the right edge it stops
+// instead of wrapping back to the sidebar.
+func (a *App) FocusNext() { a.focusNext(false) }
+
+// FocusNextWrap moves focus right and wraps from the right edge back to
+// the sidebar (Tab).
+func (a *App) FocusNextWrap() { a.focusNext(true) }
+
+func (a *App) focusNext(wrap bool) {
 	a.cancelEdit()
 	a.clearSelections()
 	if a.focusedPanel == PanelWorkspace {
@@ -2931,7 +2956,7 @@ func (a *App) FocusNext() {
 		if a.threadVisible {
 			if a.focusedPanel == PanelMessages {
 				a.focusedPanel = PanelThread
-			} else {
+			} else if wrap {
 				a.focusedPanel = PanelMessages
 			}
 		}
@@ -2943,11 +2968,13 @@ func (a *App) FocusNext() {
 	case PanelMessages:
 		if a.threadVisible {
 			a.focusedPanel = PanelThread
-		} else {
+		} else if wrap {
 			a.focusedPanel = PanelSidebar
 		}
 	case PanelThread:
-		a.focusedPanel = PanelSidebar
+		if wrap {
+			a.focusedPanel = PanelSidebar
+		}
 	}
 }
 
@@ -3264,16 +3291,22 @@ func (a *App) recordChannelMark(channelID, ts string) {
 
 // recordThreadMark stages a thread read-cursor advance. Newest-wins for
 // the same (channel, thread); a different thread replaces the slot.
-func (a *App) recordThreadMark(channelID, threadTS, ts string) {
+func (a *App) recordThreadMark(channelID string, msg messages.MessageItem) {
+	threadTS, ts := msg.ThreadTS, msg.TS
 	if channelID == "" || threadTS == "" || ts == "" {
 		return
 	}
-	if a.pendingThreadMark.channelID == channelID &&
-		a.pendingThreadMark.threadTS == threadTS &&
-		a.pendingThreadMark.ts >= ts {
+	pending := &a.pendingThreadMark
+	if pending.channelID != channelID || pending.threadTS != threadTS {
+		*pending = pendingThreadMarkState{channelID: channelID, threadTS: threadTS}
+	}
+	if ts <= pending.ts {
 		return
 	}
-	a.pendingThreadMark = pendingThreadMarkState{channelID: channelID, threadTS: threadTS, ts: ts}
+	pending.ts = ts
+	if !a.terminalFocused && !a.isOwnMessage(msg) {
+		pending.unreadTS = ts
+	}
 }
 
 // autoMarkArmed reports whether arrival-driven read-marking may fire.
@@ -3364,12 +3397,9 @@ func (a *App) flushPendingMarks() tea.Cmd {
 			// has not been issued yet and this record cannot lose the
 			// race against Slack's thread_marked broadcast. A nil cmd
 			// means no mark, hence no echo to suppress.
-			//
-			// Converted, not aliased: the types stay distinct (staged
-			// vs. issued). Go allows the conversion only while their
-			// fields match in name, type and order, so a later
-			// divergence is a compile error here, not silent drift.
-			a.selfThreadMarks.record(selfMarkKey(pt))
+			a.selfThreadMarks.record(selfMarkKey{
+				channelID: pt.channelID, threadTS: pt.threadTS, ts: pt.ts,
+			})
 			cmds = append(cmds, c)
 		}
 	}
@@ -3451,6 +3481,9 @@ func (a *App) setChannels(items []sidebar.ChannelItem, knownNames map[string]str
 	// Item swaps carry star state (a star echo's section refresh, a
 	// mute refresh); the header glyph follows the active channel.
 	a.syncHeaderStar()
+	// Room topics and renames also arrive through item swaps (live
+	// sync); keep every open window's header in step.
+	a.presence.syncChannelHeaders(a)
 	a.channelPickItems = items
 	names := maps.Clone(knownNames)
 	if names == nil {
@@ -3657,6 +3690,7 @@ func (a *App) SetActivityService(s core.ActivityService) {
 // SetUnreadService wires the read state the sidebar and workspace rail
 // render. Must be set before the first render for unread dots to appear.
 func (a *App) SetUnreadService(s core.UnreadService) {
+	a.unreadChannelIDs = nil
 	if s == nil {
 		a.sidebar.SetReadStateReader(nil)
 		a.workspaceRail.SetUnreadReader(nil)
@@ -4133,22 +4167,65 @@ func (a *App) SetUserGroups(groups map[string]string) {
 //   - Self (a.currentUserID) is excluded both at slice-build time
 //     and via SetCurrentUserID (belt-and-suspenders).
 func (a *App) seedNewMessagePicker() {
+	a.newMessagePicker.SetCurrentUserID(a.currentUserID)
+	a.newMessagePicker.SetUsers(a.newMessagePickerUsers())
+}
+
+// newMessagePickerUsers builds the picker's rows with each person's
+// current presence. The sidebar answers all of them in one pass, so a
+// large workspace does not rescan its conversation list per person.
+func (a *App) newMessagePickerUsers() []newmessagepicker.User {
 	users := make([]newmessagepicker.User, 0, len(a.userNames))
 	hidden := a.hiddenUsers()
-	for id, name := range a.userNames {
+	ids := make([]string, 0, len(a.userNames))
+	for id := range a.userNames {
 		if id == a.currentUserID || hidden[id] {
 			continue
 		}
+		ids = append(ids, id)
+	}
+	presence := a.sidebar.DisplayPresenceFor(ids, time.Now())
+	for _, id := range ids {
 		users = append(users, newmessagepicker.User{
 			ID:          id,
-			DisplayName: name,
-			Username:    name, // see scoping note; replaceable when a handle map lands
+			DisplayName: a.userNames[id],
+			Username:    a.userNames[id], // see scoping note; replaceable when a handle map lands
 			IsExternal:  a.externalUsers[id],
+			Presence:    presence[id],
 		})
 	}
+	return users
+}
 
-	a.newMessagePicker.SetCurrentUserID(a.currentUserID)
-	a.newMessagePicker.SetUsers(users)
+// refreshNewMessagePickerPresence re-seeds an open new-message picker
+// when presence, DND or a custom status changes, so its rows do not
+// freeze at the values captured when it opened.
+func (a *App) refreshNewMessagePickerPresence() {
+	if !a.newMessagePicker.IsVisible() {
+		return
+	}
+	a.newMessagePicker.RefreshUsers(a.newMessagePickerUsers())
+}
+
+// openDMFinder opens the new-message picker in its Find a DM variant.
+// The sidebar's search row calls it; Ctrl+N keeps the normal variant.
+func (a *App) openDMFinder() {
+	// A conversation open still in flight (a /msg's, a link's) would
+	// close the finder when its reply lands. Cancel it first, as Enter
+	// on the normal picker does.
+	if a.openingConversation() {
+		a.newMessageCancelled = true
+		a.abandonMsgPrefill()
+	}
+	// The preview swallows the picker's search keys and h/l, so close it
+	// before the finder takes over the screen.
+	if a.preview.Active() {
+		a.preview.Close()
+	}
+	a.seedNewMessagePicker()
+	a.newMessagePicker.SetFinder(true)
+	a.newMessagePicker.Open()
+	a.SetMode(ModeNewMessage)
 }
 
 // SetExternalUsers replaces the set of user IDs known to be Slack
@@ -4514,7 +4591,7 @@ func (a *App) SetSidebarStyle(s SidebarStyle) {
 	a.sidebar.SetSortDMsByRecency(s.SortDMsByRecency)
 	a.sortChannels = s.SortChannels
 	a.applyChannelSort()
-	a.sidebarMouseResize = s.MouseResize
+	a.mouseResize = s.MouseResize
 }
 
 // setSlackChannelSort records the active workspace's Slack sidebar sort
@@ -4703,6 +4780,7 @@ func (a *App) View() tea.View {
 	}
 
 	v := tea.NewView(screen)
+	v.WindowTitle = a.conversationWindowTitle(frame)
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	// Ask the terminal to report focus gain/loss so reduceFocus can keep
@@ -4845,9 +4923,11 @@ func (a *App) threadSixelRect(frame panelLayoutFrame) wintree.Rect {
 // DimmedOverlay already blanks the placeholders under a backdrop, and
 // the ones inside a modal (the reaction picker's emoji) must stay.
 func (a *App) finalizeSixelView(v tea.View, placements []imgpkg.SixelPlacement) tea.View {
+	if v.WindowTitle == "" {
+		v.WindowTitle = a.windowTitle
+	}
 	emulated := a.kittyEmulated()
 	if (a.imgProtocol != imgpkg.ProtoSixel && !emulated) || a.sixelFrames == nil {
-		v.WindowTitle = a.windowTitle
 		return v
 	}
 	if emulated {
@@ -4869,7 +4949,7 @@ func (a *App) finalizeSixelView(v tea.View, placements []imgpkg.SixelPlacement) 
 		}
 	}
 	a.forceSixelRepaint = false
-	v.WindowTitle = imgpkg.FrameTitle(a.windowTitle, id)
+	v.WindowTitle = imgpkg.FrameTitle(v.WindowTitle, id)
 	return v
 }
 
@@ -5147,7 +5227,8 @@ func (a *App) notifyReadStateChanged() {
 	a.sidebar.Invalidate()
 	a.workspaceRail.RefreshUnreads()
 	a.syncWorkspaceFinder()
-	active := a.sidebar.UnreadChannelCount()
+	a.unreadChannelIDs = a.sidebar.UnreadChannelIDs()
+	active := len(a.unreadChannelIDs)
 	other := a.workspaceRail.OtherUnreadCount(a.activeTeamID)
 	name := a.workspaceRail.NameByID(a.activeTeamID)
 	a.windowTitle = computeWindowTitle(a.activeTeamID, name, active, other)
@@ -5252,6 +5333,10 @@ func (a *App) applyThreadMark(channelID, threadTS, lastRead string) {
 // landmark. The read state itself is real, though, so the list flag and
 // the badge must still settle, which is what this does.
 func (a *App) applyThreadMarkListState(channelID, threadTS, lastRead string) {
+	pending := &a.pendingThreadMark
+	if pending.channelID == channelID && pending.threadTS == threadTS && pending.unreadTS <= lastRead {
+		pending.unreadTS = ""
+	}
 	if a.threadsView.MarkByThreadTSReadAt(channelID, threadTS, lastRead) {
 		a.sidebar.SetThreadsUnreadCount(a.threadsView.UnreadCount())
 	}

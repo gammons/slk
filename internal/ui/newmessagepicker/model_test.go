@@ -15,6 +15,26 @@ func testUsers() []User {
 	}
 }
 
+// RefreshUsers keeps the highlighted person, not the row number: a new
+// or renamed user can shift every later row.
+func TestRefreshUsers_KeepsHighlightedPerson(t *testing.T) {
+	m := New()
+	m.SetUsers(testUsers())
+	m.Open()
+	m.highlight = 2 // Carla Diaz
+	if got := m.users[m.filtered[m.highlight]].ID; got != "U3" {
+		t.Fatalf("precondition: highlighted %q, want U3", got)
+	}
+
+	// A newly resolved name sorts ahead of everyone.
+	refreshed := append(testUsers(), User{ID: "U9", DisplayName: "Aaron", Username: "aaron", Recency: 900})
+	m.RefreshUsers(refreshed)
+
+	if got := m.users[m.filtered[m.highlight]].ID; got != "U3" {
+		t.Fatalf("after refresh the highlighted user is %q, want U3", got)
+	}
+}
+
 func TestNew_NotVisibleByDefault(t *testing.T) {
 	m := New()
 	if m.IsVisible() {
@@ -548,5 +568,34 @@ func TestAddRemote_UpdatesHeldRowLabels(t *testing.T) {
 		if u.ID == "U9" && u.IsExternal {
 			t.Fatal("the seed's external flag survived the server's answer")
 		}
+	}
+}
+
+// A presence refresh replaces the roster while the picker is open; the
+// server's matches for the query still typed must survive it, because a
+// name map alone does not know email and fuzzy matches.
+func TestRefreshUsersKeepsRemoteMatches(t *testing.T) {
+	m := New()
+	m.SetUsers(testUsers())
+	m.Open()
+	m.setQuery("cohuck")
+	m.AddRemote("cohuck", []User{
+		{ID: "U9", DisplayName: "Cornelia Huck", Username: "cohuck"},
+	})
+
+	// The roster refresh happens without the remote user in it.
+	m.RefreshUsers(testUsers())
+
+	if got := m.Query(); got != "cohuck" {
+		t.Fatalf("query = %q, want it kept", got)
+	}
+	found := false
+	for _, i := range m.filtered {
+		if m.users[i].ID == "U9" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the remote match did not survive the presence refresh")
 	}
 }

@@ -201,7 +201,7 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		return a.toggleAppHome()
 
 	case key.Matches(msg, a.keys.Tab):
-		a.FocusNext()
+		a.FocusNextWrap()
 
 	case key.Matches(msg, a.keys.ShiftTab):
 		a.FocusPrev()
@@ -215,14 +215,20 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 	case key.Matches(msg, a.keys.SidebarGrow):
 		a.sidebar.GrowWidth()
 		if a.settings != nil {
-			a.settings.SaveSidebarWidth(a.sidebar.Width())
+			a.settings.SaveSidebarWidth(a.activeTeamID, a.sidebar.Width())
 		}
 
 	case key.Matches(msg, a.keys.SidebarShrink):
 		a.sidebar.ShrinkWidth()
 		if a.settings != nil {
-			a.settings.SaveSidebarWidth(a.sidebar.Width())
+			a.settings.SaveSidebarWidth(a.activeTeamID, a.sidebar.Width())
 		}
+
+	case key.Matches(msg, a.keys.ThreadGrow):
+		a.stepThreadWidth(threadWidthStep)
+
+	case key.Matches(msg, a.keys.ThreadShrink):
+		a.stepThreadWidth(-threadWidthStep)
 
 	case key.Matches(msg, a.keys.ToggleThread):
 		a.ToggleThread()

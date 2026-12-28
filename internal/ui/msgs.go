@@ -493,6 +493,7 @@ type (
 		UserHandles  map[string]string
 		Theme        string // resolved theme name (per-workspace or global default)
 		SidebarWidth int    // resolved sidebar width (per-workspace or global default)
+		ThreadWidth  int    // the workspace's thread pane width, 0 for automatic
 		Channels     []sidebar.ChannelItem
 		// ChannelNames includes known non-member channels for mention rendering.
 		ChannelNames map[string]string
@@ -577,6 +578,13 @@ type (
 		Item       sidebar.ChannelItem
 		FinderItem core.ChannelFinderItem
 	}
+	// ChannelFinderItemUpdatedMsg updates one channel-finder row without
+	// touching the active sidebar. Matrix uses it for a room in another
+	// space whose name or topic changed in a live sync; the App upserts
+	// the row and refreshes any open header showing that room.
+	ChannelFinderItemUpdatedMsg struct {
+		Item core.ChannelFinderItem
+	}
 	// SectionsRefreshedMsg is sent when a workspace's Slack-native
 	// section state has mutated (via channel_section_* WS events) and
 	// the channel list needs to be re-bucketed in the sidebar. Channels
@@ -619,6 +627,7 @@ type (
 		UserHandles  map[string]string
 		Theme        string // resolved theme name (per-workspace or global default)
 		SidebarWidth int    // resolved sidebar width (per-workspace or global default)
+		ThreadWidth  int    // the workspace's thread pane width, 0 for automatic
 		Channels     []sidebar.ChannelItem
 		// ChannelNames includes known non-member channels for mention rendering.
 		ChannelNames map[string]string
@@ -738,6 +747,7 @@ type (
 		ChannelID   string
 		UserID      string
 		WorkspaceID string
+		ThreadTS    string // Empty for channel-level typing.
 	}
 	// BotStatusMsg is an app's "working" indicator on a thread (Slack's
 	// ai_assistant_status). An empty Status clears it.

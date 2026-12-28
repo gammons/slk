@@ -1,6 +1,14 @@
 package ui
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/ui/sidebar"
+)
 
 func TestFormatTitle(t *testing.T) {
 	tests := []struct {
@@ -62,4 +70,88 @@ func TestComputeWindowTitle(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDynamicTitleFollowsVisibleConversation(t *testing.T) {
+	a := chatStatusApp(t, sidebar.ChannelItem{ID: "C1", Name: "engineering", Type: "channel"})
+	a.SetChannels([]sidebar.ChannelItem{
+		{ID: "C1", Name: "engineering", Type: "channel"},
+		{ID: "C2", Name: "deploys", Type: "private"},
+		{ID: "D1", Name: "Priya Shah", Type: "dm"},
+	})
+	check := func(want string) {
+		t.Helper()
+		// Hold the unread snapshot fixed while navigation changes.
+		a.windowTitle = "slk AC (3) +1"
+		if got := a.View().WindowTitle; got != want {
+			t.Errorf("title = %q, want %q", got, want)
+		}
+	}
+
+	check("slk AC (3) +1")
+	a.SetDynamicTitle(true)
+	check("#engineering · AC (3) +1")
+	a.Update(tea.BlurMsg{})
+	check("#engineering · AC (3) +1")
+
+	a.Update(keyMod('w', tea.ModCtrl))
+	a.Update(keyPress('s'))
+	a.Update(ChannelSelectedMsg{ID: "D1", Name: "Priya Shah", Type: "dm"})
+	check("@Priya Shah · AC (3) +1")
+	a.Update(keyMod('w', tea.ModCtrl))
+	a.Update(keyPress('w'))
+	check("#engineering · AC (3) +1")
+
+	a.openThreadPanel(messages.MessageItem{TS: "1.000000", Text: "Private message text"}, "C2", "1.000000")
+	check("↳ #deploys · AC (3) +1")
+	a.CloseThread()
+	check("#engineering · AC (3) +1")
+	a.Update(ActivityViewActivatedMsg{})
+	check("slk AC (3) +1")
+}
+
+func TestDynamicTitleKeepsConversationNamePlainAndShort(t *testing.T) {
+	name := "\x1b[31mPriya\x1b[0m\x07Shah\u202e\n" + strings.Repeat("界", 40)
+	a := chatStatusApp(t, sidebar.ChannelItem{ID: "D1", Name: name, Type: "dm"})
+	a.SetDynamicTitle(true)
+	a.windowTitle = "slk AC"
+	want := "@Priya Shah " + strings.Repeat("界", 17) + "… · AC"
+	if got := a.View().WindowTitle; got != want {
+		t.Errorf("title = %q, want %q", got, want)
+	}
+}
+
+func TestDynamicTitleRefreshesDMNameWithoutReselect(t *testing.T) {
+	a := chatStatusApp(t, sidebar.ChannelItem{ID: "D1", Name: "U123", Type: "dm"})
+	a.SetDynamicTitle(true)
+	a.windowTitle = "slk AC"
+	check := func(want string) {
+		t.Helper()
+		if got := a.View().WindowTitle; got != want {
+			t.Errorf("title = %q, want %q", got, want)
+		}
+	}
+
+	check("@U123 · AC")
+	a.Update(DMNameResolvedMsg{ChannelID: "D1", DisplayName: "Priya Shah"})
+	check("@Priya Shah · AC")
+
+	a.openThreadPanel(messages.MessageItem{TS: "1.000000", Text: "hi"}, "D1", "1.000000")
+	check("↳ @Priya Shah · AC")
+	a.Update(DMNameResolvedMsg{ChannelID: "D1", DisplayName: "Priya S."})
+	check("↳ @Priya S. · AC")
+
+	a.threadPanel.SetThread(messages.MessageItem{TS: "2.000000", Text: "empty"}, nil, "", "")
+	check("slk AC")
+	a.CloseThread()
+
+	a.Update(DMNameResolvedMsg{ChannelID: "D1", DisplayName: "\x1b[31mPriya\x1b[0m\x07Shah\u202e"})
+	check("@Priya Shah · AC")
+
+	a.Update(ChannelSelectedMsg{ID: "D2", Name: "Saved Name", Type: "dm"})
+	check("@Saved Name · AC")
+
+	a.openThreadPanel(messages.MessageItem{TS: "3.000000", Text: "hi"}, "D1", "3.000000")
+	a.Update(DMNameResolvedMsg{ChannelID: "D1", DisplayName: "Priya S."})
+	check("↳ @Priya S. · AC")
 }

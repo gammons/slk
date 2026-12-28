@@ -57,7 +57,9 @@ func TestConfigSavers_ReaderNeverSeesPartialFile(t *testing.T) {
 		func(i int) error {
 			return saveWorkspaceTheme(path, "acme", "T04T4TH8W", "Acme", fmt.Sprintf("t-%d", i))
 		},
-		func(i int) error { return saveWorkspaceWidth(path, "other", "T05U5UI9X", "Other", 20+i%30) },
+		func(i int) error {
+			return saveWorkspaceWidth(path, "other", "T05U5UI9X", "Other", sidebarWidthKey, 20+i%30)
+		},
 		func(i int) error {
 			return saveWorkspaceVersionTS(path, "acme", "T04T4TH8W", "Acme", fmt.Sprintf("17854%05d", i))
 		},

@@ -41,6 +41,10 @@ transparent_background = false  # true: panes, sidebar, rail, status bar and the
                                 # whose text reads on your terminal's background
                                 # (a light theme on a dark terminal won't).
 timestamp_format = "3:04 PM"
+dynamic_title = false     # true: show the conversation name in the terminal title
+                          # (for example "#engineering · AC (3) +1"). Names of
+                          # private channels and DMs can appear in tab previews.
+                          # Does not rename Rex panes or tabs.
 show_avatars = true      # false hides the avatars beside messages
 thread_avatars = true    # false hides them in the thread pane (needs show_avatars)
 show_workspace_rail = true  # false starts with the workspace rail hidden (Ctrl+g
@@ -123,8 +127,9 @@ private_glyph = "◆"         # glyph before private channels, e.g. a lock your 
                             # (sidebar only: the finder and pane header keep ◆)
 active_only = false         # true: hide conversations with no activity in 30 days, in
                             # every section (Slack's "Active only"; unread ones stay)
-mouse_resize = false        # true: drag the sidebar's right border to resize it
-                            # ([ and ] also resize; the width is saved per workspace)
+mouse_resize = false        # true: drag the sidebar's right border, or the one between the
+                            # messages and the thread, to resize them ([ ] and { } also
+                            # do; both widths are saved per workspace)
 start_collapsed = false     # true: every section starts collapsed (Space/Enter
                             # on a header expands it until slk restarts)
 show_unread_in_collapsed = false  # true: a collapsed section still lists its
@@ -199,12 +204,13 @@ channels = ["eng-general:1", "eng-alerts:2", "eng-*"]
 order = 2
 collapsed = true                # start this section collapsed
 
-# The built-in sections ("Channels", "Direct Messages", "Apps") take
-# the same keys, without channels. order places one among the sections
-# above; built-ins without an order come last, in that order:
-# Direct Messages, Apps, Channels. collapsed sets whether a section
-# starts collapsed, over start_collapsed and the built-in default
-# (Channels and Apps collapsed); toggling a header still wins.
+# The built-in sections ("Starred", "Channels", "Direct Messages",
+# "Apps") take the same keys, without channels. order places one
+# among the sections above; built-ins without an order come last, in
+# that order: Starred, Direct Messages, Apps, Channels. collapsed sets
+# whether a section starts collapsed, over start_collapsed and the
+# built-in default (Channels and Apps collapsed); toggling a header
+# still wins.
 [sections."Channels"]
 order = 0                       # before Alerts
 collapsed = false
@@ -299,6 +305,13 @@ per-workspace, to opt into glob-based sections instead.
 Per-workspace `[workspaces.<slug>.sections.*]` blocks fully replace the
 global `[sections.*]` for that workspace. Workspaces that define no
 sections of their own fall back to the global table.
+
+In config-based modes (glob sections, or Matrix, which has no Slack section
+store), a starred or favourite conversation with no configured section packs
+into a built-in `Starred` section ahead of Direct Messages and Channels; an
+explicit `[sections.*]` match keeps the conversation in its configured
+section. Matrix rooms tagged `m.favourite` by any client appear there and
+update live when the tag changes.
 
 ### Ordering channels within a section
 

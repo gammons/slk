@@ -40,13 +40,13 @@ func TestAppFocusCycle(t *testing.T) {
 	}
 
 	app.FocusNext()
-	if app.focusedPanel != PanelSidebar {
-		t.Errorf("expected focus to wrap to sidebar, got %d", app.focusedPanel)
+	if app.focusedPanel != PanelMessages {
+		t.Errorf("expected focus to stay on messages at the right edge, got %d", app.focusedPanel)
 	}
 
 	app.FocusPrev()
-	if app.focusedPanel != PanelMessages {
-		t.Errorf("expected focus on messages after prev, got %d", app.focusedPanel)
+	if app.focusedPanel != PanelSidebar {
+		t.Errorf("expected focus on sidebar after prev, got %d", app.focusedPanel)
 	}
 }
 
@@ -1645,7 +1645,7 @@ func TestApp_SidebarHalfPageScrollMovesCursorWithViewport(t *testing.T) {
 	const height = 10
 	app.layout.SetSidebarHeight(height)
 	_ = app.sidebar.View(height, 30)
-	for range 6 { // Threads → Drafts → Activity → header → C01 → C02 → C03
+	for range 7 { // Threads → Drafts → Activity → Find a DM → header → C01 → C02 → C03
 		app.handleDown()
 	}
 	_ = app.sidebar.View(height, 30)

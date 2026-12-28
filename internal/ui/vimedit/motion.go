@@ -489,9 +489,7 @@ func (b *buf) find(p int, cmd string, ch rune, n int, again bool) (int, bool) {
 	case "T":
 		q++
 	}
-	if q == p {
-		return 0, false
-	}
+	// q == p is a hit too: dt) on the last character before ) deletes it.
 	return q, true
 }
 
