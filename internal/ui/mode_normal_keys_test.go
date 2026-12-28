@@ -1146,8 +1146,10 @@ func TestNormalModeKeys(t *testing.T) {
 				if got := a.messagepane.SelectedIndex(); got != 4 {
 					t.Errorf("selected index = %d, want 4", got)
 				}
-				if cmd != nil {
-					t.Errorf("cmd = %#v, want nil in the channel view", cmd())
+				// G may return a mark-flush cmd when it lands at the bottom of a
+				// focused channel; it must not trigger history backfill.
+				if a.fetchingOlder["C1"] {
+					t.Error("G triggered older-history fetch")
 				}
 			},
 		},
@@ -1290,9 +1292,8 @@ func TestNormalModeKeys(t *testing.T) {
 				if got := a.messagepane.YOffset(); got != a.pageSize() {
 					t.Errorf("yOffset = %d, want %d: the arm did not scroll", got, a.pageSize())
 				}
-				if cmd != nil {
-					t.Errorf("cmd = %#v, want nil", cmd())
-				}
+				// Down-scroll may return a mark-flush cmd when it reaches bottom;
+				// it must not trigger older-history backfill.
 				if a.fetchingOlder["C1"] {
 					t.Error("fetchingOlder gate set by a down-scroll")
 				}

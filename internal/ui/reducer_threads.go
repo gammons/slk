@@ -400,6 +400,9 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 				Timestamp: a.nowFormatted(),
 				ThreadTS:  m.ThreadTS,
 			})
+			// Sending is the user's own action: show the reply even if
+			// they were scrolled up.
+			a.threadPanel.GoToBottom()
 		}
 		// Broadcast ("Also send to #channel"): the reply will also
 		// land in the parent channel feed as a thread_broadcast row.
@@ -418,6 +421,9 @@ var reduceThreads reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 					ThreadTS:  m.ThreadTS,
 					Subtype:   "thread_broadcast",
 				})
+				// Sending is the user's own action: show the broadcast
+				// even if they were scrolled up.
+				mm.GoToBottom()
 			}
 		}
 		threads := a.threads
