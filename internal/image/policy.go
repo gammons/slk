@@ -93,6 +93,8 @@ type LoadPolicy struct {
 	// configHosts are the user's [general] trusted_image_hosts,
 	// matched like trustedSuffixes. Immutable after construction.
 	configHosts []string
+	// allowAllHosts trusts every host (trusted_image_hosts contains "*").
+	allowAllHosts bool
 
 	// firstParty maps URL schemes (without ":") whose references the
 	// engine resolves through the user's own server, never a host the
@@ -107,7 +109,7 @@ type LoadPolicy struct {
 
 // NewLoadPolicy returns a policy for mode. extraHosts are additional
 // trusted hosts (each also covering its subdomains); they only matter in
-// LoadTrusted mode.
+// LoadTrusted mode. An entry of "*" trusts every host.
 func NewLoadPolicy(mode LoadMode, extraHosts []string) *LoadPolicy {
 	p := &LoadPolicy{
 		mode:  mode,
@@ -115,9 +117,16 @@ func NewLoadPolicy(mode LoadMode, extraHosts []string) *LoadPolicy {
 		hosts: map[string]struct{}{},
 	}
 	for _, h := range extraHosts {
-		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
-			p.configHosts = append(p.configHosts, strings.TrimPrefix(h, "*."))
+		h = strings.TrimSpace(h)
+		if h == "" {
+			continue
 		}
+		if h == "*" {
+			p.allowAllHosts = true
+			continue
+		}
+		lh := strings.ToLower(strings.TrimPrefix(h, "*."))
+		p.configHosts = append(p.configHosts, lh)
 	}
 	return p
 }
@@ -214,8 +223,7 @@ func (p *LoadPolicy) Decide(rawURL string) Decision {
 		return Load
 	}
 	host := strings.ToLower(u.Hostname())
-	if p.mode == LoadTrusted && u.Scheme == "https" &&
-		(TrustedHost(host) || hostMatches(host, p.configHosts)) {
+	if p.mode == LoadTrusted && u.Scheme == "https" && p.trustedHost(host) {
 		return Load
 	}
 	return Ask
@@ -242,6 +250,10 @@ func (p *LoadPolicy) AllowURLs(urls ...string) {
 	for _, u := range urls {
 		p.urls[u] = struct{}{}
 	}
+}
+
+func (p *LoadPolicy) trustedHost(host string) bool {
+	return TrustedHost(host) || p.allowAllHosts || hostMatches(host, p.configHosts)
 }
 
 // AllowHosts lets every image from each of hosts (exact host, as HostOf
