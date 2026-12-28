@@ -157,6 +157,10 @@ type Model struct {
 	// replaced wholesale (send, draft swap, SetValue).
 	vim vimedit.Editor
 
+	// spelling underlines misspelled words (compose.spellcheck); nil is
+	// off.
+	spelling *spelling
+
 	// version increments on every Update / state mutation. Used by App's
 	// panel-cache layer so the wrapped compose panel only re-renders when
 	// the compose has actually changed.
@@ -1265,6 +1269,9 @@ func (m *Model) SetUsers(users []mentionpicker.User) {
 			m.reverseNames[u.DisplayName] = u.ID
 		}
 	}
+	if m.spelling != nil {
+		m.spelling.names = nil
+	}
 	m.mentionDataChanged()
 	m.rebuildMentionUsers()
 }
@@ -2320,7 +2327,7 @@ func (m Model) View(width int, focused bool) string {
 			Background(innerBG).
 			Foreground(styles.TextPrimary).
 			Width(innerWidth).
-			Render(m.input.View())
+			Render(m.drawSpelling(m.input.View(), innerBG, focused))
 	}
 
 	if hint := m.renderBroadcastHint(innerWidth, innerBG); hint != "" {
