@@ -133,6 +133,21 @@ func TestLoadPolicyWildcardHost(t *testing.T) {
 	if got := suffix.Decide("https://opengraph.githubassets.com/1/a/b"); got != Load {
 		t.Errorf("suffix = %v, want Load", got)
 	}
+
+	// "*.example.com" matches subdomains.
+	wildSub := NewLoadPolicy(LoadTrusted, []string{"*.example.com"})
+	if got := wildSub.Decide("https://sub.example.com/pixel.png"); got != Load {
+		t.Errorf("*.example.com subdomain = %v, want Load", got)
+	}
+	if got := wildSub.Decide("https://a.b.example.com/pixel.png"); got != Load {
+		t.Errorf("*.example.com deep subdomain = %v, want Load", got)
+	}
+	if got := wildSub.Decide("https://example.com/pixel.png"); got != Load {
+		t.Errorf("*.example.com apex = %v, want Load", got)
+	}
+	if got := wildSub.Decide("https://notexample.com/pixel.png"); got != Ask {
+		t.Errorf("*.example.com non-match = %v, want Ask", got)
+	}
 }
 
 func TestParseLoadMode(t *testing.T) {
