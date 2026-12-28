@@ -147,9 +147,12 @@ type Context struct {
 	Protocol    imgpkg.Protocol
 	Fetcher     core.ImageFetcher
 	KittyRender *imgpkg.KittyRenderer
-	CellPixels  image.Point
-	MaxRows     int // for full-size image blocks
-	MaxCols     int
+	// VisibleImageFetches defers cold fetches to the host's visible-entry
+	// flush. Nil keeps standalone rendering eager.
+	VisibleImageFetches *ImageFetches
+	CellPixels          image.Point
+	MaxRows             int // for full-size image blocks
+	MaxCols             int
 	// Policy decides which image URLs load ([general]
 	// image_loading). Nil loads every URL.
 	Policy    *imgpkg.LoadPolicy
@@ -231,11 +234,11 @@ type LegacyPerf struct {
 	// Each (total, count) pair lets the host log avg-per-call.
 	imgCachedCheckTotal time.Duration // ctx.Fetcher.Cached(key, pixelTarget)
 	imgCachedCheckCount int
-	imgKittyTotal       time.Duration // KittyRender.SetSource + RenderKey (cached + ProtoKitty)
+	imgKittyTotal       time.Duration // KittyRenderer.RenderKey (cached + ProtoKitty)
 	imgKittyCount       int
 	imgRenderImageTotal time.Duration // imgpkg.RenderImage (cached + other protocols)
 	imgRenderImageCount int
-	imgPlaceholderTotal time.Duration // blockPlaceholder (not cached, fetch spawned in background)
+	imgPlaceholderTotal time.Duration // blockPlaceholder (uncached image)
 	imgPlaceholderCount int
 }
 
@@ -287,8 +290,8 @@ func (p *LegacyPerf) ImgCachedCheck() (time.Duration, int) {
 	return p.imgCachedCheckTotal, p.imgCachedCheckCount
 }
 
-// ImgKitty returns (total, count) for KittyRender.SetSource +
-// RenderKey calls (cached image + ProtoKitty path). Safe on nil.
+// ImgKitty returns (total, count) for KittyRenderer.RenderKey calls
+// (cached image + ProtoKitty path). Safe on nil.
 func (p *LegacyPerf) ImgKitty() (time.Duration, int) {
 	if p == nil {
 		return 0, 0
@@ -306,8 +309,7 @@ func (p *LegacyPerf) ImgRenderImage() (time.Duration, int) {
 }
 
 // ImgPlaceholder returns (total, count) for blockPlaceholder calls
-// (uncached -- fetch was spawned in background, this rendered the
-// reserved-height stand-in). Safe on nil.
+// that reserve space for uncached images. Safe on nil.
 func (p *LegacyPerf) ImgPlaceholder() (time.Duration, int) {
 	if p == nil {
 		return 0, 0

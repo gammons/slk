@@ -22,6 +22,7 @@ const narrowBreakpoint = 60
 // Render produces a RenderResult for a slice of blocks at the given
 // content width. Width is the available content width AFTER the
 // caller has subtracted avatar gutter and border columns.
+// A timeline host must flush visible results to start their cold fetches.
 //
 // The rich_text and table blocks the host draws in the message body
 // (BodyBlocks) are skipped; every other one is drawn here, in its

@@ -18,6 +18,7 @@ import (
 	"github.com/gammons/slk/internal/bubbles/commandpicker"
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/emoji"
+	"github.com/gammons/slk/internal/memcache"
 	"github.com/gammons/slk/internal/ui/emojipicker"
 	"github.com/gammons/slk/internal/ui/mentionpicker"
 	"github.com/gammons/slk/internal/ui/messages"
@@ -55,9 +56,9 @@ type Model struct {
 
 	// draftInput draws drafts DraftView shows, a textarea of its own so
 	// drawing one never moves the input's cursor or scroll. draftViews
-	// caches those renders per conversation.
+	// caches at most draftViewLimit split renders, not the drafts themselves.
 	draftInput textarea.Model
-	draftViews map[draftKey]draftViewEntry
+	draftViews *memcache.Cache[draftKey, draftViewEntry]
 	width      int // display width, set by SetWidth
 
 	// Mention picker state
@@ -76,18 +77,10 @@ type Model struct {
 	sendEntries []sendMention
 	mentionGen  uint64
 
-	// activeChannelID is the channel currently shown in the messages
-	// pane. Drives the InChannel computation when rebuilding the
-	// derived mention-picker user list. Updated via SetActiveChannel.
+	// activeChannelID drives the mention picker. The membership store pins
+	// snapshots for active composers and may be shared by both panes.
 	activeChannelID string
-	// channelMembers maps channelID -> set of user IDs. We keep all
-	// channels we've seen so a rapid A→B→A switch doesn't lose state,
-	// but only the activeChannelID drives the derived picker list.
-	channelMembers map[string]map[string]struct{}
-	// channelMembersOK records whether membership data has been loaded
-	// for a channel. Used to distinguish "no members" (empty set, after
-	// load) from "not loaded yet" (default-everyone-in-channel state).
-	channelMembersOK map[string]bool
+	memberships     *MembershipStore
 
 	// drafts stores inactive conversations' unsent composer state,
 	// keyed by (team, channel, thread). Only inactive slots hold an
@@ -194,11 +187,18 @@ func (m *Model) effectivePlaceholder() string {
 }
 
 func New(channelName string) Model {
+	return NewWithMembership(channelName, &MembershipStore{})
+}
+
+// NewWithMembership constructs a composer that shares membership snapshots
+// with the other composers using the same store.
+func NewWithMembership(channelName string, memberships *MembershipStore) Model {
 	m := Model{
 		input:       newInput(placeholderFor(channelName)),
 		draftInput:  newInput(""),
 		channelName: channelName,
 		drafts:      make(map[draftKey]draft),
+		memberships: memberships,
 		channelPicker: channelpicker.New(
 			channelpicker.WithStyles(channelPickerStyles())),
 		commandPicker: commandpicker.New(nil,
@@ -247,7 +247,7 @@ func newInput(placeholder string) textarea.Model {
 func (m *Model) RefreshStyles() {
 	m.setInputBackground(styles.SurfaceDark)
 	setTextareaColors(&m.draftInput, styles.SurfaceDark, styles.TextMuted)
-	m.draftViews = nil
+	m.ClearDraftViews()
 	m.channelPicker.SetStyles(channelPickerStyles())
 	m.commandPicker.SetStyles(commandPickerStyles())
 	m.dirty()
@@ -348,8 +348,14 @@ func (m *Model) RemoveLastAttachment() (core.PendingAttachment, bool) {
 	if len(m.pending) == 0 {
 		return core.PendingAttachment{}, false
 	}
-	last := m.pending[len(m.pending)-1]
-	m.pending = m.pending[:len(m.pending)-1]
+	i := len(m.pending) - 1
+	last := m.pending[i]
+	m.pending[i] = core.PendingAttachment{}
+	if i == 0 {
+		m.pending = nil
+	} else {
+		m.pending = m.pending[:i]
+	}
 	m.dirty()
 	return last, true
 }
@@ -540,6 +546,8 @@ func textareaWidth(width int) int {
 	return max(width-5, 10)
 }
 
+const draftViewLimit = 20
+
 // draftViewEntry is a DraftView render and what it was drawn from.
 type draftViewEntry struct {
 	text        string
@@ -572,7 +580,10 @@ func (m *Model) DraftView(teamID, channelID, threadTS, channelName string, width
 		placeholder: placeholderFor(channelName),
 		width:       width,
 	}
-	if cached := m.draftViews[key]; cached.view != "" && cached.withoutView() == entry {
+	if m.draftViews == nil {
+		m.draftViews = memcache.New[draftKey, draftViewEntry](draftViewLimit)
+	}
+	if cached, ok := m.draftViews.Get(key); ok && cached.withoutView() == entry {
 		return cached.view
 	}
 
@@ -595,11 +606,16 @@ func (m *Model) DraftView(teamID, channelID, threadTS, channelName string, width
 	}
 
 	entry.view = composeFrame(styles.ComposeBox, width, body, renderChips(d.attachments, true, width))
-	if m.draftViews == nil {
-		m.draftViews = make(map[draftKey]draftViewEntry)
-	}
-	m.draftViews[key] = entry
+	m.draftViews.Set(key, entry, 1)
 	return entry.view
+}
+
+// ClearDraftViews releases split-window render state without touching drafts.
+func (m *Model) ClearDraftViews() {
+	if m.draftViews != nil {
+		m.draftViews = nil
+		m.draftInput.Reset()
+	}
 }
 
 func (e draftViewEntry) withoutView() draftViewEntry {
@@ -1262,10 +1278,8 @@ func (m *Model) SetUserGroups(groups map[string]string) {
 }
 
 // SetActiveChannel tells the compose model which channel context to
-// use when computing InChannel for the mention picker. Called from
-// App on every ChannelSelectedMsg. Idempotent: a no-op if the channel
-// hasn't actually changed (avoids needless picker rebuilds on the
-// hot reselect path).
+// use when computing InChannel for the mention picker. Reselecting the
+// same channel leaves the membership pin and the picker unchanged.
 //
 // This is mention-membership context ONLY; it deliberately does not
 // touch draft storage. Drafts are bound independently via
@@ -1275,6 +1289,10 @@ func (m *Model) SetActiveChannel(channelID string) {
 	if m.activeChannelID == channelID {
 		return
 	}
+	// Promote before demoting: the outgoing snapshot must not evict the
+	// one we're about to use when the inactive cache is full.
+	m.memberships.pin(channelID)
+	m.memberships.unpin(m.activeChannelID)
 	m.activeChannelID = channelID
 	m.rebuildMentionUsers()
 }
@@ -1501,24 +1519,109 @@ func (m *Model) closePickers() {
 	m.commandPicker.Close()
 }
 
-// SetChannelMembership records the member set for a channel and, if
-// that channel is active, rebuilds the picker's user list. Membership
-// for non-active channels is still stored so a rapid A→B→A switch
-// doesn't lose state; only the active channel drives the visible
-// picker view.
-func (m *Model) SetChannelMembership(channelID string, memberIDs []string) {
-	set := make(map[string]struct{}, len(memberIDs))
+const inactiveMembershipLimit = 20
+
+// A nil member set means membership is unknown; a non-nil empty set means
+// the channel has no members. Snapshots are immutable once published.
+type memberSet map[string]struct{}
+
+type pinnedMembership struct {
+	members memberSet
+	refs    int
+}
+
+// MembershipStore shares channel snapshots among composers on the UI goroutine.
+// The zero value is ready to use. Only inactive snapshots count against the LRU.
+type MembershipStore struct {
+	pinned   map[string]pinnedMembership
+	inactive *memcache.Cache[string, memberSet]
+}
+
+func (s *MembershipStore) members(channelID string) memberSet {
+	if p, ok := s.pinned[channelID]; ok {
+		return p.members
+	}
+	if s.inactive != nil {
+		set, _ := s.inactive.Get(channelID)
+		return set
+	}
+	return nil
+}
+
+func (s *MembershipStore) pin(channelID string) {
+	if channelID == "" {
+		return
+	}
+	if p, ok := s.pinned[channelID]; ok {
+		p.refs++
+		s.pinned[channelID] = p
+		return
+	}
+	set := s.members(channelID)
+	if set != nil {
+		s.inactive.Delete(channelID)
+	}
+	if s.pinned == nil {
+		s.pinned = make(map[string]pinnedMembership)
+	}
+	s.pinned[channelID] = pinnedMembership{members: set, refs: 1}
+}
+
+func (s *MembershipStore) unpin(channelID string) {
+	if channelID == "" {
+		return
+	}
+	p := s.pinned[channelID]
+	p.refs--
+	if p.refs > 0 {
+		s.pinned[channelID] = p
+		return
+	}
+	delete(s.pinned, channelID)
+	if p.members != nil {
+		s.remember(channelID, p.members)
+	}
+}
+
+func (s *MembershipStore) remember(channelID string, set memberSet) {
+	if s.inactive == nil {
+		s.inactive = memcache.New[string, memberSet](inactiveMembershipLimit)
+	}
+	s.inactive.Set(channelID, set, 1)
+}
+
+// Set publishes a snapshot built from memberIDs. An empty slice records
+// known-empty membership. Composers using the channel must refresh their picker.
+func (s *MembershipStore) Set(channelID string, memberIDs []string) {
+	set := make(memberSet, len(memberIDs))
 	for _, id := range memberIDs {
 		set[id] = struct{}{}
 	}
-	if m.channelMembers == nil {
-		m.channelMembers = map[string]map[string]struct{}{}
+	if p, ok := s.pinned[channelID]; ok {
+		p.members = set
+		s.pinned[channelID] = p
+	} else {
+		s.remember(channelID, set)
 	}
-	if m.channelMembersOK == nil {
-		m.channelMembersOK = map[string]bool{}
+}
+
+// ClearInactive drops retained snapshots after the composers detach on a
+// workspace switch.
+func (s *MembershipStore) ClearInactive() {
+	if s.inactive != nil {
+		s.inactive.Clear()
 	}
-	m.channelMembers[channelID] = set
-	m.channelMembersOK[channelID] = true
+}
+
+// SetChannelMembership records a snapshot and updates this composer's picker
+// when channelID is active. Recently visited channels retain their snapshots.
+func (m *Model) SetChannelMembership(channelID string, memberIDs []string) {
+	m.memberships.Set(channelID, memberIDs)
+	m.RefreshChannelMembership(channelID)
+}
+
+// RefreshChannelMembership updates the picker after a shared snapshot changes.
+func (m *Model) RefreshChannelMembership(channelID string) {
 	if channelID == m.activeChannelID {
 		m.rebuildMentionUsers()
 	}
@@ -1548,13 +1651,12 @@ func (m *Model) ChannelPicks() []channelpicker.Channel {
 //     entirely (spec's "External user visibility rule" — no
 //     "(ext) (not in channel)" combination).
 func (m *Model) rebuildMentionUsers() {
-	members := m.channelMembers[m.activeChannelID]
-	loaded := m.channelMembersOK[m.activeChannelID]
+	members := m.memberships.members(m.activeChannelID)
 
 	derived := make([]mentionpicker.User, 0, len(m.users))
 	for _, u := range m.users {
 		inCh := true
-		if loaded {
+		if members != nil {
 			_, inCh = members[u.ID]
 		}
 		if u.IsExternal && !inCh {

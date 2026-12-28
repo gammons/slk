@@ -98,7 +98,13 @@ func (s *SixelRenderer) Render(img image.Image, target image.Point) Render {
 	pxW := target.X * cw
 	pxH := target.Y * ch
 	resized := image.NewRGBA(image.Rect(0, 0, pxW, pxH))
-	draw.BiLinear.Scale(resized, resized.Bounds(), img, img.Bounds(), draw.Over, nil)
+	bounds := img.Bounds()
+	if bounds.Size() == resized.Bounds().Size() {
+		// Thresholding below mutates this buffer, not the shared source.
+		draw.Draw(resized, resized.Bounds(), img, bounds.Min, draw.Src)
+	} else {
+		draw.BiLinear.Scale(resized, resized.Bounds(), img, bounds, draw.Over, nil)
+	}
 	// Bilinear scaling blends edge pixels with the empty canvas they
 	// land on, so a transparent image's border arrives half-drawn at a
 	// dark blended color. Threshold the alpha back to fully opaque or
@@ -121,9 +127,8 @@ func (s *SixelRenderer) Render(img image.Image, target image.Point) Render {
 	// selection tint, or the pane background. The raster attributes that
 	// follow (SixelPixelSize reads them) are unaffected.
 	payload := bytes.Replace(sx.Bytes(), []byte("\x1bP0;0;8q"), []byte("\x1bP0;1;8q"), 1)
-	sixelBytes := payload
 	debuglog.ImgRender("sixel.Render: target=(%d,%d) cell=(%d,%d) px=(%d,%d) sixel_bytes=%d",
-		target.X, target.Y, cw, ch, pxW, pxH, len(sixelBytes))
+		target.X, target.Y, cw, ch, pxW, pxH, len(payload))
 
 	hb := HalfBlockRenderer{}.Render(img, target)
 
@@ -132,15 +137,15 @@ func (s *SixelRenderer) Render(img image.Image, target image.Point) Render {
 		lines[i] = strings.Repeat(" ", target.X)
 	}
 
-	bs := sixelBytes
 	return Render{
 		Cells:    target,
 		Lines:    lines,
 		Fallback: hb.Lines,
 		OnFlush: func(w io.Writer) error {
-			_, err := w.Write(bs)
+			_, err := w.Write(payload)
 			return err
 		},
+		payloadBytes: int64(cap(payload)),
 	}
 }
 

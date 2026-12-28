@@ -51,8 +51,7 @@ func (f *galleryFetcher) Prerendered(key string, cell image.Point, proto imgpkg.
 	if proto == imgpkg.ProtoKitty {
 		// Keyed by the file id, the way the fetcher prerenders: two
 		// attachments of one picture are still two images.
-		f.kitty.SetSource(key, f.img)
-		return f.kitty.RenderKey(key, cell), true
+		return f.kitty.RenderKey(key, f.img, cell), true
 	}
 	return imgpkg.RenderImage(proto, f.img, cell), true
 }

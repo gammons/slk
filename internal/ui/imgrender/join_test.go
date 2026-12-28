@@ -54,10 +54,8 @@ func TestJoinImageLines_KittyPlaceholdersStayDistinct(t *testing.T) {
 	kr := imgpkg.NewKittyRenderer(imgpkg.NewRegistry())
 	a := solid(8, 8)
 	b := solid(8, 4)
-	kr.SetSource("a", a)
-	kr.SetSource("b", b)
-	ra := kr.RenderKey("a", image.Pt(3, 2))
-	rb := kr.RenderKey("b", image.Pt(4, 2))
+	ra := kr.RenderKey("a", a, image.Pt(3, 2))
+	rb := kr.RenderKey("b", b, image.Pt(4, 2))
 	lines := joinImageLines([]imagePlacement{
 		{Index: 0, Col: 0, Row: 0, Cols: 3, Rows: 2},
 		{Index: 1, Col: 4, Row: 0, Cols: 4, Rows: 2},

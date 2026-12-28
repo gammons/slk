@@ -3,8 +3,10 @@ package imgrender
 import (
 	"context"
 	"image"
+	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -28,9 +30,7 @@ func (emptyFetcher) ConfigurePrerender(imgpkg.Protocol)            {}
 func (emptyFetcher) ConfigurePrerenderKitty(*imgpkg.KittyRenderer) {}
 func (emptyFetcher) InvalidatePrerender()                          {}
 
-// A file image the policy holds back draws one "not loaded" line and
-// starts no fetch; with image_loading = "off" it is the plain [Image]
-// line; a trusted one starts its fetch as before.
+// Only an allowed image starts loading, and only in a visible frame.
 func TestRenderBlockFollowsLoadPolicy(t *testing.T) {
 	styles.Apply("dark", config.Theme{})
 	t.Cleanup(func() { styles.Apply("dark", config.Theme{}) })
@@ -40,28 +40,51 @@ func TestRenderBlockFollowsLoadPolicy(t *testing.T) {
 		URL:    "https://myteam.slack.com/files/U1/F1/cat.png",
 		Thumbs: []ThumbSpec{{URL: "https://files.slack.com/files-tmb/T1-F1-x/cat_360.png", W: 360, H: 240}},
 	}
-	render := func(mode imgpkg.LoadMode) (string, bool) {
-		r := NewRenderer()
-		r.SetContext(ImageContext{
-			Protocol: imgpkg.ProtoHalfBlock, Fetcher: emptyFetcher{}, CellPixels: image.Pt(10, 20), MaxRows: 10,
-			Policy: imgpkg.NewLoadPolicy(mode, nil),
+	for _, tt := range []struct {
+		mode    imgpkg.LoadMode
+		text    string
+		fetches int
+	}{
+		{imgpkg.LoadConfirm, "[Image not loaded · I to load] cat.png", 0},
+		{imgpkg.LoadOff, "[Image] cat.png", 0},
+		{imgpkg.LoadTrusted, "Loading cat.png", 1},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			requests := make(chan imgpkg.FetchRequest, 2)
+			f := &attachmentTestFetcher{
+				fetch: func(req imgpkg.FetchRequest) (imgpkg.FetchResult, error) {
+					requests <- req
+					return imgpkg.FetchResult{}, imgpkg.ErrNotAllowed
+				},
+			}
+			r := NewRenderer()
+			r.SetContext(ImageContext{
+				Protocol: imgpkg.ProtoHalfBlock, Fetcher: f, CellPixels: image.Pt(10, 20), MaxRows: 10,
+				Policy: imgpkg.NewLoadPolicy(tt.mode, nil),
+			})
+			res := r.RenderBlock(block, "C1", "1.0", 80, 0, 0, 0)
+			synctest.Wait()
+			if len(requests) != 0 {
+				t.Fatalf("mode %v fetched before the visible flush", tt.mode)
+			}
+			if got := ansi.Strip(strings.Join(res.Lines, "\n")); !strings.Contains(got, tt.text) {
+				t.Fatalf("mode %v: lines=%q, want %q", tt.mode, got, tt.text)
+			}
+			for _, flush := range res.Flushes {
+				if err := flush(io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			}
+			synctest.Wait()
+			if got := len(requests); got != tt.fetches {
+				t.Fatalf("mode %v: %d fetches after the visible flush, want %d", tt.mode, got, tt.fetches)
+			}
+			if tt.fetches != 0 {
+				if req := <-requests; !req.Gated || req.Key != "F1-360" {
+					t.Fatalf("visible load did not use the gated thumbnail: %+v", req)
+				}
+			}
 		})
-		res := r.RenderBlock(block, "C1", "1.0", 80, 0, 0, 0)
-		// The renderer marks a fetch in flight before spawning it.
-		return ansi.Strip(strings.Join(res.Lines, "\n")), r.ClearFetching("F1-360")
-	}
-
-	got, inFlight := render(imgpkg.LoadConfirm)
-	if inFlight || !strings.Contains(got, "[Image not loaded · I to load] cat.png") {
-		t.Errorf("confirm: inFlight=%v lines=%q", inFlight, got)
-	}
-	got, inFlight = render(imgpkg.LoadOff)
-	if inFlight || !strings.HasPrefix(got, "[Image] cat.png") {
-		t.Errorf("off: inFlight=%v lines=%q", inFlight, got)
-	}
-	_, inFlight = render(imgpkg.LoadTrusted)
-	if !inFlight {
-		t.Errorf("trusted: Slack thumbnail fetch not started")
 	}
 }
 

@@ -390,6 +390,7 @@ func (p *presenceController) pushDMStatus(a *App, userID string, now time.Time) 
 // finder that is not in the active sidebar falls back to its finder
 // row.
 func (p *presenceController) setChannelHeader(a *App, mp *messages.Model, name, channelID string) {
+	mp.SetChannelID(channelID)
 	if item, ok := a.sidebar.Item(channelID); ok {
 		if item.DMUserID != "" {
 			now := time.Now()

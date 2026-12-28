@@ -23,13 +23,18 @@ func Visible(hide func(MessageItem) bool, msgs []MessageItem) (out []MessageItem
 	if first < 0 {
 		return msgs, "", ""
 	}
-	out = make([]MessageItem, first, len(msgs)-1)
-	copy(out, msgs[:first])
+	if first > 0 {
+		out = make([]MessageItem, first, len(msgs)-1)
+		copy(out, msgs[:first])
+	}
 	oldest, newest = msgs[first].TS, msgs[first].TS
 	for _, msg := range msgs[first+1:] {
 		if hide(msg) {
 			oldest, newest = min(oldest, msg.TS), max(newest, msg.TS)
 			continue
+		}
+		if out == nil {
+			out = make([]MessageItem, 0, len(msgs)-1)
 		}
 		out = append(out, msg)
 	}

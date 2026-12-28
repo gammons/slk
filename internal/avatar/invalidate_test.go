@@ -9,8 +9,9 @@ import (
 // how a cell-size change re-points the renders that were encoded at the
 // old pixel size.
 func TestInvalidate_ClearsRendersAndReleasesInflight(t *testing.T) {
-	c, url, done := testCache(t)
-	defer done()
+	srv := refreshServer(t)
+	url := srv.URL + "/old.png"
+	c := newCacheForTest(refreshFetcher(t), nil, false, 0, 1)
 	c.SetSixel(true)
 	c.PreloadSync("U1", url)
 
@@ -21,12 +22,7 @@ func TestInvalidate_ClearsRendersAndReleasesInflight(t *testing.T) {
 		t.Fatal("expected a half-block render before Invalidate")
 	}
 
-	// Seed an inflight entry the way a running Preload holds it (a
-	// PreloadSync bypasses the set, so this is the only way to observe
-	// its release deterministically): if Invalidate stopped clearing
-	// it, the lazy Preload path would stay deduped out and the avatar
-	// would never re-encode.
-	c.inflight.Store("U2", struct{}{})
+	c.Preload("U2", url) // holds its inflight slot while the worker is paused
 
 	c.Invalidate()
 
@@ -36,33 +32,45 @@ func TestInvalidate_ClearsRendersAndReleasesInflight(t *testing.T) {
 	if got := c.Get("U1"); got != "" {
 		t.Errorf("Get(U1) = %q after Invalidate, want empty", got)
 	}
-	if _, ok := c.inflight.Load("U2"); ok {
-		t.Error("inflight kept an entry across Invalidate; the lazy Preload path would stay deduped out")
+	runQueuedAvatar(t, c) // job was queued before Invalidate and must do no work
+	if got := c.Get("U2"); got != "" {
+		t.Errorf("pending job restored a render after Invalidate: %q", got)
+	}
+	c.Preload("U2", url)
+	runQueuedAvatar(t, c)
+	if got := c.Get("U2"); got == "" {
+		t.Error("avatar did not reload after Invalidate")
 	}
 }
 
 // A preload that started before an Invalidate drops its result instead
 // of re-storing a render that was encoded at the old pixel size.
 func TestPreloadInner_DropsResultAfterInvalidate(t *testing.T) {
-	c, url, done := testCache(t)
-	defer done()
+	srv := refreshServer(t)
+	url := srv.URL + "/old.png"
+	c := newCacheForTest(refreshFetcher(t), nil, false, 0, 2)
 	c.SetSixel(true)
 
 	started := make(chan struct{})
 	release := make(chan struct{})
 	workerDone := make(chan struct{})
 	c.sizeURL = func(u string) string {
-		close(started)
-		<-release
+		select {
+		case <-started:
+		default:
+			close(started)
+			<-release
+		}
 		return u
 	}
 
 	go func() {
 		defer close(workerDone)
-		c.preloadInner("U1", url)
+		c.PreloadSync("U1", url)
 	}()
 	<-started
 	c.Invalidate()
+	c.Preload("U1", url) // replacement generation, queued behind the paused pool
 	close(release)
 	<-workerDone
 
@@ -71,6 +79,11 @@ func TestPreloadInner_DropsResultAfterInvalidate(t *testing.T) {
 	}
 	if _, _, ok := c.GetSixel("U1"); ok {
 		t.Error("GetSixel answered for the mid-flight preload")
+	}
+	c.Preload("U1", url) // the stale job must not have released the replacement's slot
+	runQueuedAvatar(t, c)
+	if _, _, ok := c.GetSixel("U1"); !ok {
+		t.Error("replacement generation did not render the avatar")
 	}
 }
 
@@ -92,7 +105,7 @@ func TestPreloadInner_StoresWithoutInvalidate(t *testing.T) {
 
 	go func() {
 		defer close(workerDone)
-		c.preloadInner("U1", url)
+		c.PreloadSync("U1", url)
 	}()
 	<-started
 	close(release)

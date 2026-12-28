@@ -1,10 +1,15 @@
 package imgrender
 
 import (
+	"context"
 	"image"
+	"io"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -105,51 +110,251 @@ func TestBuildPlaceholder_TruncatesLongLabel(t *testing.T) {
 	}
 }
 
-// TestRenderer_NewRendererInitialState confirms a fresh Renderer has
-// empty fetching/failed sets and a zero-valued context.
-func TestRenderer_NewRendererInitialState(t *testing.T) {
-	r := NewRenderer()
-	if r == nil {
-		t.Fatal("NewRenderer returned nil")
+type attachmentTestFetcher struct {
+	emptyFetcher
+	fetch     func(imgpkg.FetchRequest) (imgpkg.FetchResult, error)
+	prerender func(string, image.Point, imgpkg.Protocol) (imgpkg.Render, bool)
+}
+
+func (f *attachmentTestFetcher) Fetch(_ context.Context, req imgpkg.FetchRequest) (imgpkg.FetchResult, error) {
+	return f.fetch(req)
+}
+
+func (f *attachmentTestFetcher) Prerendered(key string, target image.Point, proto imgpkg.Protocol) (imgpkg.Render, bool) {
+	if f.prerender == nil {
+		return imgpkg.Render{}, false
 	}
-	if got := r.Context().Protocol; got != 0 {
-		t.Fatalf("expected zero-valued Protocol, got %v", got)
-	}
-	if r.ClearFetching("anything") {
-		t.Fatal("ClearFetching on empty set should return false")
+	return f.prerender(key, target, proto)
+}
+
+var squareAttachment = Block{
+	Kind: "image", FileID: "F1", Name: "cat.png",
+	Thumbs: []ThumbSpec{{URL: "https://files.slack.com/cat.png", W: 400, H: 400}},
+}
+
+func attachmentContext(f *attachmentTestFetcher) ImageContext {
+	return ImageContext{Fetcher: f, Protocol: imgpkg.ProtoHalfBlock, CellPixels: image.Pt(10, 20), MaxRows: 4}
+}
+
+func flushAttachment(t *testing.T, flushes []func(io.Writer) error) {
+	t.Helper()
+	for _, flush := range flushes {
+		if err := flush(io.Discard); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-// TestRenderer_MarkFailed_TracksKey confirms that MarkFailed adds the
-// key to the failed set and returns whether the in-flight bit was
-// previously set.
-func TestRenderer_MarkFailed_TracksKey(t *testing.T) {
-	r := NewRenderer()
+func TestColdAttachmentLoadNotifiesEachVisibleMessageAtEachSize(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		requests := make(chan imgpkg.FetchRequest, 8)
+		ready := make(chan ImageReadyMsg, 8)
+		release := make(chan struct{})
+		defer close(release)
+		var rendered sync.Map
+		f := &attachmentTestFetcher{
+			fetch: func(req imgpkg.FetchRequest) (imgpkg.FetchResult, error) {
+				requests <- req
+				<-release
+				rendered.Store(req.CellTarget, imgpkg.Render{Lines: make([]string, req.CellTarget.Y)})
+				return imgpkg.FetchResult{}, nil
+			},
+			prerender: func(_ string, target image.Point, _ imgpkg.Protocol) (imgpkg.Render, bool) {
+				v, ok := rendered.Load(target)
+				if !ok {
+					return imgpkg.Render{}, false
+				}
+				return v.(imgpkg.Render), true
+			},
+		}
+		ctx := attachmentContext(f)
+		ctx.SendMsg = func(msg tea.Msg) { ready <- msg.(ImageReadyMsg) }
+		r := NewRenderer()
+		r.SetContext(ctx)
+		a := r.RenderBlock(squareAttachment, "C1", "1.0", 8, 2, 0, 3)
+		b := r.RenderImageRun([]Block{squareAttachment, squareAttachment}, "C1", "2.0", 17, 0)
+		c := r.RenderBlock(squareAttachment, "C1", "1.0", 4, 2, 0, 3)
+		synctest.Wait()
+		if len(requests) != 0 {
+			t.Fatal("offscreen entries started attachment loads")
+		}
+		if a.Height != 4 || a.Hit.RowEndInEntry != 6 || a.Hit.ColEnd != 11 ||
+			b.Height != 4 || len(b.Hits) != 2 || b.Hits[1].ColStart != 9 || b.Hits[1].ColEnd != 17 ||
+			c.Height != 2 || c.Hit.RowEndInEntry != 4 || c.Hit.ColEnd != 7 {
+			t.Fatalf("cold attachments did not reserve their exact footprints: %+v %+v %+v", a.Hit, b.Hits, c.Hit)
+		}
+		for range 2 {
+			flushAttachment(t, a.Flushes)
+			flushAttachment(t, b.Flushes)
+			flushAttachment(t, c.Flushes)
+		}
+		synctest.Wait()
+		if len(requests) != 2 {
+			t.Fatalf("got %d fetches; want one per size across duplicate entries", len(requests))
+		}
+		targets := map[image.Point]bool{}
+		for range 2 {
+			req := <-requests
+			targets[req.Target] = true
+		}
+		if !targets[image.Pt(80, 80)] || !targets[image.Pt(40, 40)] {
+			t.Fatalf("wrong pixel targets: %v", targets)
+		}
 
-	// Not previously fetching: returns false but still records failure.
-	if r.MarkFailed("F1-720") {
-		t.Fatal("MarkFailed for an untracked key should return false")
-	}
-	// Calling again still returns false (it was never in fetching).
-	if r.MarkFailed("F1-720") {
-		t.Fatal("MarkFailed second time should still return false")
-	}
+		// Completing the two loads must notify both TSes, including the
+		// second TS that joined an already-pending load.
+		release <- struct{}{}
+		release <- struct{}{}
+		synctest.Wait()
+		if len(ready) != 3 {
+			t.Fatalf("got %d ready messages, want one per distinct size/TS", len(ready))
+		}
+		seen := map[string]int{}
+		for range 3 {
+			msg := <-ready
+			if msg.Key != "F1-400" || msg.Channel != "C1" {
+				t.Fatalf("wrong ready route: %+v", msg)
+			}
+			seen[msg.TS]++
+		}
+		if seen["1.0"] != 2 || seen["2.0"] != 1 {
+			t.Fatalf("wrong completion fan-out: %v", seen)
+		}
+	})
 }
 
-// TestRenderer_ResetFailed_ClearsBothSets confirms ResetFailed wipes
-// the failure and in-flight sets.
-func TestRenderer_ResetFailed_ClearsBothSets(t *testing.T) {
-	r := NewRenderer()
-	r.MarkFailed("F1")
-	r.MarkFailed("F2")
-	r.ResetFailed()
+func TestVisibleFlushUsesPrerenderThatArrivedWhileHidden(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ready := make(chan tea.Msg)
+		available := false
+		f := &attachmentTestFetcher{
+			fetch: func(req imgpkg.FetchRequest) (imgpkg.FetchResult, error) {
+				t.Errorf("already prerendered thumbnail was fetched: %+v", req)
+				return imgpkg.FetchResult{}, imgpkg.ErrNotAllowed
+			},
+			prerender: func(_ string, _ image.Point, _ imgpkg.Protocol) (imgpkg.Render, bool) {
+				return imgpkg.Render{Lines: []string{"prepared"}}, available
+			},
+		}
+		ctx := attachmentContext(f)
+		ctx.SendMsg = func(msg tea.Msg) { ready <- msg }
+		r := NewRenderer()
+		r.SetContext(ctx)
+		cold := r.RenderBlock(squareAttachment, "C1", "1.0", 8, 0, 0, 0)
+		later := r.RenderBlock(squareAttachment, "C1", "2.0", 8, 0, 0, 0)
+		available = true
+		takeReady := func(ts string) ImageReadyMsg {
+			t.Helper()
+			synctest.Wait()
+			select {
+			case msg := <-ready:
+				m := msg.(ImageReadyMsg)
+				if m.TS != ts || !m.Current() {
+					t.Fatalf("wrong message completed: %+v", m)
+				}
+				return m
+			default:
+				t.Fatalf("visible warm entry %s did not get a ready message", ts)
+				return ImageReadyMsg{}
+			}
+		}
+		flushAttachment(t, cold.Flushes)
+		takeReady("1.0")
+		flushAttachment(t, later.Flushes)
+		msg := takeReady("2.0")
+		rendered := r.RenderBlock(squareAttachment, "C1", "1.0", 8, 0, 0, 0)
+		if len(rendered.Lines) != 1 || rendered.Lines[0] != "prepared" {
+			t.Fatalf("prerender without a decoded memo was not used: %q", rendered.Lines)
+		}
+		r.ResetFailed()
+		if msg.Current() {
+			t.Fatal("queued ready message survived navigation out of its scope")
+		}
+	})
+}
 
-	// After reset, MarkFailed should still return false (wasn't tracked
-	// in the now-cleared sets) — there's no public way to inspect
-	// failed[], but a follow-up RenderBlock would re-spawn the fetch.
-	// The behavioral assertion is implicit; this test just confirms
-	// ResetFailed runs without panic and the sets are empty.
-	_ = r
+func TestVisibleFlushSkipsStaleAndFailedRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		requests := make(chan imgpkg.FetchRequest, 8)
+		release := make(chan struct{})
+		defer close(release)
+		f := &attachmentTestFetcher{
+			fetch: func(req imgpkg.FetchRequest) (imgpkg.FetchResult, error) {
+				requests <- req
+				<-release
+				return imgpkg.FetchResult{}, imgpkg.ErrNotAllowed
+			},
+		}
+		r := NewRenderer()
+		ctx := attachmentContext(f)
+		r.SetContext(ctx)
+		render := func(width int) BlockResult {
+			return r.RenderBlock(squareAttachment, "C1", "1.0", width, 0, 0, 0)
+		}
+		old := render(8)
+		flushAttachment(t, render(8).Flushes)
+		synctest.Wait()
+		r.SetContext(ctx)
+		release <- struct{}{}
+		synctest.Wait()
+		flushAttachment(t, old.Flushes)
+		synctest.Wait()
+		if len(requests) != 1 {
+			t.Fatalf("stale flush started a load; got %d fetches, want 1", len(requests))
+		}
+		flushAttachment(t, render(8).Flushes)
+		synctest.Wait()
+		if len(requests) != 2 {
+			t.Fatalf("stale failure blocked the current scope; got %d fetches, want 2", len(requests))
+		}
+		release <- struct{}{}
+		synctest.Wait()
+		flushAttachment(t, render(8).Flushes)
+		flushAttachment(t, render(4).Flushes)
+		synctest.Wait()
+		if len(requests) != 3 {
+			t.Fatalf("failure must suppress only the same size; got %d fetches, want 3", len(requests))
+		}
+		r.ResetFailed()
+		flushAttachment(t, render(8).Flushes)
+		synctest.Wait()
+		if len(requests) != 4 {
+			t.Fatalf("navigation must permit retry; got %d fetches, want 4", len(requests))
+		}
+	})
+}
+
+func TestVisibleFlushDoesNotLoopWhenResultIsEvictedBeforeRebuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		requests := make(chan imgpkg.FetchRequest, 4)
+		ready := make(chan tea.Msg, 4)
+		available := false
+		f := &attachmentTestFetcher{
+			fetch: func(req imgpkg.FetchRequest) (imgpkg.FetchResult, error) {
+				requests <- req
+				available = true
+				return imgpkg.FetchResult{}, nil
+			},
+			prerender: func(_ string, _ image.Point, _ imgpkg.Protocol) (imgpkg.Render, bool) {
+				return imgpkg.Render{Lines: []string{"prepared"}}, available
+			},
+		}
+		r := NewRenderer()
+		ctx := attachmentContext(f)
+		ctx.SendMsg = func(msg tea.Msg) { ready <- msg }
+		r.SetContext(ctx)
+		flushAttachment(t, r.RenderBlock(squareAttachment, "C1", "1.0", 8, 0, 0, 0).Flushes)
+		synctest.Wait()
+		if len(ready) != 1 {
+			t.Fatalf("got %d ready messages, want 1", len(ready))
+		}
+		available = false
+		flushAttachment(t, r.RenderBlock(squareAttachment, "C1", "1.0", 8, 0, 0, 0).Flushes)
+		synctest.Wait()
+		if len(requests) != 1 {
+			t.Fatalf("ready-triggered rebuild retried an evicted result; got %d fetches, want 1", len(requests))
+		}
+	})
 }
 
 // TestRenderBlock_NonImage_FallsBackToLegacyLine confirms that a

@@ -30,6 +30,7 @@ const stripeCol = 2
 // RenderLegacy renders a slice of legacy attachments, each as its
 // own colored card. Attachments are joined with a single blank line
 // between them.
+// A timeline host must flush visible results to start their cold fetches.
 //
 // Perf: when ctx.Perf is non-nil, per-sub-lane wall-clock is
 // accumulated for the caller (see LegacyPerf in types.go). The

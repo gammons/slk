@@ -117,8 +117,8 @@ func TestGetSmall_RenderedOnFirstUse(t *testing.T) {
 		t.Fatalf("GetSmall before the avatar loaded = %q, want empty", got)
 	}
 	c.PreloadSync("U1", srv.URL)
-	if len(c.small) != 0 {
-		t.Fatal("preload built the small avatar")
+	if got := strings.Count(sideCh.String(), "U=1"); got != 1 {
+		t.Fatalf("preload made %d kitty uploads, want only the full avatar", got)
 	}
 	afterPreload := sideCh.Len()
 	small := c.GetSmall("U1")
@@ -128,5 +128,46 @@ func TestGetSmall_RenderedOnFirstUse(t *testing.T) {
 	afterFirst := sideCh.Len()
 	if again := c.GetSmall("U1"); again != small || sideCh.Len() != afterFirst {
 		t.Errorf("second GetSmall re-rendered or re-uploaded")
+	}
+}
+
+func TestGetSmall_UsesFetchedVariantAfterRedirect(t *testing.T) {
+	t.Setenv("TMUX", "")
+	var png bytes.Buffer
+	if err := imgpng.Encode(&png, image.NewRGBA(image.Rect(0, 0, 16, 16))); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/avatar_72.png", "/avatar_original.png"} {
+		t.Run(path, func(t *testing.T) {
+			requests := &pathLog{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.add(r.URL.Path)
+				switch r.URL.Path {
+				case path:
+					http.Redirect(w, r, "/actual.png", http.StatusFound)
+				case "/actual.png":
+					w.Header().Set("Content-Type", "image/png")
+					_, _ = w.Write(png.Bytes())
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			var sideCh bytes.Buffer
+			saved := imgpkg.KittyOutput
+			defer func() { imgpkg.KittyOutput = saved }()
+			imgpkg.KittyOutput = &sideCh
+			c := newCacheForTest(refreshFetcher(t), imgpkg.NewKittyRenderer(imgpkg.NewRegistry()), true, 0, 1)
+			c.sizeURL = testSizeURL
+			c.PreloadSync("U1", srv.URL+"/avatar_original.png")
+			before := len(requests.get())
+			if got := c.GetSmall("U1"); !strings.ContainsRune(got, '\U0010EEEE') {
+				t.Fatalf("GetSmall did not use the fetched variant %s: %q", path, got)
+			}
+			if got := len(requests.get()); got != before {
+				t.Fatalf("GetSmall made %d extra HTTP requests", got-before)
+			}
+		})
 	}
 }

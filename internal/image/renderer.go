@@ -6,9 +6,12 @@ package image
 
 import (
 	"image"
+	"image/color"
 	"io"
+	"math"
 	"os"
 	"sync"
+	"unsafe"
 )
 
 // Protocol enumerates the rendering protocols this package can emit.
@@ -66,6 +69,80 @@ type Render struct {
 	// ID is a protocol-specific image ID. Zero when the protocol has no
 	// notion of a stable image identifier.
 	ID uint32
+
+	// payloadBytes counts the protocol bytes retained by OnFlush.
+	payloadBytes int64
+}
+
+// imageBytes estimates a decoded image's retained memory. Use the backing
+// slice capacities rather than its visible bounds for standard pixel formats.
+func imageBytes(img image.Image) int64 {
+	const overhead = 160 // Image header and a small allowance for bookkeeping.
+	switch img := img.(type) {
+	case nil:
+		return 0
+	case *image.Uniform:
+		return overhead
+	case *image.RGBA:
+		return overhead + int64(cap(img.Pix))
+	case *image.NRGBA:
+		return overhead + int64(cap(img.Pix))
+	case *image.RGBA64:
+		return overhead + int64(cap(img.Pix))
+	case *image.NRGBA64:
+		return overhead + int64(cap(img.Pix))
+	case *image.CMYK:
+		return overhead + int64(cap(img.Pix))
+	case *image.Gray:
+		return overhead + int64(cap(img.Pix))
+	case *image.Gray16:
+		return overhead + int64(cap(img.Pix))
+	case *image.Alpha:
+		return overhead + int64(cap(img.Pix))
+	case *image.Alpha16:
+		return overhead + int64(cap(img.Pix))
+	case *image.Paletted:
+		// In addition to the interface slots, allow for a boxed 64-bit color per slot.
+		const colorBytes = int64(unsafe.Sizeof(color.Color(nil))) + 8
+		return overhead + int64(cap(img.Pix)) + int64(cap(img.Palette))*colorBytes
+	case *image.YCbCr:
+		return overhead + int64(cap(img.Y)) + int64(cap(img.Cb)) + int64(cap(img.Cr))
+	case *image.NYCbCrA:
+		return overhead + int64(cap(img.Y)) + int64(cap(img.Cb)) + int64(cap(img.Cr)) + int64(cap(img.A))
+	default:
+		// Unknown layouts get an RGBA64-sized estimate. Saturate rather than
+		// wrapping if a synthetic image reports extremely large bounds.
+		b := img.Bounds()
+		if b.Empty() {
+			return overhead
+		}
+		w, h := uint64(b.Max.X)-uint64(b.Min.X), uint64(b.Max.Y)-uint64(b.Min.Y)
+		if h > (math.MaxInt64-overhead)/8/w {
+			return math.MaxInt64
+		}
+		return overhead + 8*int64(w*h)
+	}
+}
+
+// renderBytes estimates memory retained by a render and its flush callback.
+func renderBytes(r Render) int64 {
+	lines, fallback := r.Lines, r.Fallback
+	// Kitty and half-block reuse the same row backing for both views.
+	if unsafe.SliceData(lines) == unsafe.SliceData(fallback) {
+		if cap(fallback) > cap(lines) {
+			lines = fallback
+		}
+		fallback = nil
+	}
+	return int64(unsafe.Sizeof(r)) + renderLineBytes(lines) + renderLineBytes(fallback) + r.payloadBytes
+}
+
+func renderLineBytes(lines []string) int64 {
+	cost := int64(cap(lines)) * int64(unsafe.Sizeof(""))
+	for _, line := range lines[:cap(lines)] {
+		cost += int64(len(line))
+	}
+	return cost
 }
 
 // Renderer encodes an in-memory image into a Render at a target cell footprint.
@@ -89,8 +166,7 @@ func RenderImage(proto Protocol, img image.Image, target image.Point) Render {
 	return Render{}
 }
 
-// Singleton renderers — concrete instances appear in kitty.go / sixel.go.
-// Until those exist, fall back to half-block so this file builds in isolation.
+// Package-level renderers share the kitty registry across callers.
 var (
 	registry                       = NewRegistry()
 	kittyRendererInstance          = NewKittyRenderer(registry)
@@ -98,8 +174,8 @@ var (
 	sixelRenderer         Renderer = NewSixelRenderer()
 )
 
-// KittyRendererInstance returns the package-level KittyRenderer so callers
-// (e.g. the messages-pane integration) can SetSource on stable keys.
+// KittyRendererInstance returns the shared renderer for callers that use
+// RenderKey with stable image keys.
 func KittyRendererInstance() *KittyRenderer {
 	return kittyRendererInstance
 }

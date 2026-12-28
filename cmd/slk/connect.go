@@ -193,7 +193,7 @@ func connectWorkspace(ctx context.Context, token slackclient.Token, db *cache.DB
 		db,
 		func(channelID string, memberIDs []string) {
 			if p != nil {
-				p.Send(ui.ChannelMembershipMsg{ChannelID: channelID, MemberIDs: memberIDs})
+				p.Send(ui.ChannelMembershipMsg{TeamID: wctx.TeamID, ChannelID: channelID, MemberIDs: memberIDs})
 			}
 		},
 		wctx.UserResolver,
