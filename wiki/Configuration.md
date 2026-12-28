@@ -41,6 +41,10 @@ transparent_background = false  # true: panes, sidebar, rail, status bar and the
                                 # whose text reads on your terminal's background
                                 # (a light theme on a dark terminal won't).
 timestamp_format = "3:04 PM"
+dynamic_title = false     # true: show the conversation name in the terminal title
+                          # (for example "#engineering · AC (3) +1"). Names of
+                          # private channels and DMs can appear in tab previews.
+                          # Does not rename Rex panes or tabs.
 show_avatars = true      # false hides the avatars beside messages
 thread_avatars = true    # false hides them in the thread pane (needs show_avatars)
 show_workspace_rail = true  # false starts with the workspace rail hidden (Ctrl+g

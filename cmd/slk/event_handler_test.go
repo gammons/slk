@@ -1179,6 +1179,29 @@ func TestOnEphemeralMessage_DisplaysButTouchesNoDurableState(t *testing.T) {
 	}
 }
 
+func TestOnUserTyping_PreservesScope(t *testing.T) {
+	var sent []tea.Msg
+	h := &rtmEventHandler{
+		program:     sendFunc(func(msg tea.Msg) { sent = append(sent, msg) }),
+		workspaceID: "T1",
+	}
+	h.OnUserTyping("C1", "U1", "1791541429.559220")
+	h.OnUserTyping("C1", "U1", "")
+
+	want := []ui.UserTypingMsg{
+		{ChannelID: "C1", UserID: "U1", WorkspaceID: "T1", ThreadTS: "1791541429.559220"},
+		{ChannelID: "C1", UserID: "U1", WorkspaceID: "T1"},
+	}
+	if len(sent) != len(want) {
+		t.Fatalf("sent %d messages, want %d: %+v", len(sent), len(want), sent)
+	}
+	for i := range want {
+		if got, ok := sent[i].(ui.UserTypingMsg); !ok || got != want[i] {
+			t.Errorf("sent[%d] = %#v, want %#v", i, sent[i], want[i])
+		}
+	}
+}
+
 // A bot's working indicator reaches the UI tagged with the workspace
 // it came from, the empty status that clears it included.
 func TestOnAssistantStatus_SendsBotStatus(t *testing.T) {

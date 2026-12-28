@@ -42,7 +42,11 @@ func typing(userID, ch string) Act {
 		if team == "" {
 			return missing("channel", c)
 		}
-		return []tea.Msg{ui.UserTypingMsg{ChannelID: c, UserID: userID, WorkspaceID: team}}
+		threadTS := ""
+		if c == s.event.ChannelID {
+			threadTS = s.event.ThreadTS
+		}
+		return []tea.Msg{ui.UserTypingMsg{ChannelID: c, ThreadTS: threadTS, UserID: userID, WorkspaceID: team}}
 	}
 }
 

@@ -807,7 +807,7 @@ func (h *rtmEventHandler) OnReactionRemoved(channelID, ts, userID, emojiName str
 	})
 }
 
-func (h *rtmEventHandler) OnUserTyping(channelID, userID string) {
+func (h *rtmEventHandler) OnUserTyping(channelID, userID, threadTS string) {
 	if h.program == nil {
 		return
 	}
@@ -815,6 +815,7 @@ func (h *rtmEventHandler) OnUserTyping(channelID, userID string) {
 		ChannelID:   channelID,
 		UserID:      userID,
 		WorkspaceID: h.workspaceID,
+		ThreadTS:    threadTS,
 	})
 }
 

@@ -1860,7 +1860,8 @@ func run() error {
 	// every protocol — flows through the frame-correlated writer: it is
 	// a serialized pass-through for non-sixel frames (no marker present)
 	// and the sixel paint site for marked frames.
-	p = tea.NewProgram(app, tea.WithOutput(terminalOutput))
+	model := withChatStatus(app, terminalOutput, terminalChatStatusOSC())
+	p = tea.NewProgram(model, tea.WithOutput(terminalOutput))
 
 	// `slk --open <permalink>` from another terminal lands here.
 	if ctl, err := startControlSocket(controlSocketPath(), p.Send); err != nil {
@@ -2224,7 +2225,7 @@ func run() error {
 		}
 	}).Run(wakeCtx)
 
-	_, err = p.Run()
+	err = runChatProgram(p, model)
 	shutdown(app, router)
 
 	return err

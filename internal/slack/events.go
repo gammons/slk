@@ -63,7 +63,7 @@ type EventHandler interface {
 	OnReactionAdded(channelID, ts, userID, emoji string)
 	OnReactionRemoved(channelID, ts, userID, emoji string)
 	OnPresenceChange(userID, presence string)
-	OnUserTyping(channelID, userID string)
+	OnUserTyping(channelID, userID, threadTS string)
 	// OnAssistantStatus is delivered for ai_assistant_status: an app
 	// set or cleared its "working" indicator on a thread.
 	OnAssistantStatus(s AssistantStatus)
@@ -353,9 +353,10 @@ type wsPresenceEvent struct {
 
 // wsTypingEvent represents a user_typing event.
 type wsTypingEvent struct {
-	Type    string `json:"type"`
-	Channel string `json:"channel"`
-	User    string `json:"user"`
+	Type     string `json:"type"`
+	Channel  string `json:"channel"`
+	User     string `json:"user"`
+	ThreadTS string `json:"thread_ts"`
 }
 
 // wsAssistantStatusEvent represents an ai_assistant_status event. Its
@@ -846,7 +847,7 @@ func dispatchWebSocketEvent(data []byte, handler EventHandler) {
 			return
 		}
 		debuglog.WS("user_typing: channel=%s user=%s", evt.Channel, evt.User)
-		handler.OnUserTyping(evt.Channel, evt.User)
+		handler.OnUserTyping(evt.Channel, evt.User, evt.ThreadTS)
 
 	case "ai_assistant_status":
 		var evt wsAssistantStatusEvent
