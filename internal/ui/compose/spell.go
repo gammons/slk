@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -144,12 +145,22 @@ func wordCells(text string, width int, ws []words.Word) []cellSpan {
 		at := lineStart // byte offset of the wrapped row
 		lineEnd := lineStart + len(line)
 		for _, r := range wrapRunes([]rune(line), width) {
-			end := min(at+len(string(r)), lineEnd)
+			// A row holds the line's characters one for one, but draws
+			// any space as an ASCII one, so its own bytes and columns
+			// are not the text's. The last row has a space of its own.
+			end := at
+			for range r {
+				if end < lineEnd {
+					_, n := utf8.DecodeRuneInString(text[end:lineEnd])
+					end += n
+				}
+			}
 			// A word can go on in the next row, so stay on it until a
 			// row holds its end.
 			for next < len(ws) && ws[next].Start < end {
 				from, to := max(ws[next].Start, at), min(ws[next].End, end)
-				start := ansi.StringWidth(text[at:from])
+				before := utf8.RuneCountInString(text[at:from])
+				start := ansi.StringWidth(string(r[:before]))
 				part := text[from:to]
 				out = append(out, cellSpan{
 					Row:   row,

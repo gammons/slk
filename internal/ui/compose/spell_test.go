@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gammons/slk/internal/spell"
+	"github.com/gammons/slk/internal/spell/words"
 	"github.com/gammons/slk/internal/ui/mentionpicker"
 )
 
@@ -182,6 +183,54 @@ func TestWordSplitAcrossRows(t *testing.T) {
 func TestWideCharactersBeforeWord(t *testing.T) {
 	m := spellBox(t, 60, "日本 🎉 👨‍👩‍👧 helo")
 	assertUnderlined(t, m.View(60, false), "helo")
+}
+
+// The textarea draws every kind of space as an ASCII one, which takes
+// fewer bytes and, for the ideographic space, fewer columns.
+func TestUnicodeSpaces(t *testing.T) {
+	for name, space := range map[string]string{
+		"non-breaking": "\u00a0",
+		"em":           "\u2003",
+		"ideographic":  "\u3000",
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := spellBox(t, 60, "helo"+space+space+"wrold\nthere"+space+"helo")
+			if !strings.Contains(m.Value(), space) {
+				t.Fatal("the textarea did not keep the space")
+			}
+			assertUnderlined(t, m.View(60, false), "helo", "wrold", "helo")
+
+			m = spellBox(t, 20, strings.Repeat("some"+space+"helo ", 6)+"\nwrold")
+			m.SetValue(m.Value()) // sizes the box to show every row
+			assertUnderlined(t, m.View(20, false), "helo", "helo", "helo", "helo", "helo", "helo", "wrold")
+		})
+	}
+}
+
+func TestWordCellsCoverEveryWord(t *testing.T) {
+	pieces := []string{"helo", "wrold", "日本", "🎉", "👨‍👩‍👧", "café", "a", "\xff",
+		"supercalifragilisticexpialidocious", "\n", "\u00a0", "\u2003", "\u3000", "\t", " "}
+	r := rand.New(rand.NewSource(1))
+	for range 5000 {
+		var b strings.Builder
+		for range 1 + r.Intn(40) {
+			b.WriteString(pieces[r.Intn(len(pieces))])
+			if r.Intn(2) > 0 {
+				b.WriteByte(' ')
+			}
+		}
+		text, width := b.String(), 5+r.Intn(40)
+		ws := words.Split(text)
+		got := make([]string, len(ws))
+		for _, c := range wordCells(text, width, ws) {
+			got[c.Word] += c.Text
+		}
+		for i, w := range ws {
+			if got[i] != w.Text {
+				t.Fatalf("width %d, text %q: word %d is drawn as %q, want %q", width, text, i, got[i], w.Text)
+			}
+		}
+	}
 }
 
 func TestSpellingChangesOnlyStyle(t *testing.T) {
