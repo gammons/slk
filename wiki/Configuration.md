@@ -162,6 +162,18 @@ vim_mode = false
 # device), marked sent when you send. Also enables :drafts. Default true.
 sync_drafts = true
 
+# Underline misspelled words while you write. Default false. Names of people
+# in the workspace count as correct, and so do the words you list in
+# ~/.config/slk/dictionary.txt (one per line, read at startup).
+spellcheck = false
+spellcheck_languages = ["en_US"]  # en_US is bundled; another name is looked up
+                                  # among installed Hunspell dictionaries (the
+                                  # hunspell-de package for "de_DE", say), or
+                                  # give a path without .dic. Only one entry
+                                  # for now. Chinese and Japanese aren't checked.
+spellcheck_underline = "curly"    # "plain" for terminals without curly
+                                  # underlines
+
 [sidebar]
 mention_pills = false   # true: "↑/↓ Unread mentions" pills while a mentioned
                         # channel is scrolled out of view (click to reach it)
