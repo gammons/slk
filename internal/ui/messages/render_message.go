@@ -367,7 +367,7 @@ func RenderMessage(msg MessageItem, width int, rc *RenderContext, opt RenderOpti
 	if statusEmoji != "" {
 		statusSuffix = headerBg.Render(" " + statusEmoji)
 	}
-	authorName := styles.Username(msg.UserID, rc.ColoredUsernames).Render(msg.UserName)
+	authorName := styles.Username(msg.UserID, rc.ColoredUsernames).Render(authorDisplayName(msg, rc.UserNames))
 	author := authorName + statusSuffix
 
 	line := author + headerGap + headerTimestamp
