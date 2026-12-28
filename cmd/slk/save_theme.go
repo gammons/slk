@@ -42,7 +42,19 @@ const defaultConfigPerm os.FileMode = 0644
 // processes — two instances can still lose one another's *update*.
 // Preventing that needs file locking; this fixes the destructive half,
 // where a partial read is persisted as the whole file.
+//
+// A symlinked config (dotfiles managers) is written at the file it
+// resolves to, since renaming over the link would replace it with a
+// regular file. A link that cannot be resolved fails the save.
 func writeConfigAtomic(configPath string, data []byte) error {
+	if fi, err := os.Lstat(configPath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(configPath)
+		if err != nil {
+			return err
+		}
+		configPath = resolved
+	}
+
 	perm := defaultConfigPerm
 	if fi, err := os.Stat(configPath); err == nil {
 		perm = fi.Mode().Perm()

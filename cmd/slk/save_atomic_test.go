@@ -171,3 +171,64 @@ func TestWriteConfigAtomic_LeavesNoTempFiles(t *testing.T) {
 		t.Errorf("directory contains %v; want only config.toml", names)
 	}
 }
+
+// TestWriteConfigAtomic_FollowsSymlink covers a config.toml that a
+// dotfiles manager links into its own tree, possibly through another
+// link. A rename onto the link would replace it with a regular file and
+// leave the managed copy stale.
+func TestWriteConfigAtomic_FollowsSymlink(t *testing.T) {
+	configDir, dotfiles := t.TempDir(), t.TempDir()
+	target := filepath.Join(dotfiles, "config.toml")
+	if err := os.WriteFile(target, []byte("# old\n"), 0640); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	middle := filepath.Join(dotfiles, "link.toml")
+	symlinkOrSkip(t, "config.toml", middle)
+	path := filepath.Join(configDir, "config.toml")
+	symlinkOrSkip(t, middle, path)
+
+	if err := writeConfigAtomic(path, []byte("# new\n")); err != nil {
+		t.Fatalf("writeConfigAtomic: %v", err)
+	}
+
+	for link, want := range map[string]string{path: middle, middle: "config.toml"} {
+		if got, err := os.Readlink(link); err != nil || got != want {
+			t.Errorf("Readlink(%s) = %q, %v; want the link kept, to %q", link, got, err, want)
+		}
+	}
+	if data, _ := os.ReadFile(target); string(data) != "# new\n" {
+		t.Errorf("target contents = %q; want the new data", data)
+	}
+	fi, err := os.Stat(target)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if got := fi.Mode().Perm(); got != 0640 {
+		t.Errorf("target mode = %o; want its existing 0640", got)
+	}
+}
+
+// TestWriteConfigAtomic_KeepsBrokenSymlink checks that a link whose
+// target is missing fails the save rather than being overwritten.
+func TestWriteConfigAtomic_KeepsBrokenSymlink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	missing := filepath.Join(dir, "missing.toml")
+	symlinkOrSkip(t, missing, path)
+
+	if err := writeConfigAtomic(path, []byte("# new\n")); err == nil {
+		t.Error("writeConfigAtomic succeeded through a broken link; want an error")
+	}
+	if got, err := os.Readlink(path); err != nil || got != missing {
+		t.Errorf("Readlink = %q, %v; want the link kept, to %q", got, err, missing)
+	}
+}
+
+// symlinkOrSkip links link to target, skipping the test where the
+// platform refuses (Windows without the symlink privilege).
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
