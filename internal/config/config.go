@@ -133,8 +133,8 @@ type General struct {
 	// URLs). An unrecognised value is treated as "confirm".
 	ImageLoading string `toml:"image_loading"`
 	// TrustedImageHosts are extra hosts whose images load in "trusted"
-	// mode, each also covering its subdomains (e.g. "githubassets.com").
-	// Only https URLs load without asking.
+	// mode. Each entry also covers its subdomains (e.g. "githubassets.com").
+	// "*" trusts every host. Only https URLs load without asking.
 	TrustedImageHosts []string `toml:"trusted_image_hosts"`
 }
 

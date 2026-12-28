@@ -105,6 +105,36 @@ func TestLoadPolicyAllowances(t *testing.T) {
 	nilPolicy.AllowURLs(a) // must not panic
 }
 
+func TestLoadPolicyWildcardHost(t *testing.T) {
+	const external = "https://tracker.example/pixel.png"
+	const other = "https://images.other.test/a.png"
+
+	// "*" trusts every https host in trusted mode.
+	all := NewLoadPolicy(LoadTrusted, []string{"*"})
+	for _, u := range []string{external, other, "https://a.b.c/x.png"} {
+		if got := all.Decide(u); got != Load {
+			t.Errorf("* Decide(%q) = %v, want Load", u, got)
+		}
+	}
+	// Still blocks non-https schemes and off mode.
+	if got := all.Decide("file:///etc/passwd"); got != Block {
+		t.Errorf("* file URL = %v, want Block", got)
+	}
+	if got := all.Decide("http://tracker.example/pixel.png"); got != Ask {
+		t.Errorf("* http URL = %v, want Ask", got)
+	}
+	off := NewLoadPolicy(LoadOff, []string{"*"})
+	if got := off.Decide(external); got != Block {
+		t.Errorf("off+* = %v, want Block", got)
+	}
+
+	// Existing suffix matching still works.
+	suffix := NewLoadPolicy(LoadTrusted, []string{"githubassets.com"})
+	if got := suffix.Decide("https://opengraph.githubassets.com/1/a/b"); got != Load {
+		t.Errorf("suffix = %v, want Load", got)
+	}
+}
+
 func TestParseLoadMode(t *testing.T) {
 	for in, want := range map[string]LoadMode{"trusted": LoadTrusted, " Confirm ": LoadConfirm, "off": LoadOff} {
 		if got, ok := ParseLoadMode(in); !ok || got != want {
