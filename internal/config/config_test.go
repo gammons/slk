@@ -1436,6 +1436,15 @@ collapsed = false
 	}
 }
 
+func TestSidebarCatchUp(t *testing.T) {
+	if Default().Sidebar.CatchUp {
+		t.Error("default should be off")
+	}
+	if cfg := loadConfigString(t, "[sidebar]\ncatch_up = true\n"); !cfg.Sidebar.CatchUp {
+		t.Error("catch_up = true did not load")
+	}
+}
+
 func TestSidebarShowUnreadInCollapsed(t *testing.T) {
 	if Default().Sidebar.ShowUnreadInCollapsed {
 		t.Error("default should be off")

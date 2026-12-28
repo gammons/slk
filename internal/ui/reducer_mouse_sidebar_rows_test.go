@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
 
@@ -36,6 +37,10 @@ func TestSidebarClickAgreesWithEnter(t *testing.T) {
 			{ID: "C1", Name: "general", Type: "channel"},
 			{ID: "C2", Name: "random", Type: "channel"},
 		})
+		a.sidebar.SetReadStateReader(func() map[string]core.ReadState {
+			return map[string]core.ReadState{"C2": {HasUnread: true}}
+		})
+		a.SetSidebarCatchUp(true)
 		return a
 	}
 

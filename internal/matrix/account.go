@@ -50,9 +50,11 @@ func (b *Backend) Verify(ctx context.Context, recoveryKey string) error {
 // account that has none, and returns the new recovery key. password
 // authorizes publishing the cross-signing keys.
 //
-// On an account that already has cross-signing this replaces it, so
-// other devices would have to be verified again; callers must only offer
-// it when Verification().HasSSSS is false.
+// On an account that already has cross-signing this replaces it and the
+// key backup, so other devices have to be verified again and message keys
+// in the old backup are out of reach. Callers must only offer it when
+// Verification().HasSSSS is false, and must say what is lost when
+// HasCrossSigning is true.
 func (b *Backend) Bootstrap(ctx context.Context, password string) (string, error) {
 	key, err := ssss.NewKey("")
 	if err != nil {

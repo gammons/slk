@@ -160,6 +160,22 @@ func TestCtrlUKeepsPreview(t *testing.T) {
 	}
 }
 
+func TestCtrlCKeepsPreview(t *testing.T) {
+	a := previewKeysApp(t)
+	a.compose.SetValue("x")
+	send(a, ctrlR)
+	send(a, keyMod('c', tea.ModCtrl))
+	if got := a.compose.Value(); got != "" {
+		t.Fatalf("precondition: ctrl+c left %q", got)
+	}
+	if !a.compose.PreviewOn() {
+		t.Fatal("ctrl+c closed the draft preview")
+	}
+	if a.mode != ModeInsert || a.confirmPrompt.IsVisible() {
+		t.Fatalf("ctrl+c in insert mode: mode=%v confirmVisible=%v, want INSERT and no quit prompt", a.mode, a.confirmPrompt.IsVisible())
+	}
+}
+
 func TestEditSaveAndCancelClosePreview(t *testing.T) {
 	a := previewKeysApp(t)
 	a.SetMode(ModeNormal)

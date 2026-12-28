@@ -59,12 +59,13 @@ type Compose struct {
 // (or as a fallback when Slack's section endpoint is unreachable);
 // in Slack-native mode, channels sort alphabetically within Slack's sections.
 //
-// An entry named after a built-in section ("Channels", "Direct Messages",
-// "Apps") needs no Channels: its Order places the built-in among the custom
-// sections, which otherwise all come before it. A custom section without
-// an Order sorts as 0. Collapsed sets whether a section starts collapsed,
-// overriding [sidebar] start_collapsed and the built-in default (Channels
-// and Apps collapsed). Both are only honored when use_slack_sections = false.
+// An entry named after a built-in section ("Starred", "Channels",
+// "Direct Messages", "Apps") needs no Channels: its Order places the
+// built-in among the custom sections, which otherwise all come before
+// it. A custom section without an Order sorts as 0. Collapsed sets
+// whether a section starts collapsed, overriding [sidebar]
+// start_collapsed and the built-in default (Channels and Apps
+// collapsed). Both are only honored when use_slack_sections = false.
 type SectionDef struct {
 	Channels  []string `toml:"channels"`
 	Order     *int     `toml:"order"` // lower = higher in sidebar
@@ -146,7 +147,9 @@ type Appearance struct {
 	// Default off.
 	TransparentBackground bool   `toml:"transparent_background"`
 	TimestampFormat       string `toml:"timestamp_format"`
-	ShowAvatars           bool   `toml:"show_avatars"`
+	// DynamicTitle adds the visible conversation name to the terminal title.
+	DynamicTitle bool `toml:"dynamic_title"`
+	ShowAvatars  bool `toml:"show_avatars"`
 	// ThreadAvatars also draws avatars in the thread pane (needs
 	// ShowAvatars). Default on.
 	ThreadAvatars bool `toml:"thread_avatars"`
@@ -288,14 +291,17 @@ type Sidebar struct {
 	// ActiveOnly hides conversations with no activity in 30 days, in
 	// every section, like Slack's "Active only" filter. Default off.
 	ActiveOnly bool `toml:"active_only"`
-	// MouseResize lets a drag of the sidebar's right border resize it.
-	// Default off.
+	// MouseResize lets a drag of the sidebar's right border, or of the
+	// one between the messages and the thread, resize them. Default off.
 	MouseResize bool `toml:"mouse_resize"`
 	// StartCollapsed starts every sidebar section collapsed. Default off.
 	StartCollapsed bool `toml:"start_collapsed"`
 	// ShowUnreadInCollapsed keeps a collapsed section's unread channels
 	// (and the open channel) visible under its header. Default off.
 	ShowUnreadInCollapsed bool `toml:"show_unread_in_collapsed"`
+	// CatchUp shows a "Catch up" row while there are unread
+	// conversations, like Slack's mobile app. Default off.
+	CatchUp bool `toml:"catch_up"`
 	// EnterKeepsFocus leaves focus where it is when Enter opens a
 	// conversation, the Threads or Activity row, or (in the workspace
 	// rail) a workspace, so j/k and Enter can skim them; l moves on.
@@ -347,6 +353,9 @@ type Workspace struct {
 	// workspaces, alphabetically by slug). Ties in Order break by slug.
 	Order        int `toml:"order"`
 	SidebarWidth int `toml:"sidebar_width"`
+	// ThreadWidth is the thread pane's width in columns; 0 or unset
+	// means automatic.
+	ThreadWidth int `toml:"thread_width"`
 	// UseSlackSections overrides [general].use_slack_sections for this
 	// workspace. Nil means "fall through to global".
 	UseSlackSections *bool                 `toml:"use_slack_sections"`
@@ -705,6 +714,13 @@ func (c Config) PermalinkDomains(teamID string) []string {
 		return nil
 	}
 	return append([]string(nil), ws.PermalinkDomains...)
+}
+
+// ThreadWidth returns the thread pane width saved for the given
+// workspace, 0 (automatic) when there is none.
+func (c Config) ThreadWidth(teamID string) int {
+	ws, _ := c.WorkspaceByTeamID(teamID)
+	return ws.ThreadWidth
 }
 
 // ResolveWidth returns the sidebar width to use for the given workspace,

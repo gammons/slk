@@ -96,6 +96,11 @@ func TestTeamIDFromFilesURL_HostCheck(t *testing.T) {
 
 		// Spoofing vectors — must NOT extract a team ID.
 		{
+			name: "plain http would send the credentials in cleartext",
+			url:  "http://files.slack.com/files-pri/T01ABCDEF-F0123/foo.png",
+			want: "",
+		},
+		{
 			name: "attacker host with files.slack.com in path",
 			url:  "https://attacker.com/files.slack.com/files-pri/T01ABCDEF/x.png",
 			want: "",

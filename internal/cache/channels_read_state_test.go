@@ -316,6 +316,62 @@ func TestReplaceWorkspaceReadState_EmptySnapshotClearsAll(t *testing.T) {
 	}
 }
 
+func TestReplaceChannelReadState_OnlyIfUnchanged(t *testing.T) {
+	const lastRead = "1700000001.000000"
+	for _, tc := range []struct {
+		name  string
+		write func(db *DB) error // happens after old was read
+		want  bool
+	}{
+		{"unchanged", func(*DB) error { return nil }, true},
+		{"read mark moved", func(db *DB) error { return db.UpdateChannelReadState("C1", "1700000000.000000", true) }, false},
+		{"read", func(db *DB) error { return db.UpdateChannelReadState("C1", "", false) }, false},
+		{"mention count changed", func(db *DB) error { return db.SetChannelMentionCount("C1", 3) }, false},
+		{"message arrived", func(db *DB) error {
+			_, err := db.AdvanceChannelLatestSyncedTS("C1", "1700000009.000000")
+			return err
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := New(":memory:")
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer db.Close()
+			newRSChannel(t, db, "C1", "T1")
+			if err := db.UpdateChannelReadState("C1", lastRead, true); err != nil {
+				t.Fatal(err)
+			}
+			old, err := db.GetChannelReadState("C1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.write(db); err != nil {
+				t.Fatal(err)
+			}
+			want, err := db.GetChannelReadState("C1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want {
+				want = ReadState{LastReadTS: lastRead, MentionCount: 7}
+			}
+
+			ok, err := db.ReplaceChannelReadState("C1", old, false, 7)
+			if err != nil {
+				t.Fatalf("ReplaceChannelReadState: %v", err)
+			}
+			got, err := db.GetChannelReadState("C1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok != tc.want || got != want {
+				t.Errorf("wrote=%v state=%+v, want %v %+v", ok, got, tc.want, want)
+			}
+		})
+	}
+}
+
 func TestUpsertChannel_DoesNotClobberReadState(t *testing.T) {
 	db, err := New(":memory:")
 	if err != nil {

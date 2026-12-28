@@ -139,6 +139,69 @@ func TestSearchOffBufferMatchTriggersFetchAround(t *testing.T) {
 	}
 }
 
+// A search match outside the loaded buffer loads a history window
+// around the match. Messages newer than that window that were already
+// loaded must stay in the pane, so moving down with j reaches them
+// instead of dead-ending at the match.
+func TestSearchOffBufferJumpKeepsNewerMessages(t *testing.T) {
+	app := searchTestApp(t)
+	app.messagepane.SetMessages([]messages.MessageItem{
+		{TS: "1700000008.000000", Text: "newer eight"},
+		{TS: "1700000009.000000", Text: "newer nine"},
+		{TS: "1700000010.000000", Text: "newer ten"},
+	})
+	setChannelFetchAroundForTest(app, func(channelID ids.ChannelID, ts ids.MessageTS) core.Msg {
+		return MessagesAroundLoadedMsg{
+			ChannelID: string(channelID),
+			TargetTS:  string(ts),
+			Messages: []messages.MessageItem{
+				{TS: "1700000001.000000", Text: "older one"},
+				{TS: "1700000002.000000", Text: "older two"},
+				{TS: "1700000003.000000", Text: "match deploy"},
+				{TS: "1700000004.000000", Text: "older four"},
+			},
+		}
+	})
+
+	_, cmd := app.Update(resultsMsg("1700000003.000000"))
+	for _, m := range drainCmd(cmd) {
+		app.Update(m)
+	}
+
+	sel, _ := app.messagepane.SelectedMessage()
+	if sel.TS != "1700000003.000000" {
+		t.Fatalf("selected %q, want the search match", sel.TS)
+	}
+	gotTSes := make([]string, 0, 7)
+	for _, m := range app.messagepane.Messages() {
+		gotTSes = append(gotTSes, m.TS)
+	}
+	wantTSes := []string{
+		"1700000001.000000", "1700000002.000000", "1700000003.000000",
+		"1700000004.000000", "1700000008.000000", "1700000009.000000",
+		"1700000010.000000",
+	}
+	if strings.Join(gotTSes, ",") != strings.Join(wantTSes, ",") {
+		t.Fatalf("pane messages = %v, want %v", gotTSes, wantTSes)
+	}
+
+	// j moves down through the messages below the match, including the
+	// newer messages that used to be dropped. A scroll-flush tick ends
+	// the held-key burst between taps.
+	app.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	app.Update(scrollFlushMsg{})
+	sel, _ = app.messagepane.SelectedMessage()
+	if sel.TS != "1700000004.000000" {
+		t.Fatalf("first j selected %q, want 1700000004.000000", sel.TS)
+	}
+	app.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	app.Update(scrollFlushMsg{})
+	sel, _ = app.messagepane.SelectedMessage()
+	if sel.TS != "1700000008.000000" {
+		t.Fatalf("second j selected %q, want the newer message 1700000008.000000", sel.TS)
+	}
+}
+
 func TestSlashEntersSearchModeAndEnterExecutes(t *testing.T) {
 	app := searchTestApp(t)
 	var gotChannel, gotQuery string

@@ -202,6 +202,89 @@ func TestStarredUnreadMouseAndStaleness(t *testing.T) {
 	}
 }
 
+func TestStarredConfigModeIsOwnSection(t *testing.T) {
+	m := New([]ChannelItem{
+		{ID: "D1", Name: "alice", Type: "dm", DMUserID: "U1"},
+		{ID: "C1", Name: "general", Type: "channel"},
+		{ID: "C2", Name: "alpha", Type: "private", IsStarred: true},
+		{ID: "D2", Name: "bob", Type: "dm", DMUserID: "U2", IsStarred: true},
+	})
+	m.ToggleCollapse(defaultChannelsSection)
+	if got, want := slackModeNavHeaders(&m), []string{"Starred", "Direct Messages", "Channels"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("headers = %v, want %v", got, want)
+	}
+	var got []string
+	for _, idx := range m.filtered {
+		got = append(got, m.items[idx].ID)
+	}
+	if want := []string{"C2", "D2", "D1", "C1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+	view := m.View(40, 30)
+	starredAt := strings.Index(view, "Starred")
+	dmsAt := strings.Index(view, "Direct Messages")
+	channelsAt := strings.Index(view, "Channels")
+	if starredAt < 0 || dmsAt < 0 || channelsAt < 0 || !(starredAt < dmsAt && dmsAt < channelsAt) {
+		t.Fatalf("section headers not rendered in order:\n%s", view)
+	}
+}
+
+func TestSetItemStarredConfigModeMovesBetweenStarredAndDefault(t *testing.T) {
+	m := New([]ChannelItem{
+		{ID: "C1", Name: "general", Type: "channel"},
+		{ID: "D1", Name: "alice", Type: "dm", DMUserID: "U1"},
+	})
+	if got, want := slackModeNavHeaders(&m), []string{"Direct Messages", "Channels"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("headers before star = %v, want %v", got, want)
+	}
+	if !m.SetItemStarred("C1", true) {
+		t.Fatal("SetItemStarred did not find C1")
+	}
+	if got, want := slackModeNavHeaders(&m), []string{"Starred", "Direct Messages"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("headers after star = %v, want %v", got, want)
+	}
+	if len(m.filtered) == 0 || m.items[m.filtered[0]].ID != "C1" {
+		t.Fatalf("starred row not first: filtered = %v", m.filtered)
+	}
+	if !m.SetItemStarred("C1", false) {
+		t.Fatal("SetItemStarred did not find C1")
+	}
+	if got, want := slackModeNavHeaders(&m), []string{"Direct Messages", "Channels"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("headers after unstar = %v, want %v", got, want)
+	}
+	if len(m.filtered) < 2 || m.items[m.filtered[0]].ID != "D1" || m.items[m.filtered[1]].ID != "C1" {
+		t.Fatalf("unstarred order = %v, want D1,C1", m.filtered)
+	}
+}
+
+func TestStarredConfigModeStalenessAndActiveOnly(t *testing.T) {
+	m := New([]ChannelItem{
+		{ID: "C1", Name: "old-starred-channel", Type: "channel", IsStarred: true},
+		{ID: "C2", Name: "old-channel", Type: "channel"},
+		{ID: "D1", Name: "old-starred-dm", Type: "dm", DMUserID: "U1", IsStarred: true},
+		{ID: "D2", Name: "old-dm", Type: "dm", DMUserID: "U2"},
+	})
+	m.nowFn = func() time.Time { return time.Unix(2_000_000_000, 0) }
+	m.SetReadStateReader(func() map[string]core.ReadState {
+		return map[string]core.ReadState{
+			"C1": {LastReadTS: "1700000000.000000"},
+			"C2": {LastReadTS: "1700000000.000000"},
+			"D1": {LastReadTS: "1700000000.000000"},
+			"D2": {LastReadTS: "1700000000.000000"},
+		}
+	})
+	m.SetStaleThreshold(24 * time.Hour)
+	if got, want := visibleIDs(&m), []string{"C1", "D1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stale filter visible = %v, want %v", got, want)
+	}
+	// Active-only still hides dormant rows in every section, starred
+	// included, matching section-pinned conversations.
+	m.SetActiveOnly(true)
+	if got := visibleIDs(&m); len(got) != 0 {
+		t.Fatalf("active-only visible = %v, want none", got)
+	}
+}
+
 func TestStarredSingleBlockAndEmpty(t *testing.T) {
 	for _, items := range [][]ChannelItem{nil, starredItems()[:1], starredItems()[1:2]} {
 		m := New(items)

@@ -60,10 +60,10 @@ func TestListTokens(t *testing.T) {
 	}
 }
 
-func TestTokenRoundTripIncludesDomain(t *testing.T) {
+func TestTokenRoundTripIncludesDomainAndUserID(t *testing.T) {
 	dir := t.TempDir()
 	s := NewTokenStore(dir)
-	in := Token{AccessToken: "xoxc-1", Cookie: "xoxd-1", Domain: "acme", TeamID: "T1", TeamName: "Acme"}
+	in := Token{AccessToken: "xoxc-1", Cookie: "xoxd-1", Domain: "acme", TeamID: "T1", TeamName: "Acme", UserID: "U123"}
 	if err := s.Save(in); err != nil {
 		t.Fatal(err)
 	}
@@ -73,5 +73,8 @@ func TestTokenRoundTripIncludesDomain(t *testing.T) {
 	}
 	if got.Domain != "acme" {
 		t.Errorf("Domain = %q, want acme", got.Domain)
+	}
+	if got.UserID != "U123" {
+		t.Errorf("UserID = %q, want U123", got.UserID)
 	}
 }

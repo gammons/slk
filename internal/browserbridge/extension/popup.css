@@ -1,0 +1,19 @@
+body {
+  font: 13px system-ui, sans-serif;
+  width: 300px;
+  margin: 12px;
+  color: #1d1d1f;
+}
+h1 { font-size: 15px; margin: 0 0 8px; }
+.hint { color: #555; line-height: 1.35; }
+label { display: block; font-weight: 600; margin-top: 10px; }
+input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px;
+  font: inherit;
+}
+.buttons { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+button { font: inherit; padding: 6px 10px; cursor: pointer; }
+#status { margin: 10px 0 0; min-height: 2.7em; color: #333; }

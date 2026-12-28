@@ -943,6 +943,7 @@ func renderCodeBlock(code string, width int) string {
 // opts struct it is byte-identical to RenderSlackMarkdown.
 func RenderSlackMarkdownWith(text string, opts RenderSlackMarkdownOpts) string {
 	// Handle code blocks first (before other formatting to avoid conflicts)
+	code := newCodeStash(text)
 	text = codeBlockRe.ReplaceAllStringFunc(text, func(match string) string {
 		inner := codeBlockRe.FindStringSubmatch(match)[1]
 		// Remove the line break that separates a fenced block from its
@@ -958,7 +959,11 @@ func RenderSlackMarkdownWith(text string, opts RenderSlackMarkdownOpts) string {
 		} else {
 			inner = strings.TrimSuffix(inner, "\n")
 		}
-		return "\n" + renderCodeBlock(inner, opts.Width) + "\n"
+		block := strings.Split(renderCodeBlock(inner, opts.Width), "\n")
+		for i := range block {
+			block[i] = code.put(block[i])
+		}
+		return "\n" + strings.Join(block, "\n") + "\n"
 	})
 
 	// Process line by line for lists and blockquotes
@@ -982,7 +987,7 @@ func RenderSlackMarkdownWith(text string, opts RenderSlackMarkdownOpts) string {
 			line = indent.String() + "• " + noIndent[2:]
 		}
 
-		line = renderInlineFormattingWith(line, opts)
+		line = renderInlineFormattingWith(line, opts, code)
 		if quoteLevel > 0 {
 			// Inline spans end in a reset that would drop the rest of
 			// the quote out of its muted color.
@@ -1017,19 +1022,101 @@ func RenderSlackMarkdownWith(text string, opts RenderSlackMarkdownOpts) string {
 	return output
 }
 
-func renderInlineFormattingWith(text string, opts RenderSlackMarkdownOpts) string {
+// codeStash holds rendered code while the bold, italic and strikethrough
+// passes run over the text around it: *, _ and ~ inside code are not
+// formatting. Each piece is a single private-use rune in the text
+// meanwhile, counted up from first.
+type codeStash struct {
+	first  rune
+	pieces []string
+}
+
+const (
+	codeStashFirst = '\U00100000'
+	codeStashLast  = '\U0010FFFD'
+)
+
+// newCodeStash returns a stash whose runes do not occur in text.
+func newCodeStash(text string) *codeStash {
+	c := &codeStash{first: codeStashFirst}
+	for _, r := range text {
+		if r >= c.first && r <= codeStashLast {
+			c.first = r + 1
+		}
+	}
+	return c
+}
+
+// put stashes rendered and returns what stands in for it. When the runes
+// have run out it returns rendered itself.
+func (c *codeStash) put(rendered string) string {
+	r := c.first + rune(len(c.pieces))
+	if r > codeStashLast {
+		return rendered
+	}
+	c.pieces = append(c.pieces, rendered)
+	return string(r)
+}
+
+// piece returns the code r stands in for.
+func (c *codeStash) piece(r rune) (string, bool) {
+	i := int(r - c.first)
+	if i < 0 || i >= len(c.pieces) {
+		return "", false
+	}
+	return c.pieces[i], true
+}
+
+// render styles text around the code in it. The code is left out of the
+// styled spans because its own reset would end them.
+func (c *codeStash) render(style lipgloss.Style, text string) string {
+	var b strings.Builder
+	from := 0
+	for i, r := range text {
+		if _, ok := c.piece(r); !ok {
+			continue
+		}
+		if i > from {
+			b.WriteString(style.Render(text[from:i]))
+		}
+		b.WriteRune(r)
+		from = i + utf8.RuneLen(r)
+	}
+	if from < len(text) {
+		b.WriteString(style.Render(text[from:]))
+	}
+	return b.String()
+}
+
+// restore puts the stashed code back into text.
+func (c *codeStash) restore(text string) string {
+	if len(c.pieces) == 0 {
+		return text
+	}
+	var b strings.Builder
+	for _, r := range text {
+		if piece, ok := c.piece(r); ok {
+			b.WriteString(piece)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func renderInlineFormattingWith(text string, opts RenderSlackMarkdownOpts, code *codeStash) string {
 	userNames := opts.UserNames
 	channelNames := opts.ChannelNames
-	// Inline code (before bold/italic to avoid conflicts inside code)
+	// Inline code, set aside until the style passes are done
 	text = inlineCodeRe.ReplaceAllStringFunc(text, func(match string) string {
 		inner := inlineCodeRe.FindStringSubmatch(match)[1]
-		return codeStyle().Render(inner)
+		return code.put(codeStyle().Render(inner))
 	})
 
 	// Bold
 	text = boldRe.ReplaceAllStringFunc(text, func(match string) string {
 		inner := boldRe.FindStringSubmatch(match)[1]
-		return boldStyle().Render(inner)
+		return code.render(boldStyle(), inner)
 	})
 
 	// Italic — manual scan so intra-word underscores (e.g.,
@@ -1038,13 +1125,16 @@ func renderInlineFormattingWith(text string, opts RenderSlackMarkdownOpts) strin
 	// `_X_` matched any pair of underscores, italicizing identifiers
 	// that contain a `_` and stripping the underscores from the
 	// visible output.
-	text = renderItalics(text)
+	text = renderItalics(text, code)
 
 	// Strikethrough
 	text = strikethroughRe.ReplaceAllStringFunc(text, func(match string) string {
 		inner := strikethroughRe.FindStringSubmatch(match)[1]
-		return strikethroughStyle().Render(inner)
+		return code.render(strikethroughStyle(), inner)
 	})
+
+	// The passes below resolve what Slack marks up inside code too.
+	text = code.restore(text)
 
 	// Links with labels: <url|label> -> just the label, wrapped in an OSC 8
 	// hyperlink escape so it's clickable in modern terminals. We don't
@@ -1568,7 +1658,7 @@ func resolveShortcodesCommonMark(s string) string {
 // We scan rune-by-rune so multi-byte UTF-8 (e.g. accented letters as
 // word chars) is handled correctly. The body of an italic run may
 // contain any rune except `_` and `\n`, matching the legacy regex.
-func renderItalics(text string) string {
+func renderItalics(text string, code *codeStash) string {
 	if !strings.ContainsRune(text, '_') {
 		return text
 	}
@@ -1608,7 +1698,7 @@ func renderItalics(text string) string {
 			continue
 		}
 		inner := string(runes[i+1 : j])
-		b.WriteString(italicStyle().Render(inner))
+		b.WriteString(code.render(italicStyle(), inner))
 		i = j + 1
 	}
 	return b.String()

@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>slk Browser Bridge</h1>
+  <p class="hint">Reads Slack's <code>d</code> session cookie and workspace tokens from this browser and sends them to slk on this machine.</p>
+  <label for="secret">Pairing code</label>
+  <input id="secret" type="password" autocomplete="off" placeholder="Paste the code from slk">
+  <div class="buttons">
+    <button id="save">Save</button>
+    <button id="send">Send Slack session now</button>
+  </div>
+  <p id="status" role="status"></p>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -87,6 +87,9 @@ type rtmEventHandler struct {
 	// Initialized at construction with window = 30 * time.Second.
 	backfillGate dedupeGate
 
+	// recheck re-reads unread state after a delete (delete_unread.go).
+	recheck unreadRecheck
+
 	// refreshChannel reloads one channel from the server through the
 	// same path a channel switch uses, and pushes the result into the
 	// UI. The reconnect handler calls it for the channel on screen and
@@ -694,6 +697,7 @@ func (h *rtmEventHandler) OnMessageDeleted(channelID, ts string) {
 	if err := h.db.DeleteMessage(channelID, ts); err != nil {
 		log.Printf("Warning: failed to soft-delete cached message %s/%s: %v", channelID, ts, err)
 	}
+	h.recheckUnread(channelID, ts)
 	if h.isActive != nil && !h.isActive() {
 		// Inactive workspace — nothing to update in the UI.
 		return
@@ -803,7 +807,7 @@ func (h *rtmEventHandler) OnReactionRemoved(channelID, ts, userID, emojiName str
 	})
 }
 
-func (h *rtmEventHandler) OnUserTyping(channelID, userID string) {
+func (h *rtmEventHandler) OnUserTyping(channelID, userID, threadTS string) {
 	if h.program == nil {
 		return
 	}
@@ -811,6 +815,7 @@ func (h *rtmEventHandler) OnUserTyping(channelID, userID string) {
 		ChannelID:   channelID,
 		UserID:      userID,
 		WorkspaceID: h.workspaceID,
+		ThreadTS:    threadTS,
 	})
 }
 

@@ -236,6 +236,7 @@ func (p *presenceController) Handle(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	case PresenceChangeMsg:
 		// Per-user presence dot in the DM list; not workspace-scoped.
 		a.sidebar.UpdatePresenceByUser(m.UserID, m.Presence)
+		a.refreshNewMessagePickerPresence()
 		return nil, true
 
 	case UserStatusChangeMsg:
@@ -244,6 +245,7 @@ func (p *presenceController) Handle(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		}
 		a.sidebar.UpdateStatusByUser(m.UserID, m.Emoji, m.Text, m.Expires)
 		a.sidebar.UpdateHuddleByUser(m.UserID, m.Huddle, m.HuddleExpires)
+		a.refreshNewMessagePickerPresence()
 		st := p.peers[m.UserID].WithStatus(m.Emoji, m.Text, m.Expires).WithHuddle(m.Huddle, m.HuddleExpires)
 		return p.applyPeer(a, m.UserID, st), true
 
@@ -252,6 +254,7 @@ func (p *presenceController) Handle(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		a.sidebar.UpdateDNDByUser(m.UserID, m.Enabled, m.EndTS)
+		a.refreshNewMessagePickerPresence()
 		return p.applyPeer(a, m.UserID, p.peers[m.UserID].WithDND(m.Enabled, m.EndTS)), true
 
 	case peerStatusTickMsg:
@@ -382,18 +385,64 @@ func (p *presenceController) pushDMStatus(a *App, userID string, now time.Time) 
 
 // setChannelHeader names mp's header for channelID. A DM's header
 // also carries its peer's status (SetDMTopic: the summary, with its
-// emoji as images in image mode); any other channel's has no topic.
+// emoji as images in image mode); any other channel's carries the
+// sidebar item's topic (Matrix room topic). A room opened from the
+// finder that is not in the active sidebar falls back to its finder
+// row.
 func (p *presenceController) setChannelHeader(a *App, mp *messages.Model, name, channelID string) {
 	mp.SetChannelID(channelID)
-	for _, item := range a.sidebar.Items() {
-		if item.ID == channelID && item.DMUserID != "" {
+	if item, ok := a.sidebar.Item(channelID); ok {
+		if item.DMUserID != "" {
 			now := time.Now()
 			mp.SetChannel(name, item.Status.Summary(now, messages.TimestampLayout()))
 			mp.SetDMTopic(item.Status, now, messages.TimestampLayout())
 			return
 		}
+		mp.SetChannel(name, item.Topic)
+		return
+	}
+	if item, ok := a.channelFinder.Item(channelID); ok {
+		if item.DMUserID != "" {
+			now := time.Now()
+			st := a.channelFinder.StatusFor(channelID)
+			mp.SetChannel(name, st.Summary(now, messages.TimestampLayout()))
+			mp.SetDMTopic(st, now, messages.TimestampLayout())
+			return
+		}
+		mp.SetChannel(name, item.Topic)
+		return
 	}
 	mp.SetChannel(name, "")
+}
+
+// syncChannelHeaders refreshes every open window's header from the
+// sidebar items (a room topic or rename changed in a live sync, or a
+// workspace refreshed its channel list). Both split windows are covered.
+func (p *presenceController) syncChannelHeaders(a *App) {
+	for _, id := range a.wins.Leaves() {
+		mp := a.winModels[id]
+		if mp == nil {
+			continue
+		}
+		var chID, name string
+		if id == a.focusedWin {
+			chID = a.activeChannelID
+			if ch, ok := a.wins.Channel(id); ok {
+				name = ch.Name
+			}
+		} else if ch, ok := a.wins.Channel(id); ok {
+			chID, name = ch.ID, ch.Name
+		}
+		if chID == "" {
+			continue
+		}
+		if item, ok := a.sidebar.Item(chID); ok && item.Name != "" {
+			name = item.Name
+		} else if item, ok := a.channelFinder.Item(chID); ok && item.Name != "" {
+			name = item.Name
+		}
+		p.setChannelHeader(a, mp, name, chID)
+	}
 }
 
 // expirePeers is the peerStatusTickMsg arm: it clears every status and
@@ -401,6 +450,7 @@ func (p *presenceController) setChannelHeader(a *App, mp *messages.Model, name, 
 // while any remaining one still has a deadline.
 func (p *presenceController) expirePeers(a *App, now time.Time) tea.Cmd {
 	a.sidebar.ExpireStatuses(now)
+	a.refreshNewMessagePickerPresence()
 	for _, mp := range a.allWinModels() {
 		mp.ExpireStatuses(now)
 	}

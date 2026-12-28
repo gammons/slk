@@ -381,6 +381,12 @@ func reduceMouseClick(a *App, m tea.MouseClickMsg) tea.Cmd {
 		if sidebarY < 0 {
 			return nil
 		}
+		// The "Find a DM..." row opens the workspace people search.
+		if a.sidebar.HitTestFindDM(sidebarY) {
+			a.sidebar.ClickAt(sidebarY)
+			a.openDMFinder()
+			return nil
+		}
 		// The sort control on the Direct Messages header flips the
 		// section's order without collapsing it.
 		if a.sidebar.HitTestSectionSort(sidebarY, x-a.layout.RailWidth()-1) {
@@ -408,10 +414,13 @@ func reduceMouseClick(a *App, m tea.MouseClickMsg) tea.Cmd {
 		if a.sidebar.IsActivitySelected() {
 			return func() tea.Msg { return ActivityViewActivatedMsg{} }
 		}
+		if a.sidebar.IsCatchUpSelected() {
+			return a.jumpToUnread(1, false)
+		}
 		// Section header: expand or collapse it in place, matching the
 		// Enter behaviour. Returns false when the selected row is not
 		// a header.
-		if a.sidebar.ToggleCollapseSelected() {
+		if a.toggleSelectedSection() {
 			return nil
 		}
 		return nil

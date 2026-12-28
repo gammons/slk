@@ -15,6 +15,7 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ui"
+	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/workspace"
 )
 
@@ -241,7 +242,7 @@ func (b *Backend) switchWorkspace(ws string) core.Msg {
 		return nil
 	}
 	b.activeWS = ws
-	return ui.WorkspaceSwitchedMsg{
+	msg := ui.WorkspaceSwitchedMsg{
 		TeamID:      ws,
 		TeamName:    b.workspaceNameLocked(ws),
 		Channels:    b.channelListLocked(ws),
@@ -249,4 +250,10 @@ func (b *Backend) switchWorkspace(ws string) core.Msg {
 		UserNames:   b.userNamesLocked(),
 		UserID:      string(b.UserID()),
 	}
+	if status, ok := b.selfStatusSnapshot(); ok {
+		msg.UserStatuses = map[string]peerstatus.Status{
+			status.UserID: {Emoji: status.Emoji, Text: status.Text, Expires: status.Expires},
+		}
+	}
+	return msg
 }

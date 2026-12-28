@@ -303,3 +303,44 @@ func TestSetActivityRead_NotOKIsError(t *testing.T) {
 		t.Fatalf("err = %v, want one carrying Slack's invalid_arguments", err)
 	}
 }
+
+// Unlike activity.markRead, activity.archive takes one item as plain form
+// fields, and calls its feed_ts "ts".
+func TestClearActivity_PostsTheItem(t *testing.T) {
+	var gotPath string
+	var got [3]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_ = r.ParseForm()
+		got = [3]string{r.PostForm.Get("type"), r.PostForm.Get("key"), r.PostForm.Get("ts")}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	c := NewClient("xoxc-test", "d-cookie")
+	pointClientAtTestServer(t, c, srv)
+
+	if err := c.ClearActivity(context.Background(), "at_user", "at_user-C1-1.1", "1.2"); err != nil {
+		t.Fatalf("ClearActivity: %v", err)
+	}
+
+	if gotPath != "/api/activity.archive" {
+		t.Errorf("path = %q, want /api/activity.archive", gotPath)
+	}
+	if want := [3]string{"at_user", "at_user-C1-1.1", "1.2"}; got != want {
+		t.Errorf("type, key, ts = %q, want %q", got, want)
+	}
+}
+
+func TestClearActivity_NotOKIsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":false,"error":"invalid_arguments"}`))
+	}))
+	defer srv.Close()
+	c := NewClient("xoxc-test", "d-cookie")
+	pointClientAtTestServer(t, c, srv)
+
+	err := c.ClearActivity(context.Background(), "at_user", "k", "1.1")
+	if err == nil || !strings.Contains(err.Error(), "invalid_arguments") {
+		t.Fatalf("err = %v, want one carrying Slack's invalid_arguments", err)
+	}
+}

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "slk Browser Bridge",
+  "version": "0.1.0",
+  "description": "Hands the user's Slack session cookie and workspace tokens to slk when it is waiting locally.",
+  "permissions": ["cookies", "storage", "scripting"],
+  "host_permissions": ["https://*.slack.com/*", "http://127.0.0.1/*"],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "slk-browser-bridge@slk.local",
+      "strict_min_version": "109.0"
+    }
+  },
+  "action": {
+    "default_title": "slk Browser Bridge",
+    "default_popup": "popup.html"
+  }
+}

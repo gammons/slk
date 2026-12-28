@@ -25,10 +25,11 @@ type ChannelReadStateUpdate struct {
 // UpdateChannelReadState atomically updates the per-channel read state.
 // If lastReadTS == "", the existing last_read_ts is preserved.
 //
-// Outside the batch writers below (BatchUpdateChannelReadState and
-// ReplaceWorkspaceReadState, which apply authoritative snapshots on
-// bootstrap and reconnect), this is the only function permitted to
-// modify last_read_ts or has_unread. It never touches mention_count:
+// Outside the client.counts writers below (BatchUpdateChannelReadState,
+// ReplaceWorkspaceReadState and ReplaceChannelReadState, which apply
+// authoritative snapshots on bootstrap, on reconnect and after a
+// delete), this is the only function permitted to modify last_read_ts
+// or has_unread. It never touches mention_count:
 // that column belongs to SetChannelMentionCount and
 // IncrementChannelMentionCount, the deliberate exception.
 func (db *DB) UpdateChannelReadState(channelID, lastReadTS string, hasUnread bool) error {
@@ -186,6 +187,28 @@ func (db *DB) ReplaceWorkspaceReadState(workspaceID string, updates []ChannelRea
 		return fmt.Errorf("commit replace read-state: %w", err)
 	}
 	return nil
+}
+
+// ReplaceChannelReadState writes client.counts' has_unread and
+// mention_count for one channel, but only if the row still equals old,
+// the state read before the request was sent. Any message, mark or other
+// snapshot stored since then is newer than the answer and must win. It
+// reports whether it wrote.
+func (db *DB) ReplaceChannelReadState(channelID string, old ReadState, hasUnread bool, mentionCount int) (bool, error) {
+	res, err := db.conn.Exec(
+		`UPDATE channels SET has_unread = ?, mention_count = ?
+		 WHERE id = ? AND last_read_ts = ? AND has_unread = ? AND mention_count = ? AND latest_synced_ts = ?`,
+		boolToInt(hasUnread), mentionCount,
+		channelID, old.LastReadTS, boolToInt(old.HasUnread), old.MentionCount, old.LatestTS,
+	)
+	if err != nil {
+		return false, fmt.Errorf("replacing channel read state: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("replacing channel read state: rows affected: %w", err)
+	}
+	return n > 0, nil
 }
 
 // GetChannelReadState returns the read state for a single channel.

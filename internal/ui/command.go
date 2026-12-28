@@ -7,7 +7,7 @@
 // executeCommand parses a command line (without the leading ':')
 // and dispatches through the commands map — the designated
 // extension point for :commands (ws, marks, sp, vsp, q, only, activity,
-// huddle, help, version).
+// huddle, follow, unfollow, help, version).
 package ui
 
 import (
@@ -17,6 +17,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/wintree"
 )
@@ -58,6 +59,8 @@ var commands = map[string]commandFunc{
 	"schedule":   cmdSchedule,
 	"todo":       cmdTodo,
 	"todos":      cmdTodos,
+	"follow":     cmdFollow,
+	"unfollow":   cmdUnfollow,
 }
 
 // cmdVersion toasts the running build's version and short commit (see
@@ -131,6 +134,46 @@ func cmdHuddle(a *App, _ commandArgs) tea.Cmd {
 	}
 	url := slackurl.HuddleURL(a.activeTeamID, channelID)
 	return tea.Batch(a.clipboardWrite(url), toastWithClear(a, "Copied huddle link", 2*time.Second))
+}
+
+// cmdFollow and cmdUnfollow turn a thread's reply notifications on and
+// off, on Slack's side. They are two commands rather than a toggle so
+// that neither can go the wrong way on a stale local subscription; the M
+// key is cmdUnfollow.
+func cmdFollow(a *App, _ commandArgs) tea.Cmd   { return a.setSelectedThreadFollowed(true) }
+func cmdUnfollow(a *App, _ commandArgs) tea.Cmd { return a.setSelectedThreadFollowed(false) }
+
+func (a *App) setSelectedThreadFollowed(follow bool) tea.Cmd {
+	channelID, threadTS := a.selectedThread()
+	if channelID == "" || threadTS == "" {
+		return toastWithClear(a, "No thread selected", 2*time.Second)
+	}
+	k := threadKey{ids.TeamID(a.activeTeamID), channelID, threadTS}
+	if _, inFlight := a.threadFollows[k]; inFlight {
+		a.threadFollows[k] = follow
+		return nil
+	}
+	return a.sendThreadFollow(k, follow)
+}
+
+// threadKey names a thread across workspaces.
+type threadKey struct {
+	team    ids.TeamID
+	channel ids.ChannelID
+	thread  ids.ThreadTS
+}
+
+func (a *App) sendThreadFollow(k threadKey, follow bool) tea.Cmd {
+	cmd := teaCmd(a.threads.SetFollowed(k.team, k.channel, k.thread, follow))
+	if cmd == nil {
+		delete(a.threadFollows, k)
+		return toastWithClear(a, "Following threads is not available here", 3*time.Second)
+	}
+	if a.threadFollows == nil {
+		a.threadFollows = map[threadKey]bool{}
+	}
+	a.threadFollows[k] = follow
+	return cmd
 }
 
 // cmdSplit / cmdVSplit create a stacked / side-by-side split of the

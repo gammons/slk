@@ -32,9 +32,10 @@ func TestToggleCollapse_OnSelectedHeader(t *testing.T) {
 		{ID: "C1", Name: "general", Type: "channel"},
 		{ID: "D1", Name: "alice", Type: "dm"},
 	})
-	// Cursor: Threads → Drafts → Activity → Direct Messages header.
+	// Cursor: Threads → Drafts → Activity → Find a DM → Direct Messages header.
 	m.MoveDown() // Drafts
 	m.MoveDown() // Activity
+	m.MoveDown() // Find a DM
 	m.MoveDown() // Direct Messages header
 	name, ok := m.IsSectionHeaderSelected()
 	if !ok || name != "Direct Messages" {
@@ -216,6 +217,7 @@ func TestToggleCollapse_PreservesCursorOnHeader(t *testing.T) {
 	})
 	m.MoveDown() // onto Drafts row
 	m.MoveDown() // onto Activity row
+	m.MoveDown() // onto Find a DM row
 	m.MoveDown() // onto DM header
 	if name, _ := m.IsSectionHeaderSelected(); name != "Direct Messages" {
 		t.Fatalf("precondition: expected DM header, got %q", name)
@@ -329,4 +331,27 @@ func TestShowUnreadInCollapsed_CursorFallsBackToHeader(t *testing.T) {
 	if name, ok := m.IsSectionHeaderSelected(); !ok || name != "Channels" {
 		t.Errorf("cursor should fall back to the Channels header, got name=%q ok=%v", name, ok)
 	}
+}
+
+// The saved state is a header the user toggled, so it wins over where
+// config says a section starts, in either section mode.
+func TestSetCollapsedSections_WinsOverTheStartingState(t *testing.T) {
+	t.Run("config sections", func(t *testing.T) {
+		m := New([]ChannelItem{{ID: "C1", Name: "general", Type: "channel"}})
+		m.SetCollapsedSections(map[string]bool{"Channels": false})
+		if m.IsCollapsed("Channels") {
+			t.Error("Channels is collapsed, want it expanded as saved")
+		}
+	})
+	t.Run("Slack sections", func(t *testing.T) {
+		m := New([]ChannelItem{{ID: "C1", Name: "general", Type: "channel", Section: "L1"}})
+		m.SetSectionsProvider(&fakeProvider{ready: true, sections: []SectionMeta{{ID: "L1", Name: "Alerts", Type: "standard"}}})
+		m.SetCollapsedSections(map[string]bool{"L1": true})
+		if !m.IsCollapsed("L1") {
+			t.Error("L1 is expanded, want it collapsed as saved")
+		}
+		if view := m.View(20, 30); strings.Contains(view, "general") {
+			t.Errorf("collapsed section still draws its channel:\n%s", view)
+		}
+	})
 }

@@ -16,6 +16,7 @@ import (
 // config.
 type uiSettings struct {
 	TimestampFormat  string
+	DynamicTitle     bool
 	MentionPills     bool
 	TypingIndicators bool
 	StaleAfter       time.Duration
@@ -36,6 +37,8 @@ type uiSettings struct {
 	StartCollapsed bool
 	// ShowUnreadInCollapsed is [sidebar] show_unread_in_collapsed.
 	ShowUnreadInCollapsed bool
+	// CatchUp is [sidebar] catch_up.
+	CatchUp bool
 	// StayInInsertAfterSend is [compose] stay_in_insert_after_send
 	// (default off).
 	StayInInsertAfterSend bool
@@ -68,6 +71,7 @@ func sidebarStyleFromConfig(s config.Sidebar) ui.SidebarStyle {
 func uiSettingsFromConfig(cfg config.Config) uiSettings {
 	return uiSettings{
 		TimestampFormat:        cfg.Appearance.TimestampFormat,
+		DynamicTitle:           cfg.Appearance.DynamicTitle,
 		MentionPills:           cfg.Sidebar.MentionPills,
 		TypingIndicators:       cfg.Animations.TypingIndicators,
 		StaleAfter:             time.Duration(cfg.Sidebar.HideInactiveAfterDays) * 24 * time.Hour,
@@ -76,6 +80,7 @@ func uiSettingsFromConfig(cfg config.Config) uiSettings {
 		SidebarStyle:           sidebarStyleFromConfig(cfg.Sidebar),
 		StartCollapsed:         cfg.Sidebar.StartCollapsed,
 		ShowUnreadInCollapsed:  cfg.Sidebar.ShowUnreadInCollapsed,
+		CatchUp:                cfg.Sidebar.CatchUp,
 		MouseWheelLines:        cfg.Appearance.MouseWheelLines,
 		ColoredUsernames:       cfg.Appearance.ColoredUsernames,
 		Compact:                cfg.Appearance.Compact,
@@ -102,6 +107,7 @@ func applyUISettings(app *ui.App, s uiSettings) {
 	app.SetNowTimestampFormatter(func() string {
 		return time.Now().Format(s.TimestampFormat)
 	})
+	app.SetDynamicTitle(s.DynamicTitle)
 	app.SetTypingEnabled(s.TypingIndicators)
 	app.SetRightAlignBadges(s.RightAlignBadges)
 	app.SetChannelIndent(s.ChannelIndent)
@@ -111,6 +117,7 @@ func applyUISettings(app *ui.App, s uiSettings) {
 	app.SetHideDeactivatedUsers(s.HideDeactivatedUsers)
 	app.SetSidebarStartCollapsed(s.StartCollapsed)
 	app.SetSidebarShowUnreadInCollapsed(s.ShowUnreadInCollapsed)
+	app.SetSidebarCatchUp(s.CatchUp)
 	app.SetMouseWheelLines(s.MouseWheelLines)
 	app.SetColoredUsernames(s.ColoredUsernames)
 	app.SetCompact(s.Compact)

@@ -472,3 +472,20 @@ func (c *Client) SetActivityRead(ctx context.Context, itemType, key, feedTS stri
 	}
 	return parseOKResponse(method, raw)
 }
+
+// ClearActivity takes one item off the Activity feed via Slack's internal
+// activity.archive, the call behind the official clients' "Clear". Slack
+// keeps the item under its "Cleared notifications" filter. feedTS goes in
+// a field Slack calls ts here, not feed_ts as in activity.markRead.
+func (c *Client) ClearActivity(ctx context.Context, itemType, key, feedTS string) error {
+	const method = "activity.archive"
+	raw, err := c.postForm(ctx, method, url.Values{
+		"type": {itemType},
+		"key":  {key},
+		"ts":   {feedTS},
+	})
+	if err != nil {
+		return err
+	}
+	return parseOKResponse(method, raw)
+}

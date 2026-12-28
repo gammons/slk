@@ -527,6 +527,29 @@ func TestScrollEmojiPopupMovesHighlight(t *testing.T) {
 	}
 }
 
+func TestComposeCompletesMoonFaceAfterScrolling(t *testing.T) {
+	m := New("general")
+	m.SetWidth(80)
+	m.SetEmojiEntries(emoji.BuildEntries(nil))
+	_ = m.Focus()
+	m = typeChars(t, m, "hello :moon")
+	if got := m.EmojiPopupRows(); got != 5 {
+		t.Errorf("visible emoji rows = %d, want five", got)
+	}
+	const face = "full_moon_with_face"
+	for range len(m.emojiPicker.Filtered()) {
+		if selected, ok := m.emojiPicker.SelectedEntry(); ok && selected.Name == face {
+			m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+			if got, want := m.Value(), "hello :"+face+": "; got != want {
+				t.Fatalf("completed draft = %q, want %q", got, want)
+			}
+			return
+		}
+		m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	t.Fatalf("could not select %s from :moon", face)
+}
+
 func TestEmojiTrigger_RequiresWordBoundary(t *testing.T) {
 	m := New("general")
 	m.SetEmojiEntries(sampleEmojiEntries())

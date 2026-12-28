@@ -61,6 +61,7 @@ import (
 	"github.com/gammons/slk/internal/debuglog"
 	"github.com/gammons/slk/internal/ids"
 	imgpkg "github.com/gammons/slk/internal/image"
+	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
 
@@ -181,6 +182,7 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		if m.ChannelID == a.activeChannelID {
 			a.statusbar.SetSyncing(false)
 		}
+		a.useKnownAuthorNames(m.Messages)
 		for _, mm := range models {
 			mm.SetLoading(false)
 			mm.SetLastReadTS(m.LastReadTS)
@@ -225,6 +227,7 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		// window views the channel anymore — or scroll-backfill stays
 		// permanently disabled after navigating away mid-fetch.
 		delete(a.fetchingOlder, m.ChannelID)
+		a.useKnownAuthorNames(m.Messages)
 		for _, mm := range a.modelsForChannel(m.ChannelID) {
 			mm.SetLoading(false)
 			if m.AnchorTS != mm.OldestTS() {
@@ -305,7 +308,9 @@ var reduceChannels reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			}
 			return func() tea.Msg { return ToastMsg{Text: "Message not found in loaded history"} }, true
 		}
-		a.messagepane.SetMessages(m.Messages)
+		a.useKnownAuthorNames(m.Messages)
+		merged := mergeAroundWithNewer(m.Messages, a.messagepane.Messages())
+		a.messagepane.SetMessages(merged)
 		a.messagepane.SelectByTS(m.TargetTS)
 		return nil, true
 
@@ -664,4 +669,46 @@ func reduceChannelSelected(a *App, m ChannelSelectedMsg) (tea.Cmd, bool) {
 		a.channelFetchInFlight = m.ID
 		return tea.Batch(retargetCmd, spinnerTickCmd(), fetchCmd()), true
 	}
+}
+
+// mergeAroundWithNewer keeps messages already loaded after a fetched
+// around-window when a jump lands on an older message (search navigation,
+// permalink, mark). The around-window replaces the buffer so history can
+// load around the target, but dropping newer loaded messages left the pane
+// unable to move down past the target (and later messages vanished).
+//
+// Messages at or before the fetched window's newest TS stay authoritative
+// from the fetched slice. Existing messages newer than the window are
+// appended, deduped by TS (a pending local send can sit after real
+// messages). When the window and the existing tail do not connect, this
+// can leave an unpageable gap; that is still better than discarding the
+// already-loaded newest messages.
+func mergeAroundWithNewer(fetched, existing []messages.MessageItem) []messages.MessageItem {
+	if len(fetched) == 0 || len(existing) == 0 {
+		return fetched
+	}
+	last := fetched[len(fetched)-1].TS
+	if last == "" {
+		return fetched
+	}
+	seen := make(map[string]struct{}, len(fetched))
+	for i := range fetched {
+		if ts := fetched[i].TS; ts != "" {
+			seen[ts] = struct{}{}
+		}
+	}
+	out := make([]messages.MessageItem, len(fetched), len(fetched)+4)
+	copy(out, fetched)
+	for i := range existing {
+		ts := existing[i].TS
+		if ts <= last || ts == "" {
+			continue
+		}
+		if _, ok := seen[ts]; ok {
+			continue
+		}
+		seen[ts] = struct{}{}
+		out = append(out, existing[i])
+	}
+	return out
 }

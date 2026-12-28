@@ -229,6 +229,27 @@ var reduceSend reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 	return nil, false
 }
 
+// useKnownAuthorName gives a message that still shows its author's raw
+// user ID the name the UI already holds. The resolver runs on another
+// goroutine from the WebSocket handler and the fetchers: a name can land
+// before the message built without it is reduced, and no later
+// resolution will patch that row.
+func (a *App) useKnownAuthorName(msg *messages.MessageItem) {
+	if msg.UserID == "" || (msg.UserName != "" && msg.UserName != msg.UserID) {
+		return
+	}
+	if name := a.userNames[msg.UserID]; name != "" {
+		msg.UserName = name
+	}
+}
+
+// useKnownAuthorNames is useKnownAuthorName for a loaded page, in place.
+func (a *App) useKnownAuthorNames(msgs []messages.MessageItem) {
+	for i := range msgs {
+		a.useKnownAuthorName(&msgs[i])
+	}
+}
+
 // reduceNewMessage handles NewMessageMsg. Extracted because the
 // arm is ~100 lines covering six decision branches (change echo,
 // self-send dedup, early-arrival in-flight guard, the ephemeral
@@ -238,15 +259,7 @@ var reduceSend reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 	debuglog.Cache("NewMessageMsg: channel=%s ts=%s thread_ts=%s active=%s",
 		m.ChannelID, m.Message.TS, m.Message.ThreadTS, a.activeChannelID)
-	// The resolver runs on another goroutine from the WebSocket handler:
-	// a name can land before the event that shows it is reduced, so the
-	// item was built with the raw user ID and no later resolution will
-	// patch it. Use the name the UI already holds.
-	if m.Message.UserID != "" && (m.Message.UserName == "" || m.Message.UserName == m.Message.UserID) {
-		if name, ok := a.userNames[m.Message.UserID]; ok && name != "" {
-			m.Message.UserName = name
-		}
-	}
+	a.useKnownAuthorName(&m.Message)
 	if m.Changed {
 		debuglog.Cache("NewMessageMsg: channel=%s ts=%s decision=applied_change_echo",
 			m.ChannelID, m.Message.TS)
@@ -308,9 +321,17 @@ func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 			m.ChannelID, m.Message.TS)
 		return nil
 	}
+	isThreadReply := m.Message.ThreadTS != "" && m.Message.ThreadTS != m.Message.TS
 	// An app's message ends its "working" status in this channel even
 	// when the clearing ai_assistant_status never arrives.
 	if m.Message.UserID != "" {
+		if !m.Message.Ephemeral {
+			threadTS := ""
+			if isThreadReply {
+				threadTS = m.Message.ThreadTS
+			}
+			a.typing.clearUser(m.ChannelID, threadTS, m.Message.UserID)
+		}
 		a.typing.ClearBot(m.ChannelID, m.Message.UserID)
 	}
 	// Model writes fan out to EVERY window viewing the channel,
@@ -329,10 +350,10 @@ func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 			// The real shared message replaces the forward's local
 			// stand-in (AppendMessage would keep the stand-in).
 			mm.UpsertSelfSent(cloneMessageItem(m.Message))
-		} else if m.Message.ThreadTS == "" || m.Message.ThreadTS == m.Message.TS || isBroadcast {
+		} else if !isThreadReply || isBroadcast {
 			mm.AppendMessage(cloneMessageItem(m.Message))
 		}
-		if m.Message.ThreadTS != "" && m.Message.ThreadTS != m.Message.TS && !m.Message.Ephemeral {
+		if isThreadReply && !m.Message.Ephemeral {
 			mm.IncrementReplyCount(m.Message.ThreadTS, m.Message.TS, m.Message.UserID)
 		}
 	}
@@ -371,7 +392,7 @@ func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 		debuglog.Cache("NewMessageMsg: channel=%s ts=%s decision=ephemeral_display_only",
 			m.ChannelID, m.Message.TS)
 		onScreen := inOpenThreadPanel ||
-			(a.view == ViewChannels && m.ChannelID == a.activeChannelID && (m.Message.ThreadTS == "" || m.Message.ThreadTS == m.Message.TS))
+			(a.view == ViewChannels && m.ChannelID == a.activeChannelID && !isThreadReply)
 		if onScreen && messages.HasButtonActions(m.Message) {
 			return a.enqueueActionPrompt(actionPromptRef{
 				channelID: m.ChannelID, ts: m.Message.TS, threadTS: m.Message.ThreadTS,
@@ -379,7 +400,6 @@ func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 		}
 		return nil
 	}
-	isThreadReply := m.Message.ThreadTS != "" && m.Message.ThreadTS != m.Message.TS
 	isBroadcast := m.Message.Subtype == "thread_broadcast"
 
 	// Thread-eligible: a reply the user has on screen in the open
@@ -389,7 +409,7 @@ func reduceNewMessage(a *App, m NewMessageMsg) tea.Cmd {
 	// gates the flush (scheduleMarkFlush), so a blurred reply stays
 	// staged until the FocusMsg catch-up.
 	if isThreadReply && threadReplySeen {
-		a.recordThreadMark(m.ChannelID, m.Message.ThreadTS, m.Message.TS)
+		a.recordThreadMark(m.ChannelID, m.Message)
 	}
 
 	// Channel-eligible: top-level messages and thread_broadcasts. Plain

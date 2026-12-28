@@ -26,6 +26,8 @@ the status bar beside the prompt, with the current one highlighted.
 | `:drafts` | the sidebar's ✎ Drafts row, directly under Threads | List this workspace's Slack drafts. The sidebar opens them in the message pane (`Enter` jumps, `d` deletes); `:drafts` opens the same list as a dialog. Needs `[compose] sync_drafts` |
 | `:schedule [RFC3339 time]` | | Pick when Slack should send the focused text draft. Supplying an exact RFC3339 time skips the picker. Needs `[compose] sync_drafts` |
 | `:huddle` | `H` | Copy the huddle link of the conversation on screen. With the thread pane focused it's the thread's channel; in the Threads, Drafts or Activity view, the highlighted row's |
+| `:unfollow` | `M` | Turn off reply notifications for a thread, as Slack's "Turn off notifications for replies" does. It applies to every Slack client you use, and the thread leaves the Threads view. With the thread pane focused it's that thread; in the Threads or Activity view, the highlighted row's; otherwise the selected message's. @-mentions still notify |
+| `:follow` | | Turn them back on for the same choice of thread |
 | `:marks` | `'` (unless `[marks] show_jump_overlay` is off) | List every mark in the workspace with its channel and a preview of the message. `:marks` always shows the list, whatever `show_jump_overlay` says |
 | `:delmarks abc` | `Backspace` on a row in `:marks` | Delete marks by letter. `:delmarks a b c` works too; letters with no mark are ignored |
 | `:compact` | `appearance.compact` config option | Switch between standard and compact styles |
