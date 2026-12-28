@@ -1,6 +1,8 @@
 # Configuration
 
-Config lives at `~/.config/slk/config.toml`.
+Config lives at `~/.config/slk/config.toml`. It can be a symlink, for example
+into a dotfiles repo: slk saves its changes to the linked file and keeps the
+link. The linked file and its directory must be writable.
 
 ## Full example
 
