@@ -86,7 +86,7 @@ go install github.com/gammons/slk/cmd/slk@latest
 
 ## Build from source
 
-Requires Go 1.22+.
+Requires Go 1.27.1+.
 
 On Linux, `Ctrl+V` paste-to-upload needs slightly different setup depending on your session type.
 
