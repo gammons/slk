@@ -86,10 +86,12 @@ func TestStartSpellcheckGivesUpOnASlowDictionary(t *testing.T) {
 		cfg := config.Compose{Spellcheck: true, SpellcheckLanguages: []string{"tr_TR"}}
 		startSpellcheck(cfg, "", slow, func(msg tea.Msg) { got = append(got, spellMsgText(msg)) })
 		time.Sleep(9 * time.Second)
+		synctest.Wait()
 		if len(got) != 0 {
 			t.Errorf("sent %q before the limit", got)
 		}
 		time.Sleep(2 * time.Minute)
+		synctest.Wait()
 		want := []string{"Spellcheck is off: the tr_TR dictionary took too long to load"}
 		if fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("sent %q, want %q", got, want)
