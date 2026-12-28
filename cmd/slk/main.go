@@ -36,6 +36,7 @@ import (
 	"github.com/gammons/slk/internal/slack/edge"
 	"github.com/gammons/slk/internal/slackdesktop"
 	"github.com/gammons/slk/internal/slackhttp"
+	"github.com/gammons/slk/internal/spell"
 	"github.com/gammons/slk/internal/text"
 	"github.com/gammons/slk/internal/ui"
 	"github.com/gammons/slk/internal/ui/imgrender"
@@ -1880,6 +1881,7 @@ func run() error {
 	// and the sixel paint site for marked frames.
 	model := withChatStatus(app, terminalOutput, terminalChatStatusOSC())
 	p = tea.NewProgram(model, tea.WithOutput(terminalOutput))
+	startSpellcheck(cfg.Compose, filepath.Join(xdgConfig(), "dictionary.txt"), spell.Load, p.Send)
 
 	// `slk --open <permalink>` from another terminal lands here.
 	if ctl, err := startControlSocket(controlSocketPath(), p.Send); err != nil {
