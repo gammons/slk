@@ -722,6 +722,18 @@ func TestNormalModeKeys(t *testing.T) {
 			},
 		},
 		{
+			name:     "tab wraps from the right edge to the sidebar",
+			opts:     normalOpts(),
+			setup:    func(t *testing.T, a *App) { focusThreadPanel(t, a) },
+			key:      keyCode(tea.KeyTab),
+			wantMode: ModeNormal,
+			assert: func(t *testing.T, a *App, _ tea.Cmd) {
+				if a.focusedPanel != PanelSidebar {
+					t.Errorf("focusedPanel = %v, want PanelSidebar", a.focusedPanel)
+				}
+			},
+		},
+		{
 			name:     "shift+tab moves focus messages -> sidebar",
 			opts:     normalOpts(),
 			setup:    func(t *testing.T, a *App) { focusThreadPanel(t, a); focusMessages(t, a) },
@@ -991,6 +1003,30 @@ func TestNormalModeKeys(t *testing.T) {
 			name:     "l focuses the next panel (messages -> thread)",
 			opts:     normalOpts(),
 			setup:    func(t *testing.T, a *App) { focusThreadPanel(t, a); focusMessages(t, a) },
+			key:      keyPress('l'),
+			wantMode: ModeNormal,
+			assert: func(t *testing.T, a *App, _ tea.Cmd) {
+				if a.focusedPanel != PanelThread {
+					t.Errorf("focusedPanel = %v, want PanelThread", a.focusedPanel)
+				}
+			},
+		},
+		{
+			name:     "l at the right edge does not wrap to the sidebar",
+			opts:     normalOpts(),
+			setup:    func(t *testing.T, a *App) { focusMessages(t, a) },
+			key:      keyPress('l'),
+			wantMode: ModeNormal,
+			assert: func(t *testing.T, a *App, _ tea.Cmd) {
+				if a.focusedPanel != PanelMessages {
+					t.Errorf("focusedPanel = %v, want PanelMessages", a.focusedPanel)
+				}
+			},
+		},
+		{
+			name:     "l at the right edge with a thread stays on the thread",
+			opts:     normalOpts(),
+			setup:    func(t *testing.T, a *App) { focusThreadPanel(t, a) },
 			key:      keyPress('l'),
 			wantMode: ModeNormal,
 			assert: func(t *testing.T, a *App, _ tea.Cmd) {

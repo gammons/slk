@@ -40,13 +40,13 @@ func TestAppFocusCycle(t *testing.T) {
 	}
 
 	app.FocusNext()
-	if app.focusedPanel != PanelSidebar {
-		t.Errorf("expected focus to wrap to sidebar, got %d", app.focusedPanel)
+	if app.focusedPanel != PanelMessages {
+		t.Errorf("expected focus to stay on messages at the right edge, got %d", app.focusedPanel)
 	}
 
 	app.FocusPrev()
-	if app.focusedPanel != PanelMessages {
-		t.Errorf("expected focus on messages after prev, got %d", app.focusedPanel)
+	if app.focusedPanel != PanelSidebar {
+		t.Errorf("expected focus on sidebar after prev, got %d", app.focusedPanel)
 	}
 }
 

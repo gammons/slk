@@ -2919,7 +2919,15 @@ func (a *App) clearSelections() {
 	a.threadPanel.ClearSelection()
 }
 
-func (a *App) FocusNext() {
+// FocusNext moves focus right (l/right). At the right edge it stops
+// instead of wrapping back to the sidebar.
+func (a *App) FocusNext() { a.focusNext(false) }
+
+// FocusNextWrap moves focus right and wraps from the right edge back to
+// the sidebar (Tab).
+func (a *App) FocusNextWrap() { a.focusNext(true) }
+
+func (a *App) focusNext(wrap bool) {
 	a.cancelEdit()
 	a.clearSelections()
 	if a.focusedPanel == PanelWorkspace {
@@ -2935,7 +2943,7 @@ func (a *App) FocusNext() {
 		if a.threadVisible {
 			if a.focusedPanel == PanelMessages {
 				a.focusedPanel = PanelThread
-			} else {
+			} else if wrap {
 				a.focusedPanel = PanelMessages
 			}
 		}
@@ -2947,11 +2955,13 @@ func (a *App) FocusNext() {
 	case PanelMessages:
 		if a.threadVisible {
 			a.focusedPanel = PanelThread
-		} else {
+		} else if wrap {
 			a.focusedPanel = PanelSidebar
 		}
 	case PanelThread:
-		a.focusedPanel = PanelSidebar
+		if wrap {
+			a.focusedPanel = PanelSidebar
+		}
 	}
 }
 
