@@ -25,7 +25,7 @@ image_loading = "trusted" # which message images load without asking:
                           #   off:     never load message images; they stay links
                           # Avatars and custom emoji are not affected.
 trusted_image_hosts = []  # extra hosts (and their subdomains) to load in "trusted"
-                          # mode, https only, e.g. ["githubassets.com"]
+                          # mode, https only, e.g. ["githubassets.com"]; "*" trusts all
 
 [appearance]
 theme = "dracula"
