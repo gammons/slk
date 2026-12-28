@@ -96,6 +96,20 @@ func TestLatin1Dictionary(t *testing.T) {
 	assertSpelling(t, mustLoad(t, filepath.Join(dir, "xx"), ""), "café", "cafe")
 }
 
+// Italian's dictionary, for one, doesn't map the curly apostrophe.
+func TestCurlyApostropheInAnyDictionary(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "xx.aff"), "SET UTF-8\n")
+	writeFile(t, filepath.Join(dir, "xx.dic"), "1\ndell'anno\n")
+	assertSpelling(t, mustLoad(t, filepath.Join(dir, "xx"), ""),
+		"dell'anno dell’anno", "dell'ano dell’ano")
+}
+
+func TestChatWords(t *testing.T) {
+	assertSpelling(t, mustLoad(t, "en_US", ""),
+		"pls plz idk tbh afaik iirc lgtm ack creds impl deps signin pre-commit naïve résumé façade fiancé cliché voilà", "")
+}
+
 func TestMissingDictionary(t *testing.T) {
 	_, _, err := Load("zz_ZZ", "")
 	if err == nil || !strings.Contains(err.Error(), "zz_ZZ") {

@@ -38,12 +38,19 @@ func (c *Checker) Spell(word string) bool {
 	if c.c.Spell(word) {
 		return true
 	}
+	// Only some dictionaries know the curly apostrophe.
+	if straight := strings.ReplaceAll(word, "’", "'"); straight != word {
+		word = straight
+		if c.c.Spell(word) {
+			return true
+		}
+	}
 	if !c.english {
 		return false
 	}
 	// The dictionary lists which of its nouns take 's, but the words
 	// added to it take it as well.
-	stem, ok := strings.CutSuffix(strings.ReplaceAll(word, "’", "'"), "'s")
+	stem, ok := strings.CutSuffix(word, "'s")
 	return ok && c.c.Spell(stem)
 }
 

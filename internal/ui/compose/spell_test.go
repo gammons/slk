@@ -234,6 +234,29 @@ func TestWorkspaceNamesAreAccepted(t *testing.T) {
 	assertUnderlined(t, m.View(80, false), "Ammnos", "Ammnos's", "Ammnos’s", "gammnos")
 }
 
+// flagAll reports every word misspelled except the ones it holds.
+type flagAll map[string]bool
+
+func (f flagAll) Misspelled(word string) bool { return !f[word] }
+
+func TestHyphenAndApostropheNamesAreAccepted(t *testing.T) {
+	m := New("general")
+	m.SetWidth(120)
+	m.SetSpelling(flagAll{"approved": true}, false)
+	m.SetUsers([]mentionpicker.User{
+		{ID: "U1", DisplayName: "Anna Kowalczyk-Nowak"},
+		{ID: "U2", DisplayName: "Jean-Luc Picard"},
+		{ID: "U3", DisplayName: "Rory D'angelo"},
+		{ID: "U4", DisplayName: "Siobhan O’brien"},
+	})
+	m.SetValue("Kowalczyk-Nowak Nowak Jean-Luc Jean-Luc's D'angelo D’angelo D’angelo’s O'brien Anna-approved")
+	assertUnderlined(t, m.View(120, false))
+
+	// A name does not excuse a typo next to it.
+	m.SetValue("Anna-aproved well-knwn")
+	assertUnderlined(t, m.View(120, false), "Anna-aproved", "well-knwn")
+}
+
 func TestSlowCheckerDoesNotBlockView(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)

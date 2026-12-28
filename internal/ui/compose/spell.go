@@ -2,6 +2,7 @@ package compose
 
 import (
 	"image/color"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -79,7 +80,7 @@ func (m Model) drawSpelling(view string, bg color.Color, focused bool) string {
 		if w.Start <= cursor && cursor <= w.End {
 			continue
 		}
-		bad[i] = !sp.names[nameKey(w.Text)] && sp.svc.Misspelled(w.Text)
+		bad[i] = sp.misspelled(w.Text)
 	}
 
 	style := lipgloss.NewStyle().Foreground(styles.TextPrimary).Background(bg)
@@ -108,6 +109,18 @@ func (m Model) drawSpelling(view string, bg color.Color, focused bool) string {
 		rows[i] = lipgloss.StyleRanges(rows[i], r...)
 	}
 	return strings.Join(rows, "\n")
+}
+
+// misspelled reports whether to mark word, which may be or hold a name.
+func (sp *spelling) misspelled(word string) bool {
+	// "Jean-Luc", "Anna-approved": the parts that aren't names have to be
+	// words.
+	parts := strings.Split(word, "-")
+	rest := slices.DeleteFunc(slices.Clone(parts), func(p string) bool { return sp.names[nameKey(p)] })
+	if len(rest) == len(parts) {
+		return sp.svc.Misspelled(word)
+	}
+	return slices.ContainsFunc(rest, sp.svc.Misspelled)
 }
 
 // layOut finds the words of text and their cells, unless it already has.
@@ -158,29 +171,30 @@ func wordCells(text string, width int, ws []words.Word) []cellSpan {
 	return out
 }
 
-// nameWords returns the words of people's names and handles as nameKeys.
+// nameWords returns the words of people's names and handles as nameKeys,
+// D'angelo both whole and in its parts.
 func nameWords(users []mentionpicker.User) map[string]bool {
 	names := map[string]bool{}
 	notLetter := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) }
+	notInName := func(r rune) bool { return notLetter(r) && r != '\'' }
 	for _, u := range users {
 		for _, s := range []string{u.DisplayName, u.Username} {
-			for _, w := range strings.FieldsFunc(s, notLetter) {
-				names[strings.ToLower(w)] = true
+			s = strings.ToLower(strings.ReplaceAll(s, "’", "'"))
+			for _, w := range strings.FieldsFunc(s, notInName) {
+				names[strings.Trim(w, "'")] = true
+				for _, part := range strings.FieldsFunc(w, notLetter) {
+					names[part] = true
+				}
 			}
 		}
 	}
 	return names
 }
 
-// nameKey is word as nameWords lists it: lowercase and without 's.
+// nameKey is word as nameWords lists it: lowercase, with straight
+// apostrophes and without 's.
 func nameKey(word string) string {
-	word = strings.ToLower(word)
-	for _, s := range []string{"'s", "’s"} {
-		if stem, ok := strings.CutSuffix(word, s); ok {
-			return stem
-		}
-	}
-	return word
+	return strings.TrimSuffix(strings.ToLower(strings.ReplaceAll(word, "’", "'")), "'s")
 }
 
 // wrapRunes wraps a line as the textarea draws it. It is a copy of the

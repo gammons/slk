@@ -21,6 +21,9 @@ Vercel
 Wayland
 Webpack
 Zendesk
+ack
+acked
+afaik
 allowlist
 allowlists
 api
@@ -49,11 +52,14 @@ changelogs
 chatbot
 chatbots
 cli
+cliché
+clichés
 codebase
 codebases
 codegen
 config
 configs
+creds
 cron
 cronjob
 cronjobs
@@ -66,6 +72,7 @@ dedupe
 deduped
 deduping
 denylist
+deps
 deserialize
 dev
 devs
@@ -81,6 +88,10 @@ eod
 failover
 failovers
 fallbacks
+façade
+façades
+fiancé
+fiancée
 filesystem
 filesystems
 fixup
@@ -108,8 +119,12 @@ hotfixes
 http
 https
 idempotency
+idk
+iirc
 imho
 imo
+impl
+impls
 init
 inlined
 intl
@@ -120,6 +135,7 @@ keymap
 keymaps
 keyspace
 kubectl
+lgtm
 lifecycle
 linter
 linters
@@ -140,6 +156,7 @@ mutexes
 namespace
 namespaced
 namespaces
+naïve
 nginx
 nullable
 oauth
@@ -157,8 +174,11 @@ passthrough
 permalink
 permalinks
 plaintext
+pls
+plz
 png
 postgres
+pre-commit
 preload
 preloaded
 prepended
@@ -187,6 +207,8 @@ rollouts
 runbook
 runbooks
 runtimes
+résumé
+résumés
 sandboxed
 sandboxing
 scalable
@@ -198,6 +220,8 @@ serverless
 sharding
 shortcode
 shortcodes
+signin
+signins
 signup
 signups
 sql
@@ -221,6 +245,7 @@ subnets
 subquery
 sudo
 superset
+tbh
 templated
 templating
 terraform
@@ -255,6 +280,7 @@ utils
 validator
 validators
 viewport
+voilà
 walkthrough
 walkthroughs
 webapp
