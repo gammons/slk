@@ -60,6 +60,10 @@ internal/slack/edge/    edgeapi: conditional revalidation, server-side search
 internal/bootstrap/     startup fetch orchestration
 internal/cache/         SQLite cache (a cache, not a source of truth)
 internal/config/        TOML config
+internal/spell/         composer spellcheck: go-hunspell behind Checker, the
+                        bundled en_US dictionary, and the background worker.
+                        internal/spell/words is the pure tokenizer the TUI
+                        may import; internal/spell itself it may not
 internal/demo/          fake workspaces + services behind the hidden
                         `slk --demo` flag; for recording README GIFs only
 ```
@@ -371,6 +375,9 @@ scrollbars, date formatting, case folding, or ID formatting: it already exists.
 | An avatar as a sixel image on a sixel terminal, placed like an inline image with the half-block avatar as its fallback | `avatar.(*Cache).SetSixel` / `GetSixel` (key = user + content hash); `core.SixelAvatarService` (optional, `core.NewSixelAvatarService`), which `App.SetAvatarService` type-asserts; `messages.SixelAvatarFunc` via `SetSixelAvatarFunc` on both panes and `messages.SixelAvatar(fn, userID)` into `RenderOptions.AvatarSixel`/`AvatarSixelKey`, which `RenderMessage` records as a `SixelImage` at row 0, col 1 when `SixelRows` is on; `avatar.(*Cache).Invalidate` after a cell-size change drops every render and releases the inflight set, and preloads started before it drop their results |
 | The blank cells right of and below a sixel avatar, which a terminal's sixel cursor advance paints with its default background (a black L around the avatar) | `SixelImage.margin` (set only for the avatar) -> `SixelPaint.MarginSGR` -> `SixelPlacement.MarginSGR`; `messages.PlaceSixel` fills it from `messages.MarginBgANSI(selected, focused, mentionsSelf)` (selection tint, mention tint via `MentionTintBgANSI`, else the theme background); `writeSixelAt` repaints those cells after the image bytes; `absoluteWindowSixelPlacements` drops the margin when it would land on a pane border |
 | Vi normal-mode editing of a text buffer (motions, operators, text objects, counts, undo, `.`) | `vimedit.Editor` (pure: takes text + row/col, returns the result); the composer glue is `compose.Model.VimKey` / `VimEndInsert` / `SetVimNormal`, the mode is `ModeComposeNormal` (`mode_compose_normal.go`, `[compose] vim_mode`). A check that means "keys go to a composer" is `Mode.composing()`, not `== ModeInsert` |
+| The words of a chat message worth spell checking, with byte offsets (code, links, addresses, paths, mentions, channels, emoji codes, a leading slash command and identifiers left out) | `words.Split(text)` (`internal/spell/words`) |
+| Is a word spelled correctly? | `spell.Load(language, wordFile)` → `(*spell.Checker).Spell` (`internal/spell/checker.go`; `extra.txt` holds chat and software words the bundled dictionary lacks). From a draw path never call it directly: one word can take tens of ms. `spell.NewAsync(spell, checked)` answers from memory as a `core.SpellService` and checks unknown words on its own goroutine. Wired by `startSpellcheck` (`cmd/slk/spell.go`), delivered as `SpellReadyMsg` / `SpellCheckedMsg` / `SpellProblemMsg` (`internal/ui/reducer_spell.go`) |
+| Underline words in the composer's drawn textarea | `(*compose.Model).SetSpelling(svc, plain)`; `drawSpelling`, `wordCells(text, width, words)` (the rows and columns each word is drawn at) and `wrapRunes` (a copy of the textarea's unexported `wrap`, pinned to it by `TestWrapRunesMatchesTextarea`) in `internal/ui/compose/spell.go` |
 | Copy text to the clipboard | `App.clipboardWrite` / `SetClipboardWriter`; `cmd/slk/newClipboardWriter` selects local macOS `pbcopy` or terminal OSC 52 |
 | Turn pasted or dropped text into the file paths it may name, undoing a terminal's shell quoting (backslash escapes, single or double quotes, `file://` URLs) | `filePathCandidates(text)` returns the literal reading first, then the unquoted one; stat them in that order and keep the first regular file. Built on `unshellPath(s)` / `unshellPathSep(s, sep)` (a backslash is never an escape on Windows) and `unescapeBackslashes(s)` (`internal/ui/app.go`). `tryAttachFromClipboard` is the caller |
 | The running build's identity as text: the full line (`slk v1.2.3 (commit …, built …)`) or the short form for the status bar (`v1.2.3 · abc1234`, version alone when no commit was stamped) | `version.Line(version, commit, date)` (what `slk --version` prints), `version.Short(version, commit)` (what `:version` shows, set on the App by `SetBuildInfo`) (`internal/version`) |
@@ -596,6 +603,7 @@ greppable by name; no line numbers, because these files move.
 | The ANSI line whose plain text contains a string, so a highlight can be checked on that row; the selected-message highlight's background SGR (`48;2;R;G;B`), focused or not | `rawLineContaining(view, text)`, `selectionTintSGR(focused)` (`internal/ui/insert_mode_highlight_test.go`) |
 | The `38;2` / `48;2` SGR fragment lipgloss emits for a color, and a rendered line through its left ▌ | `sgrChannel(ground, c)`, `borderHead(line)` (`internal/ui/compose/model_test.go`, `package compose`) |
 | Compare two sidebar rows' ANSI styling with the text removed, and whether a row carries bold (`\x1b[1m` or `\x1b[1;`) | `sgrCodes(s)`, `rowBold(s)` (`internal/ui/sidebar/drafts_row_test.go`, `package sidebar`) |
+| The runs of underlined text in a rendered view; a composer with typos underlined | `underlined(view)`, `spellBox(t, width, text)`, `fakeSpell` (`internal/ui/compose/spell_test.go`, `package compose`) |
 
 ### Known duplication — do not add to it
 
