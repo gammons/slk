@@ -110,6 +110,13 @@ var reduceWorkspace reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 		// App.Update only mutates the active workspace's UI models.
 		return nil, true
 
+	case ChannelFinderItemUpdatedMsg:
+		if m.Item.ID != "" {
+			a.channelFinder.Upsert(m.Item)
+			a.presence.syncChannelHeaders(a)
+		}
+		return nil, true
+
 	case SectionsRefreshedMsg:
 		if m.TeamID == a.activeTeamID {
 			a.SetChannels(m.Channels)

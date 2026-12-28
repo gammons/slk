@@ -168,6 +168,10 @@ type ChannelFinderItem struct {
 	Type     string // channel, dm, group_dm, private, threads
 	Presence string // for DMs: active, away
 	Joined   bool   // true if the user is already a member; false for browseable public channels
+	// Topic is the conversation's topic when the engine exposes one
+	// (Matrix room topic), so a room opened from the finder outside the
+	// active sidebar still gets its header topic.
+	Topic string
 	// DMUserID is the peer's user ID for a one-to-one DM or app DM, empty
 	// for everything else. Hiding deactivated users matches on it.
 	DMUserID string

@@ -884,6 +884,16 @@ func (m Model) Items() []core.ChannelFinderItem {
 	return append([]core.ChannelFinderItem(nil), m.items...)
 }
 
+// Item returns the finder row for channelID, if the finder holds one.
+func (m Model) Item(channelID string) (core.ChannelFinderItem, bool) {
+	for _, it := range m.items {
+		if it.ID == channelID {
+			return it, true
+		}
+	}
+	return core.ChannelFinderItem{}, false
+}
+
 // StatusFor returns the DM status set on channelID via SetStatus, the
 // zero value when none is set.
 func (m Model) StatusFor(channelID string) peerstatus.Status {
