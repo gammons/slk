@@ -115,6 +115,9 @@ func (m *Model) Home() *core.AppHome { return m.home }
 
 // SetChannelName names the conversation whose Home tab this is; it
 // heads the panel. An unchanged name costs no redraw.
+// ChannelName is the channel name SetChannelName last recorded.
+func (m *Model) ChannelName() string { return m.channelName }
+
 func (m *Model) SetChannelName(name string) {
 	if m.channelName == name {
 		return

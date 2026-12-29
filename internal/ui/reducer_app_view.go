@@ -105,6 +105,47 @@ var reduceAppView reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return appViewRefreshMsg{teamID: team, viewID: viewID}
 		}), true
 
+	case appViewSubmittedMsg:
+		a.appViewSubmitting = false
+		if m.teamID != a.activeTeamID || !a.appViewShows(m.viewID) {
+			// The dialog was replaced or dismissed while the submit
+			// was in flight; its answer is not this screen's business.
+			return nil, true
+		}
+		if m.err != nil {
+			return toastWithClear(a, "Could not submit: "+m.err.Error(), 4*time.Second), true
+		}
+		if len(m.errors) > 0 {
+			// The app refused the submission; keep the dialog (and the
+			// typed values) and surface the first field error.
+			for _, msg := range m.errors {
+				return toastWithClear(a, msg, 4*time.Second), true
+			}
+		}
+		switch m.action {
+		case "clear":
+			a.closeAppView()
+		case "push", "update":
+			if m.view != nil {
+				// Advance the content generation: a views.get fetch
+				// that started before this submission captured the
+				// older generation and must not overwrite this answer.
+				a.appViewGen++
+				a.appView.SetView(m.view)
+				if a.appViewBehind {
+					// The chooser holds the old dialog's actions; close
+					// it before its buttons can press something the app
+					// has replaced.
+					a.closeAppViewPrompt()
+					a.SetMode(ModeAppView)
+				}
+			}
+		default:
+			// An answer with no view and no action leaves the dialog
+			// as it was.
+		}
+		return nil, true
+
 	case appViewRefreshMsg:
 		if m.teamID != a.activeTeamID || !a.appViewShows(m.viewID) {
 			return nil, true

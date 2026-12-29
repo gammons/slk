@@ -203,6 +203,42 @@ func TestParseInputBlock(t *testing.T) {
 	}
 }
 
+// The modal text-like elements (number, email, url) parse like a
+// plain-text input: editable, with the action id and initial value.
+func TestParseNumberEmailURLInputs(t *testing.T) {
+	label := slack.NewTextBlockObject("plain_text", "Amount", false, false)
+	hint := slack.NewTextBlockObject("plain_text", "optional", false, false)
+	ph := slack.NewTextBlockObject("plain_text", "Say how much", false, false)
+
+	num := slack.NewNumberInputBlockElement(ph, "budget", false)
+	num.InitialValue = "600"
+	email := slack.NewEmailTextInputBlockElement(ph, "email")
+	email.InitialValue = "a@b.c"
+	url := slack.NewURLTextInputBlockElement(ph, "url")
+
+	for _, tc := range []struct {
+		el    slack.BlockElement
+		kind  string
+		value string
+	}{
+		{num, "number_input", "600"},
+		{email, "email_text_input", "a@b.c"},
+		{url, "url_text_input", ""},
+	} {
+		blocks := slack.Blocks{BlockSet: []slack.Block{slack.NewInputBlock("b1", label, hint, tc.el)}}
+		ib, ok := Parse(blocks)[0].(InputBlock)
+		if !ok {
+			t.Fatalf("%s: got %T, want InputBlock", tc.kind, Parse(blocks)[0])
+		}
+		if ib.ElementKind != tc.kind || ib.Value != tc.value || !ib.IsTextInput() {
+			t.Errorf("%s: input = %+v, want an editable field with value %q", tc.kind, ib, tc.value)
+		}
+		if ib.ActionID == "" || ib.Placeholder != "Say how much" {
+			t.Errorf("%s: action id / placeholder = %q / %q", tc.kind, ib.ActionID, ib.Placeholder)
+		}
+	}
+}
+
 func TestParseUnknownBlockTypePreservesType(t *testing.T) {
 	in := slack.Blocks{BlockSet: []slack.Block{
 		&slack.UnknownBlock{Type: slack.MessageBlockType("video")},

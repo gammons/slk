@@ -43,7 +43,18 @@ type appHomeActionPressedMsg struct {
 // message (a permalink or a saved position): the tab is still fetched,
 // for t, but must not replace the message the navigation is about.
 func (a *App) fetchAppHomeCmd(teamID, channelID, channelName string, autoShow bool) tea.Cmd {
-	a.appHome.Clear()
+	return a.appHomeFetchCmd(teamID, channelID, channelName, autoShow, true)
+}
+
+// appHomeFetchCmd is the Home tab's fetch. clear empties the tab while
+// the request runs (a channel switch); keeping it leaves the current
+// content until the answer replaces it (the t toggle's refresh, which
+// must not blank a working tab the user is looking at, and must not
+// leave it blank when the request fails).
+func (a *App) appHomeFetchCmd(teamID, channelID, channelName string, autoShow, clear bool) tea.Cmd {
+	if clear {
+		a.appHome.Clear()
+	}
 	a.appHomeChannelID = channelID
 	a.appHomeAutoShow = autoShow
 	// Another conversation's press must not keep animating here.
@@ -185,7 +196,10 @@ func (a *App) toggleAppHome() tea.Cmd {
 	}
 	a.sidebar.ClearActiveView()
 	a.view = ViewAppHome
-	return nil
+	// The web client refreshes the Home tab every time the user enters
+	// it; match that, so a tab shown earlier does not keep stale
+	// content. The refresh keeps the tab on screen (autoShow false).
+	return a.appHomeFetchCmd(a.activeTeamID, a.appHomeChannelID, a.appHome.ChannelName(), false, false)
 }
 
 // clickAppHomeAction is a mouse click on the Home tab's button idx: a

@@ -602,3 +602,24 @@ func TestRenderLegacyActionsRecordNoHits(t *testing.T) {
 		t.Errorf("legacy action hits = %+v, want none", r.ActionHits)
 	}
 }
+
+// Wide runes: a click maps by display cells (a wide rune is two cells,
+// clicking its right half puts the cursor after it), and the cursor
+// block covers the whole rune.
+func TestInputCursorWideRunes(t *testing.T) {
+	text := "a中b"
+	rows := []string{"a中b"}
+	if got := InputCursorFromCell(text, rows, 0, 0); got != 0 {
+		t.Errorf("click col 0 = %d, want 0", got)
+	}
+	if got := InputCursorFromCell(text, rows, 0, 1); got != 1 {
+		t.Errorf("click col 1 = %d, want 1 (before the wide rune)", got)
+	}
+	if got := InputCursorFromCell(text, rows, 0, 2); got != 2 {
+		t.Errorf("click col 2 = %d, want 2 (the wide rune takes cells 1-2)", got)
+	}
+	row, k, ok := InputCursorCell(text, rows, 1)
+	if !ok || row != 0 || k != 1 {
+		t.Errorf("cursor 1 -> (%d,%d,%v), want (0,1,true)", row, k, ok)
+	}
+}

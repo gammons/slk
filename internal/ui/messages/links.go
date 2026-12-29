@@ -206,6 +206,7 @@ func linksFromBlocks(bs []blocks.Block, inBody []bool) []Link {
 				}
 			}
 		}
+
 	}
 	return out
 }

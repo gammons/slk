@@ -142,6 +142,13 @@ func (a *App) activeModalClickTarget() (modalClickTarget, bool) {
 				return a.clickAppViewAction(a.appView.LastClickAction())
 			},
 			onInside: func(localX, localY int) tea.Cmd {
+				// A click on a form field starts editing that field
+				// with the cursor where the click landed, as the
+				// field's i key would; only the rest of the body
+				// selects.
+				if a.appView.ClickInput(localX, localY) {
+					return nil
+				}
 				a.appView.BeginSelectionAt(localX, localY)
 				return nil
 			},

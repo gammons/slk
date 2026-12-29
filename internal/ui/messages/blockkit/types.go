@@ -57,13 +57,15 @@ func blockType(b Block) string { return blocks.TypeName(b) }
 // internal/ui/messages/model.go so callers can aggregate results
 // across passes uniformly.
 type RenderResult struct {
-	Lines       []string                // ANSI-styled, ready to join with "\n"
-	Flushes     []func(io.Writer) error // kitty image upload callbacks
-	SixelRows   map[int]SixelEntry      // sixel sentinel rows keyed by row index into Lines (same coord system as HitRect.RowStart)
-	Height      int                     // == len(Lines); cached for caller's row math
-	Hits        []HitRect               // clickable image footprints
-	ActionHits  []ActionHit             // rendered actions-block buttons (same row/col system as Lines)
-	Interactive bool                    // any interactive element rendered
+	Lines          []string                // ANSI-styled, ready to join with "\n"
+	Flushes        []func(io.Writer) error // kitty image upload callbacks
+	SixelRows      map[int]SixelEntry      // sixel sentinel rows keyed by row index into Lines (same coord system as HitRect.RowStart)
+	Height         int                     // == len(Lines); cached for caller's row math
+	Hits           []HitRect               // clickable image footprints
+	InputRows      []int                   // per input block, the row its label starts on
+	InputValueEnds []int                   // per input block, the row after its value rows
+	ActionHits     []ActionHit             // rendered actions-block buttons (same row/col system as Lines)
+	Interactive    bool                    // any interactive element rendered
 }
 
 // ActionHit is the footprint of one element of an actions block, in the
