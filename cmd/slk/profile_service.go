@@ -40,11 +40,27 @@ func toCoreProfile(u *slackclient.UserProfile, at time.Time) core.UserProfile {
 // toCoreChannelInfo maps a conversations.info result to the
 // core.ChannelInfo the channel info prompt renders.
 func toCoreChannelInfo(ch *slack.Channel) core.ChannelInfo {
-	info := core.ChannelInfo{Topic: ch.Topic.Value, Purpose: ch.Purpose.Value, Members: ch.NumMembers}
+	info := core.ChannelInfo{Topic: ch.Topic.Value, Purpose: ch.Purpose.Value, Members: ch.NumMembers, Type: conversationType(ch)}
 	if ch.Created > 0 {
 		info.Created = ch.Created.Time()
 	}
 	return info
+}
+
+// conversationType names a conversation from Slack's flags, the same
+// names the sidebar and finder rows carry.
+func conversationType(ch *slack.Channel) string {
+	switch {
+	case ch.IsIM:
+		return "dm"
+	case ch.IsMpIM:
+		return "group_dm"
+	case ch.IsPrivate:
+		return "private"
+	case ch.IsChannel || ch.IsGroup:
+		return "channel"
+	}
+	return ""
 }
 
 // zoneAbbrev returns the timezone abbreviation (e.g. "PDT") for tz at

@@ -74,6 +74,25 @@ func TestToCoreProfile_HuddleChannelID(t *testing.T) {
 	}
 }
 
+func TestToCoreChannelInfo_MapsConversationType(t *testing.T) {
+	cases := []struct {
+		name string
+		ch   slack.Channel
+		want string
+	}{
+		{"public channel", slack.Channel{IsChannel: true}, "channel"},
+		{"private channel", slack.Channel{GroupConversation: slack.GroupConversation{Conversation: slack.Conversation{IsPrivate: true}}}, "private"},
+		{"dm", slack.Channel{GroupConversation: slack.GroupConversation{Conversation: slack.Conversation{IsIM: true}}}, "dm"},
+		{"group dm", slack.Channel{GroupConversation: slack.GroupConversation{Conversation: slack.Conversation{IsMpIM: true}}}, "group_dm"},
+		{"unknown", slack.Channel{}, ""},
+	}
+	for _, c := range cases {
+		if got := toCoreChannelInfo(&c.ch).Type; got != c.want {
+			t.Errorf("%s: Type = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestZoneAbbrev(t *testing.T) {
 	at := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
