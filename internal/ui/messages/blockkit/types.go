@@ -40,6 +40,7 @@ type (
 	UnknownBlock     = blocks.UnknownBlock
 	RichTextBlock    = blocks.RichTextBlock
 	TableBlock       = blocks.TableBlock
+	TaskCardBlock    = blocks.TaskCardBlock
 	AccessoryElement = blocks.AccessoryElement
 	ImageAccessory   = blocks.ImageAccessory
 	LabelAccessory   = blocks.LabelAccessory

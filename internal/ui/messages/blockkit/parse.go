@@ -50,6 +50,8 @@ func parseOne(b slack.Block) Block {
 		return RichTextBlock{Elements: v.Elements}
 	case *slack.TableBlock:
 		return parseTable(v)
+	case *slack.TaskCardBlock:
+		return parseTaskCard(v)
 	default:
 		return UnknownBlock{Type: string(b.BlockType())}
 	}
@@ -133,6 +135,21 @@ func parseActions(a *slack.ActionBlock) ActionsBlock {
 	}
 	for _, e := range a.Elements.ElementSet {
 		out.Elements = append(out.Elements, actionElementOf(e))
+	}
+	return out
+}
+
+func parseTaskCard(t *slack.TaskCardBlock) TaskCardBlock {
+	out := TaskCardBlock{
+		TaskID: t.TaskID,
+		Title:  t.Title,
+		Status: string(t.Status),
+	}
+	if t.Details != nil {
+		out.Details = t.Details.Elements
+	}
+	if t.Output != nil {
+		out.Output = t.Output.Elements
 	}
 	return out
 }

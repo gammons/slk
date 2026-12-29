@@ -300,6 +300,13 @@ func walkBlocks(bs []blockkit.Block, fn func(string)) {
 			if s := blockkit.RichTextToMrkdwn(v); s != "" {
 				fn(s)
 			}
+		case blockkit.TaskCardBlock:
+			// The card renders its details and output as mrkdwn; a
+			// name or channel mentioned there is redrawn when it
+			// resolves.
+			if s := blockkit.TaskCardText(v); s != "" {
+				fn(s)
+			}
 		}
 	}
 }

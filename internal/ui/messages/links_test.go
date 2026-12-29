@@ -103,6 +103,19 @@ func TestMessageLinks(t *testing.T) {
 			want: []Link{{URL: "https://example.com/x", Label: "docs"}},
 		},
 		{
+			name: "task card: a link in the output reaches the picker",
+			msg: MessageItem{Blocks: []blocks.Block{blocks.TaskCardBlock{
+				TaskID: "task_1", Title: "Fetching data", Status: "in_progress",
+				Output: []slack.RichTextElement{&slack.RichTextSection{
+					Elements: []slack.RichTextSectionElement{
+						&slack.RichTextSectionTextElement{Text: "Found data from "},
+						&slack.RichTextSectionLinkElement{URL: "https://example.com/source", Text: "the source"},
+					},
+				}},
+			}}},
+			want: []Link{{URL: "https://example.com/source", Label: "the source"}},
+		},
+		{
 			name: "jira post: title_link and body link dedupe, title wins (title drawn first)",
 			msg: MessageItem{LegacyAttachments: []blocks.LegacyAttachment{{
 				Text:      ">>>@user - <https://example.atlassian.net/browse/SD-5763|SD-5763 Investigate clients>",
