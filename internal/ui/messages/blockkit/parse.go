@@ -2,6 +2,7 @@ package blockkit
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/slack-go/slack"
 )
@@ -228,18 +229,21 @@ func parseTable(t *slack.TableBlock) TableBlock {
 // tableCellText is a cell's plain text, "" for a nil (empty) cell. A
 // raw_number cell's text is an optional display form of its value.
 func tableCellText(c slack.TableCell) string {
+	var text string
 	switch v := c.(type) {
 	case *slack.TableRichTextCell:
 		return RichTextToPlain(RichTextBlock{Elements: v.Elements})
 	case *slack.TableRawTextCell:
-		return v.Text
+		text = v.Text
 	case *slack.TableRawNumberCell:
-		if v.Text != "" {
-			return v.Text
+		if v.Text == "" {
+			return strconv.FormatFloat(v.Value, 'f', -1, 64)
 		}
-		return strconv.FormatFloat(v.Value, 'f', -1, 64)
+		text = v.Text
 	}
-	return ""
+	// One line, as RichTextToPlain gives: a newline or tab would break
+	// TableToText's rows and columns.
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // textOf returns the .Text of a TextBlockObject, or "" if nil.

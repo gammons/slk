@@ -39,12 +39,13 @@ func TestParseTable(t *testing.T) {
 
 // Slack sends a table cell as rich_text, raw_text, raw_number or null,
 // and bots often use raw_text for every cell. A raw_number cell shows
-// its text, or its value when it has none.
+// its text, or its value when it has none. Whitespace in a raw cell
+// collapses to one space, as RichTextToPlain does for rich_text.
 func TestParseTable_CellTypes(t *testing.T) {
 	const in = `[{"type":"table","rows":[
 		[{"type":"raw_text","text":"Region"},{"type":"raw_text","text":"Units"},
 		 {"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"Note","style":{"bold":true}}]}]}],
-		[{"type":"raw_text","text":"North"},{"type":"raw_number","value":1250,"text":"1,250"},null],
+		[{"type":"raw_text","text":"North\nAmerica"},{"type":"raw_number","value":1250,"text":"1,250\t"},null],
 		[null,{"type":"raw_number","value":1500000},{"type":"raw_text","text":"+4%"}]]}]`
 	var blocks slack.Blocks
 	if err := json.Unmarshal([]byte(in), &blocks); err != nil {
@@ -54,7 +55,7 @@ func TestParseTable_CellTypes(t *testing.T) {
 	if !ok {
 		t.Fatalf("parsed %T, want TableBlock", Parse(blocks)[0])
 	}
-	want := [][]string{{"Region", "Units", "Note"}, {"North", "1,250", ""}, {"", "1500000", "+4%"}}
+	want := [][]string{{"Region", "Units", "Note"}, {"North America", "1,250", ""}, {"", "1500000", "+4%"}}
 	if !reflect.DeepEqual(tb.Rows, want) {
 		t.Errorf("rows = %q, want %q", tb.Rows, want)
 	}
