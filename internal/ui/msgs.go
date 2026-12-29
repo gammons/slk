@@ -802,6 +802,18 @@ type (
 	// 3 seconds via a CopiedClearMsg tick scheduled by the App.
 	ToastMsg struct{ Text string }
 
+	// SpellReadyMsg turns on the composers' spellcheck. Plain asks for a
+	// plain underline instead of a curly one.
+	SpellReadyMsg struct {
+		Service core.SpellService
+		Plain   bool
+	}
+	// SpellCheckedMsg says the SpellService has new answers, so what is
+	// on screen should be drawn again.
+	SpellCheckedMsg struct{}
+	// SpellProblemMsg tells the user why spellcheck is off or incomplete.
+	SpellProblemMsg struct{ Text string }
+
 	// downloadFileResultMsg carries a completed download from downloadFileCmd
 	// to reduceFiles.
 	downloadFileResultMsg struct {

@@ -44,6 +44,7 @@ var tuiBannedImports = []string{
 	"github.com/gammons/slk/internal/filedl",
 	"github.com/gammons/slk/internal/notify",
 	"github.com/gammons/slk/internal/service",
+	"github.com/gammons/slk/internal/spell",
 	"github.com/gammons/slk/internal/wake",
 	"github.com/gammons/slk/internal/avatar",
 }

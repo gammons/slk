@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -1553,4 +1554,46 @@ func TestConfig_ComposeVimMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSpellcheckSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, tc := range []struct {
+		name, body string
+		on         bool
+		languages  []string
+		underline  string
+	}{
+		{"unset", "", false, []string{"en_US"}, "curly"},
+		{"on", "[compose]\nspellcheck = true\n", true, []string{"en_US"}, "curly"},
+		{"no languages", "[compose]\nspellcheck_languages = []\n", false, []string{"en_US"}, "curly"},
+		{"plain", "[compose]\nspellcheck_underline = \" Plain \"\n", false, []string{"en_US"}, "plain"},
+		{"unknown underline", "[compose]\nspellcheck_underline = \"wavy\"\n", false, []string{"en_US"}, "curly"},
+		{"home path", "[compose]\nspellcheck_languages = [\"~/d/de_DE\"]\n", false, []string{filepath.Join(home, "d/de_DE")}, "curly"},
+		{"two languages", "[compose]\nspellcheck_languages = [\"en_US\", \"de_DE\"]\n", false, []string{"en_US", "de_DE"}, "curly"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := loadConfigString(t, tc.body).Compose
+			if got.Spellcheck != tc.on {
+				t.Errorf("Spellcheck = %v, want %v", got.Spellcheck, tc.on)
+			}
+			if !slices.Equal(got.SpellcheckLanguages, tc.languages) {
+				t.Errorf("SpellcheckLanguages = %q, want %q", got.SpellcheckLanguages, tc.languages)
+			}
+			if got.SpellcheckUnderline != tc.underline {
+				t.Errorf("SpellcheckUnderline = %q, want %q", got.SpellcheckUnderline, tc.underline)
+			}
+		})
+	}
+
+	t.Run("no config file", func(t *testing.T) {
+		cfg, err := Load(filepath.Join(home, "none.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Compose.SpellcheckLanguages; !slices.Equal(got, []string{"en_US"}) {
+			t.Errorf("SpellcheckLanguages = %q, want en_US", got)
+		}
+	})
 }

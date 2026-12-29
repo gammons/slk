@@ -44,6 +44,17 @@ type Compose struct {
 	// sent on send), and enables :drafts. A *bool so unset (nil) is
 	// told from an explicit false; see EffectiveSyncDrafts. Default on.
 	SyncDrafts *bool `toml:"sync_drafts"`
+	// Spellcheck underlines misspelled words in the composers. Default
+	// off: only US English is bundled, and any other language would be
+	// underlined nearly throughout.
+	Spellcheck bool `toml:"spellcheck"`
+	// SpellcheckLanguages names the dictionaries: "en_US" is bundled,
+	// others are installed Hunspell dictionaries' names or paths. Only
+	// one is supported for now; the startup reports more.
+	SpellcheckLanguages []string `toml:"spellcheck_languages"`
+	// SpellcheckUnderline is "curly" (default) or "plain", for terminals
+	// that don't draw curly underlines.
+	SpellcheckUnderline string `toml:"spellcheck_underline"`
 }
 
 // SectionDef defines a sidebar section with channel name patterns.
@@ -450,6 +461,10 @@ func Default() Config {
 			SortDMsByRecency:      true,
 			SortChannels:          "auto",
 		},
+		Compose: Compose{
+			SpellcheckLanguages: []string{"en_US"},
+			SpellcheckUnderline: "curly",
+		},
 	}
 }
 
@@ -518,6 +533,23 @@ func Load(path string) (Config, error) {
 		cfg.Sidebar.SortChannels = v
 	default:
 		cfg.Sidebar.SortChannels = "auto"
+	}
+
+	// An explicit empty list still means the bundled language.
+	if len(cfg.Compose.SpellcheckLanguages) == 0 {
+		cfg.Compose.SpellcheckLanguages = []string{"en_US"}
+	}
+	for i, l := range cfg.Compose.SpellcheckLanguages {
+		if expanded, err := expandHome(l); err == nil {
+			cfg.Compose.SpellcheckLanguages[i] = expanded
+		}
+	}
+	// Clamp SpellcheckUnderline to {"curly", "plain"}, ignoring case and
+	// spaces. Any other value falls back to "curly".
+	if strings.ToLower(strings.TrimSpace(cfg.Compose.SpellcheckUnderline)) == "plain" {
+		cfg.Compose.SpellcheckUnderline = "plain"
+	} else {
+		cfg.Compose.SpellcheckUnderline = "curly"
 	}
 
 	// Normalise ImageLoading. Unset means the default; an unknown value

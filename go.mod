@@ -1,6 +1,6 @@
 module github.com/gammons/slk
 
-go 1.26.1
+go 1.27.1
 
 require (
 	charm.land/bubbles/v2 v2.1.0
@@ -11,6 +11,7 @@ require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20260811164956-006e29f97886
 	github.com/charmbracelet/x/ansi v0.11.8
 	github.com/charmbracelet/x/term v0.2.2
+	github.com/documatrix/go-hunspell v0.1.3
 	github.com/gen2brain/beeep v0.11.2
 	github.com/godbus/dbus/v5 v5.1.0
 	github.com/gorilla/websocket v1.5.3

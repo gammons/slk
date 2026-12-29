@@ -500,6 +500,13 @@ type SuppressionService interface {
 	Remove(teamID string, rule SuppressRule) error
 }
 
+// SpellService says which words the composer underlines. Misspelled is
+// called while drawing, so it never blocks: a word not checked yet is
+// reported false, and the TUI is told to draw again once it has been.
+type SpellService interface {
+	Misspelled(word string) bool
+}
+
 // UnreadService reads the unread state the sidebar and workspace rail
 // render. Both methods are local reads, called at render time.
 type UnreadService interface {

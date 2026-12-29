@@ -1476,6 +1476,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		reduceSearch,
 		reduceWorkspace,
 		reduceTheme,
+		reduceSpell,
 		reduceNewMessagePicker,
 		reduceUserProfile,
 		reduceChannelInfo,

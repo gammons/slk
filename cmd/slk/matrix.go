@@ -26,6 +26,7 @@ import (
 	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/matrix"
 	"github.com/gammons/slk/internal/notify"
+	"github.com/gammons/slk/internal/spell"
 	"github.com/gammons/slk/internal/ui"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/styles"
@@ -289,6 +290,7 @@ func runMatrix() error {
 	}})
 
 	prog := tea.NewProgram(app, tea.WithOutput(images.output))
+	startSpellcheck(cfg.Compose, filepath.Join(xdgConfig(), "dictionary.txt"), spell.Load, prog.Send)
 	b.SetSender(prog.Send)
 	if avatars != nil {
 		avatars.SetOnReady(func(userID string) { prog.Send(messages.AvatarReadyMsg{UserID: userID}) })
