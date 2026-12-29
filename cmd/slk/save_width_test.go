@@ -71,7 +71,6 @@ func TestSaveWorkspace_FindsKeysPastABlankLine(t *testing.T) {
 		{"thread width", func() error { return saveWorkspaceWidth(path, "acme", "T04T4TH8W", "Acme", threadWidthKey, 95) }},
 		{"sidebar width", func() error { return saveWorkspaceWidth(path, "acme", "T04T4TH8W", "Acme", sidebarWidthKey, 33) }},
 		{"theme", func() error { return saveWorkspaceTheme(path, "acme", "T04T4TH8W", "Acme", "dracula") }},
-		{"version_ts", func() error { return saveWorkspaceVersionTS(path, "acme", "T04T4TH8W", "Acme", "2") }},
 	} {
 		if err := s.save(); err != nil {
 			t.Fatalf("save %s: %v", s.name, err)
@@ -85,7 +84,7 @@ func TestSaveWorkspace_FindsKeysPastABlankLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws, _ := cfg.WorkspaceByTeamID("T04T4TH8W")
-	if ws.ThreadWidth != 95 || ws.SidebarWidth != 33 || ws.Theme != "dracula" || ws.VersionTS != "2" {
+	if ws.ThreadWidth != 95 || ws.SidebarWidth != 33 || ws.Theme != "dracula" || ws.VersionTS != "1" {
 		t.Errorf("after saving: %+v", ws)
 	}
 	if other, _ := cfg.WorkspaceByTeamID("T0999ZZZZ"); other.ThreadWidth != 70 {

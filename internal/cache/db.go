@@ -249,6 +249,11 @@ func (db *DB) migrate() error {
 		workspace_id TEXT PRIMARY KEY,
 		fetched_at   INTEGER NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS client_builds (
+		workspace_id TEXT PRIMARY KEY,
+		version_ts   TEXT NOT NULL
+	);
 	`
 
 	if _, err := db.conn.Exec(schema); err != nil {

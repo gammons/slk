@@ -51,10 +51,10 @@ func Slugify(s string) string {
 // team_id field is itself not a Slack-team-ID-shaped string.
 //
 // A team-id-keyed block that only holds state slk writes itself
-// (version_ts, theme, sidebar_width) and shares its team id with a
-// slug block is folded into that slug. First setup used to write
-// exactly that pair (#499). A team-id block that also carries
-// something a person configures still conflicts.
+// (theme, pane widths, and version_ts from older versions) and shares
+// its team id with a slug block is folded into that slug. First setup
+// used to write exactly that pair (#499). A team-id block that also
+// carries something a person configures still conflicts.
 func resolveWorkspaceKeys(ws map[string]Workspace) (map[string]Workspace, error) {
 	if len(ws) == 0 {
 		return ws, nil
@@ -149,11 +149,11 @@ func resolveWorkspaceKeys(ws map[string]Workspace) (map[string]Workspace, error)
 }
 
 // workspaceStateOnly reports whether a team-id-keyed block carries
-// only the fields slk writes for itself: version_ts, theme, and
-// sidebar_width, plus a team_id that restates the key. orig is the
-// block before TeamID is synthesized from the key.
+// only the fields slk writes for itself: theme, the pane widths, and the
+// version_ts older versions saved, plus a team_id that restates the
+// key. orig is the block before TeamID is synthesized from the key.
 //
-// Those three are cleared and the rest is compared to the zero
+// Those are cleared and the rest is compared to the zero
 // Workspace, so this is an allow list. A field added to Workspace
 // later is configuration until someone clears it here: a set value
 // refuses the fold instead of being dropped. TestWorkspaceStateOnlyAllowList

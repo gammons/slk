@@ -367,7 +367,7 @@ func run() error {
 			return fmt.Errorf("no workspaces configured after onboarding")
 		}
 		// Onboarding appended [workspaces.<slug>] after cfg was loaded.
-		// version_ts, theme and sidebar width resolve their TOML key
+		// The theme and pane width savers resolve their TOML key
 		// from this map and otherwise fall back to the team id, which
 		// writes a second block for the same workspace (#499).
 		cfg, err = config.Load(configPath)
@@ -1946,7 +1946,7 @@ func run() error {
 			// cfg as this goroutine currently receives it: a value
 			// copy from workspacesStore, taken once at connect time.
 			cfgSnap := workspacesStore.Snapshot()
-			wctx, err := connectWorkspace(ctx, tok, db, cfgSnap, avatarCache, p, configPath)
+			wctx, err := connectWorkspace(ctx, tok, db, cfgSnap, avatarCache, p)
 			if err != nil {
 				// Log it. WorkspaceFailedMsg carries only the team
 				// name, so without this the reason never reaches the
