@@ -153,13 +153,14 @@ func (a *App) clearFinderPermalink() {
 // channel when the link that replaced it only opens externally. A
 // cross-workspace jump has already cleared the active channel, so the
 // pane would otherwise be left empty; this restores a conversation.
-// The caller has already bumped linkSeq, which makes the join's own
-// result stale.
+// The bump makes the cancelled join's own result stale, so a reply
+// still in flight cannot open its channel after all.
 func (a *App) cancelJoinForBrowser() tea.Cmd {
 	if a.joiningChannel == "" {
 		return nil
 	}
 	a.joiningChannel = ""
 	a.pendingLinkNav = nil
+	a.linkSeq++
 	return a.restoreChannelAfterFailedJoin()
 }
