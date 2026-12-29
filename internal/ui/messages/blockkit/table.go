@@ -72,7 +72,7 @@ func inlineToPlain(e slack.RichTextSectionElement) string {
 		// Skin tones are dropped, as in the body: a lone tone modifier
 		// would otherwise render as its own swatch.
 		return emoji.ResolveShortcodesInText(":" + v.Name + ":")
-	case *slack.RichTextSectionUnknownElement:
+	case *slack.RichTextSectionAttachmentMentionElement, *slack.RichTextSectionMessageMentionElement:
 		if m, ok := linkMention(v); ok {
 			if m.Text != "" {
 				return m.Text

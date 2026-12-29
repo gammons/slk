@@ -21,7 +21,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/rivo/uniseg v0.4.7
 	github.com/rs/zerolog v1.35.1
-	github.com/slack-go/slack v0.23.0
+	github.com/slack-go/slack v0.31.0
 	github.com/syndtr/goleveldb v1.0.0
 	go.mau.fi/gomuks v0.2609.0
 	go.mau.fi/util v0.10.1

@@ -809,7 +809,7 @@ func (c *Client) JoinChannel(ctx context.Context, channelID string) error {
 
 // UserProfile is a users.info result: slack-go's User with the huddle
 // fields Slack sends in the profile that slack-go's UserProfile struct
-// does not model (v0.23.0 stops at huddle_state and
+// does not model (it stops at huddle_state and
 // huddle_state_expiration_ts). Embedding keeps every field access on
 // the embedded User unchanged.
 type UserProfile struct {

@@ -1,6 +1,8 @@
 package blockkit
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,14 +12,14 @@ import (
 	"github.com/gammons/slk/internal/emoji"
 )
 
-func cell(s string) *slack.RichTextBlock {
-	return slack.NewRichTextBlock("", slack.NewRichTextSection(slack.NewRichTextSectionTextElement(s, nil)))
+func cell(s string) slack.TableCell {
+	return slack.NewTableRichTextCell(slack.NewRichTextSection(slack.NewRichTextSectionTextElement(s, nil)))
 }
 
 func TestParseTable(t *testing.T) {
 	in := &slack.TableBlock{
 		Type: slack.MBTTable,
-		Rows: [][]*slack.RichTextBlock{{cell("ε"), cell("Coverage")}, {cell("0.19"), nil}},
+		Rows: [][]slack.TableCell{{cell("ε"), cell("Coverage")}, {cell("0.19"), nil}},
 		ColumnSettings: []slack.ColumnSetting{
 			{Align: slack.ColumnAlignmentLeft}, {Align: slack.ColumnAlignmentRight},
 		},
@@ -32,6 +34,29 @@ func TestParseTable(t *testing.T) {
 	}
 	if len(tb.Align) != 2 || tb.Align[1] != "right" {
 		t.Errorf("align = %q", tb.Align)
+	}
+}
+
+// Slack sends a table cell as rich_text, raw_text, raw_number or null,
+// and bots often use raw_text for every cell. A raw_number cell shows
+// its text, or its value when it has none.
+func TestParseTable_CellTypes(t *testing.T) {
+	const in = `[{"type":"table","rows":[
+		[{"type":"raw_text","text":"Region"},{"type":"raw_text","text":"Units"},
+		 {"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"Note","style":{"bold":true}}]}]}],
+		[{"type":"raw_text","text":"North"},{"type":"raw_number","value":1250,"text":"1,250"},null],
+		[null,{"type":"raw_number","value":1500000},{"type":"raw_text","text":"+4%"}]]}]`
+	var blocks slack.Blocks
+	if err := json.Unmarshal([]byte(in), &blocks); err != nil {
+		t.Fatal(err)
+	}
+	tb, ok := Parse(blocks)[0].(TableBlock)
+	if !ok {
+		t.Fatalf("parsed %T, want TableBlock", Parse(blocks)[0])
+	}
+	want := [][]string{{"Region", "Units", "Note"}, {"North", "1,250", ""}, {"", "1500000", "+4%"}}
+	if !reflect.DeepEqual(tb.Rows, want) {
+		t.Errorf("rows = %q, want %q", tb.Rows, want)
 	}
 }
 
@@ -87,9 +112,9 @@ func TestRichTextToPlain_NoWireTokens(t *testing.T) {
 			slack.NewRichTextSectionTextElement(" ", nil),
 			slack.NewRichTextSectionTeamElement("T1", nil),
 			slack.NewRichTextSectionTextElement(" ", nil),
-			&slack.RichTextSectionUnknownElement{Type: "message_mention", Raw: `{"type":"message_mention","url":"https://x.slack.com/archives/C1/p1","text":"that thread"}`},
+			&slack.RichTextSectionMessageMentionElement{Type: slack.RTSEMessageMention, URL: "https://x.slack.com/archives/C1/p1", Text: "that thread"},
 			slack.NewRichTextSectionTextElement(" ", nil),
-			&slack.RichTextSectionUnknownElement{Type: "attachment_mention", Raw: `{"type":"attachment_mention","url":"https://linear.app/x/1"}`},
+			&slack.RichTextSectionAttachmentMentionElement{Type: slack.RTSEAttachmentMention, URL: "https://linear.app/x/1"},
 		),
 	}}
 	if got, want := RichTextToPlain(rt), "@here @S1 @T1 that thread https://linear.app/x/1"; got != want {

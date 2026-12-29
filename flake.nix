@@ -17,7 +17,7 @@
           pname = "slk";
           version = "0.0.0";
           src = ./.;
-          vendorHash = "sha256-n6AkC2gR0ZS4iKC3Rjm1c+mU2iWsCPE/Mp5QBpul0m8=";
+          vendorHash = "sha256-Z8sALr9j8nKZHqCz0b0WAstHkFdms/OqyZpNiXra45A=";
           buildInputs = [pkgs.libX11];
           # The Matrix engine (slk --matrix); see internal/matrix.
           tags = [ "goolm" "sqlite_fts5" ];
