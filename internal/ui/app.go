@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -705,6 +706,12 @@ type App struct {
 	// cleared request; zero is never a live seq.
 	pendingFinderPermalink *pendingFinderPermalink
 	finderPermalinkSeq     uint64
+	// finderSwitchGen stamps each pending cross-workspace switch. The
+	// switch command reads it before running: a newer jump that clears
+	// the request first makes the switch a no-op, instead of landing
+	// later and taking the user away from that newer jump. Atomic
+	// because the command runs off the Update goroutine.
+	finderSwitchGen atomic.Uint64
 
 	// slackLinkInput is the Open Slack link dialog's single line.
 	// slackLinkError is the inline validation message; empty hides it.

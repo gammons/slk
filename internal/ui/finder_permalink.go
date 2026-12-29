@@ -58,11 +58,32 @@ func (a *App) openFinderPermalink(rawURL string) tea.Cmd {
 	a.finderPermalinkSeq++
 	seq := a.finderPermalinkSeq
 	a.pendingFinderPermalink = &pendingFinderPermalink{url: rawURL, teamID: teamID, seq: seq}
+	gen := a.finderSwitchGen.Add(1)
 	switchCmd := a.switchWorkspace(teamID)
+	// back is the workspace on screen when this switch was built: the
+	// rollback below must not read activeTeamID from the cmd goroutine,
+	// where the UI can move it under us.
+	back := a.activeTeamID
 	return func() tea.Msg {
+		if a.finderSwitchGen.Load() != gen {
+			// A newer jump invalidated this switch before it ran; it
+			// must not take the user away from that jump.
+			return nil
+		}
 		var msg tea.Msg
 		if switchCmd != nil {
 			msg = switchCmd()
+		}
+		if a.finderSwitchGen.Load() != gen {
+			// A newer jump landed while the switch was running: the
+			// backend has moved to the other workspace, but the screen
+			// shows the newer destination. Put the backend back to the
+			// workspace the switch was built on and drop this switch's
+			// own message so the UI stays where the user went.
+			if a.workspaceSvc != nil {
+				a.workspaceSvc.Switch(back)
+			}
+			return nil
 		}
 		sw, ok := msg.(WorkspaceSwitchedMsg)
 		if !ok {
@@ -136,4 +157,8 @@ func (a *App) takeFinderPermalink(teamID string, seq uint64) (tea.Cmd, bool) {
 
 func (a *App) clearFinderPermalink() {
 	a.pendingFinderPermalink = nil
+	// Invalidate any switch command built for the cleared request, so
+	// if it has not run yet it does not switch the user away from the
+	// jump that replaced it.
+	a.finderSwitchGen.Add(1)
 }

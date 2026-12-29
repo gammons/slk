@@ -212,6 +212,11 @@ func opensWithoutConfirm(rawURL string) bool {
 
 // routeLink decides between in-app navigation and the browser.
 func (a *App) routeLink(rawURL string) tea.Cmd {
+	// A local jump supersedes a paste still waiting for another
+	// workspace's switch; that switch's late result must not navigate
+	// its older link over this one. Every local jump path reaches
+	// here, including a forwarded permalink's Enter.
+	a.clearFinderPermalink()
 	pl, ok := slackurl.Parse(rawURL)
 	if !ok || !a.permalinkBelongsToActiveWorkspace(pl) {
 		return a.browserOpener(rawURL)
