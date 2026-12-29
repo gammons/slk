@@ -4,6 +4,11 @@ Config lives at `~/.config/slk/config.toml`. It can be a symlink, for example
 into a dotfiles repo: slk saves its changes to the linked file and keeps the
 link. The linked file and its directory must be writable.
 
+slk writes to this file only when you change something it stores there, such as
+a theme, a pane width or a hidden author. Older versions also saved a
+`version_ts` line for each workspace; it is no longer used, and you can delete
+it.
+
 ## Full example
 
 ```toml

@@ -380,11 +380,11 @@ type Workspace struct {
 	// Empty, or a name that matches no sidebar channel, keeps the
 	// default behavior.
 	DefaultChannel string `toml:"default_channel"`
-	// VersionTS caches the Slack build timestamp last reported by
-	// client.shouldReload, sent as _x_version_ts on every workspace-API
-	// request. Empty means "use the compiled-in fallback and refresh on
-	// boot". Persisted so the second and later runs start with a
-	// current value rather than a stale compiled-in one.
+	// VersionTS is the Slack build timestamp older versions of slk saved
+	// here on every connect. It now lives in the cache
+	// (cache.DB.ClientBuild) and this value is ignored. The key is still
+	// parsed so workspaceStateOnly can recognise the blocks those
+	// versions wrote.
 	VersionTS string `toml:"version_ts"`
 	// Suppress hides authors' messages in this workspace, from
 	// [[workspaces.<key>.suppress]] blocks. slk appends and removes

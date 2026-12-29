@@ -60,9 +60,6 @@ func TestConfigSavers_ReaderNeverSeesPartialFile(t *testing.T) {
 		func(i int) error {
 			return saveWorkspaceWidth(path, "other", "T05U5UI9X", "Other", sidebarWidthKey, 20+i%30)
 		},
-		func(i int) error {
-			return saveWorkspaceVersionTS(path, "acme", "T04T4TH8W", "Acme", fmt.Sprintf("17854%05d", i))
-		},
 	}
 	for _, w := range writers {
 		wg.Add(1)

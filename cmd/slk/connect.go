@@ -22,51 +22,19 @@ import (
 	"github.com/gammons/slk/internal/ui/statusbar"
 )
 
-// shouldReloadTimeout bounds the background _x_version_ts refresh.
-// Matches slackclient.MintToken's 15s — the only other bounded Slack
-// HTTP call in slk — rather than inventing a second number for the
-// same job. Nothing waits on this refresh, so a generous bound costs
-// nothing, while a tight one would turn a merely slow proxy into a
-// lost refresh and a stale build timestamp.
-const shouldReloadTimeout = 15 * time.Second
-
-func connectWorkspace(ctx context.Context, token slackclient.Token, db *cache.DB, cfg config.Config, avatarCache *avatar.Cache, p *tea.Program, configPath string) (*WorkspaceContext, error) {
+func connectWorkspace(ctx context.Context, token slackclient.Token, db *cache.DB, cfg config.Config, avatarCache *avatar.Cache, p *tea.Program) (*WorkspaceContext, error) {
 	client := slackclient.NewClient(token.AccessToken, token.Cookie)
 
 	// Seed the build timestamp from the last run so the very first
 	// request of this session already carries a current _x_version_ts
 	// instead of the compiled-in fallback.
-	seedVersionTS(client.Envelope(), cfg, token.TeamID)
+	seedVersionTS(client.Envelope(), db, token.TeamID)
 
 	if err := client.Connect(ctx); err != nil {
 		return nil, fmt.Errorf("connecting %s: %w", token.TeamName, err)
 	}
 
-	// Refresh the build timestamp in the background. Failure is
-	// non-fatal: the seeded or compiled-in value stays in use.
-	go func() {
-		// The API client sets no http.Client.Timeout, and
-		// http.DefaultTransport bounds only the dial and the TLS
-		// handshake — not the response headers or body. A server that
-		// accepts the connection and then never answers (captive
-		// portal, wedged corporate proxy — see #111) would otherwise
-		// pin this goroutine and its connection for the whole life of
-		// the process, because ctx here is the app root context.
-		rctx, cancel := context.WithTimeout(ctx, shouldReloadTimeout)
-		defer cancel()
-		ts, err := client.ShouldReload(rctx)
-		if err != nil {
-			debuglog.General("shouldReload: %v", err)
-			return
-		}
-		if env := client.Envelope(); env != nil {
-			env.SetVersionTS(ts)
-		}
-		tomlKey := workspaceTOMLKey(cfg, client.TeamID())
-		if err := saveWorkspaceVersionTS(configPath, tomlKey, client.TeamID(), token.TeamName, ts); err != nil {
-			debuglog.General("saving version_ts: %v", err)
-		}
-	}()
+	go refreshVersionTS(ctx, client, db, client.TeamID())
 
 	wctx := &WorkspaceContext{
 		Client: client,

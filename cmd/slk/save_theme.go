@@ -10,11 +10,8 @@ import (
 )
 
 // configWriteMu serializes the read-modify-write cycles the save*
-// helpers below perform on config.toml. The theme and width savers run
-// on the UI goroutine, but the version_ts refresh fires from one
-// background goroutine per workspace, all racing on the same file:
-// without this lock two concurrent saves lose one another's update, and
-// a reader can observe a half-written file and persist the truncation.
+// helpers below, and the suppress-rule writers, perform on config.toml:
+// without this lock two concurrent saves lose one another's update.
 var configWriteMu sync.Mutex
 
 // defaultConfigPerm is the mode a config file is created with when it
@@ -29,10 +26,7 @@ const defaultConfigPerm os.FileMode = 0644
 // os.WriteFile — truncate, then write — the other process can read the
 // file in its truncated state, and every saver here is a
 // read-modify-write, so it then writes that truncation back: the
-// user's themes, sections and workspace entries are gone. The risk
-// profile changed when version_ts started saving automatically on
-// every boot, once per workspace, rather than only on rare user
-// actions.
+// user's themes, sections and workspace entries are gone.
 //
 // Rename is atomic within a filesystem, so a reader sees either the
 // whole old file or the whole new one. That is why the temp file must
