@@ -119,7 +119,7 @@ func DefaultKeyMap() KeyMap {
 		SearchMode:      key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "search channel (filter list in sidebar)")),
 		SearchNext:      key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "next match")),
 		SearchPrev:      key.NewBinding(key.WithKeys("N"), key.WithHelp("N", "prev match")),
-		WorkspaceSearch: key.NewBinding(key.WithKeys("ctrl+f"), key.WithHelp("ctrl+f", "search workspace")),
+		WorkspaceSearch: key.NewBinding(key.WithKeys("ctrl+f", "ctrl+/", "ctrl+_"), key.WithHelp("ctrl+f / ctrl+/ / :search", "search workspace messages")),
 		Tab:             key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next panel")),
 		ShiftTab:        key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "prev panel")),
 		ToggleSidebar:   key.NewBinding(key.WithKeys("ctrl+b"), key.WithHelp("ctrl+b", "toggle sidebar")),

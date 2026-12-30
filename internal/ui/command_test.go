@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/gammons/slk/internal/core"
 )
 
 func TestExecuteCommand_EmptyIsNoop(t *testing.T) {
@@ -90,5 +92,50 @@ func TestSplitCommandLine_UnicodeSpace(t *testing.T) {
 	}
 	if args.Rest != "a  b" || strings.Join(args.Fields, "|") != "a|b" {
 		t.Errorf("args = %+v, want Rest \"a  b\" and Fields [a b]", args)
+	}
+}
+
+func TestExecuteCommand_SearchOpensWorkspaceSearch(t *testing.T) {
+	a := NewApp()
+	_ = executeCommand(a, "search")
+	if a.mode != ModeWorkspaceSearch {
+		t.Fatalf("mode = %v, want ModeWorkspaceSearch", a.mode)
+	}
+	if !a.searchResults.IsVisible() {
+		t.Fatal("workspace search modal should be visible")
+	}
+	if a.searchResults.Loading() {
+		t.Fatal("search with no query should not submit")
+	}
+}
+
+func TestExecuteCommand_SearchWithQuerySubmits(t *testing.T) {
+	a := NewApp()
+	var got string
+	a.SetSearchService(core.NewSearchService(core.SearchServiceFuncs{
+		SearchWorkspace: func(query string) core.Msg {
+			got = query
+			return WorkspaceSearchResultsMsg{Query: query}
+		},
+	}))
+	cmd := executeCommand(a, "search from:@alice deploy")
+	if a.mode != ModeWorkspaceSearch {
+		t.Fatalf("mode = %v, want ModeWorkspaceSearch", a.mode)
+	}
+	if !a.searchResults.IsVisible() || !a.searchResults.Loading() {
+		t.Fatalf("modal visible=%v loading=%v, want visible+loading", a.searchResults.IsVisible(), a.searchResults.Loading())
+	}
+	if a.searchResults.Query() != "from:@alice deploy" {
+		t.Fatalf("query = %q, want %q", a.searchResults.Query(), "from:@alice deploy")
+	}
+	if cmd == nil {
+		t.Fatal("search with query should dispatch a search command")
+	}
+	msg := cmd()
+	if _, ok := msg.(WorkspaceSearchResultsMsg); !ok {
+		t.Fatalf("cmd() = %T, want WorkspaceSearchResultsMsg", msg)
+	}
+	if got != "from:@alice deploy" {
+		t.Fatalf("search query = %q, want %q", got, "from:@alice deploy")
 	}
 }
