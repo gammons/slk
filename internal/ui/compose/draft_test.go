@@ -255,6 +255,25 @@ func TestSetDraftContextKeepsThreadDraftsSeparate(t *testing.T) {
 	}
 }
 
+func TestRebindThreadKeepsTheVisibleDraft(t *testing.T) {
+	m := New("general")
+	m.SetDraftContext("T1", "C1", "local:1")
+	m.SetValue("context")
+	m.AddAttachment(core.PendingAttachment{Filename: "a.png", Size: 3})
+
+	m.RebindThread("100.0")
+
+	if got := m.Value(); got != "context" {
+		t.Errorf("value = %q, want %q", got, "context")
+	}
+	if n := len(m.Attachments()); n != 1 {
+		t.Errorf("attachments = %d, want 1", n)
+	}
+	if s := m.Slots(); len(s) != 1 || s[0] != (Slot{"T1", "C1", "100.0", "context", true}) {
+		t.Errorf("slots = %+v, want the visible draft under 100.0", s)
+	}
+}
+
 func TestResetLeavesInactiveDraftsIntact(t *testing.T) {
 	m := New("general")
 	m.SetDraftContext("T1", "A", "")
