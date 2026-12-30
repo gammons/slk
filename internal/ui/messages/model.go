@@ -623,23 +623,54 @@ func renderMessageBody(msg MessageItem, opts RenderSlackMarkdownOpts) string {
 // appended after the comment; ordinary link unfurls are never appended
 // to typed text.
 func MessageCopyText(msg MessageItem) string {
-	if text := MessageTextSource(msg); text != "" {
+	parts := copyParts(msg)
+	texts := make([]string, len(parts))
+	for i, p := range parts {
+		texts[i] = p.text
+	}
+	return strings.Join(texts, "\n\n")
+}
+
+// MessageToCommonMark returns the text MessageCopyText reports as
+// CommonMark. Slack escapes &, < and > in its text fields but not in
+// blocks, so an entity in code is decoded only when the text came from a
+// field: in a table cell or rich_text code, "&lt;" is what was written.
+func MessageToCommonMark(msg MessageItem, userNames, channelNames map[string]string) string {
+	parts := copyParts(msg)
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		out[i] = slackMrkdwnToCommonMark(p.text, userNames, channelNames, nil, p.escaped)
+	}
+	return strings.Join(out, "\n\n")
+}
+
+// copyPart is one piece of the text MessageCopyText joins; escaped is
+// set when it came from a Slack text field, not from blocks.
+type copyPart struct {
+	text    string
+	escaped bool
+}
+
+func copyParts(msg MessageItem) []copyPart {
+	body := bodyParts(msg, nil)
+	if text := partsSource(msg, body); text != "" {
+		parts := []copyPart{{text: text, escaped: len(body) == 0}}
 		for _, la := range msg.LegacyAttachments {
 			if _, ok := slackurl.Parse(la.FromURL); !ok {
 				continue
 			}
-			if shared := legacyAttachmentText(la); shared != "" {
-				text += "\n\n" + shared
+			if shared := legacyAttachmentText(la); shared.text != "" {
+				parts = append(parts, shared)
 			}
 		}
-		return text
+		return parts
 	}
 	for _, la := range msg.LegacyAttachments {
-		if text := legacyAttachmentText(la); text != "" {
-			return text
+		if p := legacyAttachmentText(la); p.text != "" {
+			return []copyPart{p}
 		}
 	}
-	return ""
+	return nil
 }
 
 // legacyAttachmentText extracts the best available text from one
@@ -647,18 +678,18 @@ func MessageCopyText(msg MessageItem) string {
 // then a rich_text block (Slack's newer link-unfurl shape, where
 // Title/Text/Fields are empty and the content lives in Blocks; see
 // LegacyAttachment's doc comment), then Title as a last resort.
-func legacyAttachmentText(la blockkit.LegacyAttachment) string {
+func legacyAttachmentText(la blockkit.LegacyAttachment) copyPart {
 	if la.Text != "" {
-		return la.Text
+		return copyPart{text: la.Text, escaped: true}
 	}
 	for _, b := range la.Blocks {
 		if rt, ok := b.(blockkit.RichTextBlock); ok {
 			if reconstructed := blockkit.RichTextToMrkdwn(rt); reconstructed != "" {
-				return reconstructed
+				return copyPart{text: reconstructed}
 			}
 		}
 	}
-	return la.Title
+	return copyPart{text: la.Title, escaped: true}
 }
 
 // BlocksCarryBody reports whether msg's blocks already render its body,

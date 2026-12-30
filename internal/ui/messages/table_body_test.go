@@ -42,6 +42,25 @@ func TestMessageTextSource_TableKeepsItsPlaceAndTheTextAfterIt(t *testing.T) {
 	}
 }
 
+// Code from a Slack text field is escaped, code from blocks is not, and
+// one message can hold both: a rich_text comment on a forwarded message.
+func TestMessageToCommonMark_DecodesOnlyEscapedCode(t *testing.T) {
+	code := slack.NewRichTextSectionTextElement("&lt;", &slack.RichTextSectionTextStyle{Code: true})
+	msg := MessageItem{
+		Text:   "`&amp;lt;`",
+		Blocks: blockkit.Parse(slack.Blocks{BlockSet: []slack.Block{slack.NewRichTextBlock("", slack.NewRichTextSection(code))}}),
+		LegacyAttachments: []blockkit.LegacyAttachment{
+			{Text: "`a &lt; b`", FromURL: "https://acme.slack.com/archives/C1/p1700000000000100"},
+		},
+	}
+	if got, want := MessageToCommonMark(msg, nil, nil), "`&lt;`\n\n`a < b`"; got != want {
+		t.Errorf("MessageToCommonMark = %q, want %q", got, want)
+	}
+	if got, want := MessageCopyText(msg), "`&lt;`\n\n`a &lt; b`"; got != want {
+		t.Errorf("MessageCopyText = %q, want %q", got, want)
+	}
+}
+
 func TestTableMessage_RendersAlignedWithoutPlaceholder(t *testing.T) {
 	msg := tableMessage()
 	if BlocksCarryBody(msg) {

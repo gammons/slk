@@ -1463,16 +1463,32 @@ func SlackMrkdwnToCommonMark(text string, userNames map[string]string, channelNa
 // SlackMrkdwnToCommonMarkWithUserGroups is SlackMrkdwnToCommonMark with
 // a workspace-scoped Slack usergroup map for resolving bare subteam IDs.
 func SlackMrkdwnToCommonMarkWithUserGroups(text string, userNames map[string]string, channelNames map[string]string, userGroups map[string]string) string {
+	return slackMrkdwnToCommonMark(text, userNames, channelNames, userGroups, true)
+}
+
+// slackMrkdwnToCommonMark is SlackMrkdwnToCommonMarkWithUserGroups for
+// text whose code may already be literal: escapedCode says whether
+// entities in code are Slack's escapes, to decode, or part of the code.
+func slackMrkdwnToCommonMark(text string, userNames map[string]string, channelNames map[string]string, userGroups map[string]string, escapedCode bool) string {
+	decodeCode := func(code string) string {
+		if escapedCode {
+			return slackEntityDecoder.Replace(code)
+		}
+		return code
+	}
+
 	// Protect code blocks: extract, convert, and replace with placeholders.
 	// Fences longer than three backticks go first, kept whole with their
 	// own length, so a ``` inside one (MessageTextSource fences a table
 	// cell holding ``` this way) neither closes it nor opens a block.
+	// Entities in code are decoded here: the pass over the lines below
+	// sees only the placeholders.
 	var codeBlocks []string
 	text = protectLongFences(text, &codeBlocks)
 	text = codeBlockRe.ReplaceAllStringFunc(text, func(match string) string {
 		inner := trimCodeBlock(codeBlockRe.FindStringSubmatch(match)[1])
 		placeholder := fmt.Sprintf("\x00CB%d\x00", len(codeBlocks))
-		codeBlocks = append(codeBlocks, "```\n"+inner+"\n```")
+		codeBlocks = append(codeBlocks, "```\n"+decodeCode(inner)+"\n```")
 		return placeholder
 	})
 
@@ -1481,7 +1497,7 @@ func SlackMrkdwnToCommonMarkWithUserGroups(text string, userNames map[string]str
 	text = inlineCodeRe.ReplaceAllStringFunc(text, func(match string) string {
 		inner := inlineCodeRe.FindStringSubmatch(match)[1]
 		placeholder := fmt.Sprintf("\x00IC%d\x00", len(inlineCodes))
-		inlineCodes = append(inlineCodes, "`"+inner+"`")
+		inlineCodes = append(inlineCodes, "`"+decodeCode(inner)+"`")
 		return placeholder
 	})
 
