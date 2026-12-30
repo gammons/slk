@@ -14,8 +14,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/emoji"
 	"github.com/gammons/slk/internal/ids"
 	imgpkg "github.com/gammons/slk/internal/image"
 	"github.com/gammons/slk/internal/ui/mentionpicker"
@@ -772,6 +774,50 @@ func TestApp_PermalinkCopyFailedMsgShowsToast(t *testing.T) {
 	a.Update(statusbar.PermalinkCopyFailedMsg{})
 	if !strings.Contains(a.statusbar.View(80), "Failed to copy link") {
 		t.Fatalf("expected 'Failed to copy link' toast; got %q", a.statusbar.View(80))
+	}
+}
+
+// An error toast shares one terminal row with the rest of the status bar, so it
+// is limited in columns: 40 Japanese characters take 80 of them.
+func TestApp_UploadFailureWithJapaneseNameFitsStatusBar(t *testing.T) {
+	a := NewApp()
+	a.compose.SetUploading(true)
+	a.Update(UploadResultMsg{Err: errors.New("open " + strings.Repeat("議事録", 20) + ".pdf: no such file")})
+
+	view := a.statusbar.View(100)
+	if !strings.Contains(view, "Upload failed: open 議事録") {
+		t.Fatalf("expected the upload failure toast; got %q", view)
+	}
+	if w := lipgloss.Width(view); w != 100 {
+		t.Errorf("status bar is %d columns wide, want 100", w)
+	}
+}
+
+func TestToastReason(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"short":       {"not_in_channel", "not_in_channel"},
+		"english":     {strings.Repeat("a", 50), strings.Repeat("a", 40) + "…"},
+		"japanese":    {strings.Repeat("日", 30), strings.Repeat("日", 20) + "…"},
+		"mixed":       {"a" + strings.Repeat("日", 30), "a" + strings.Repeat("日", 19) + "…"},
+		"short lines": {strings.Repeat("no\n", 30), strings.Repeat("no\n", 30)[:40] + "…"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := toastReason(tc.in, 40); got != tc.want {
+				t.Errorf("toastReason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// With emoji drawn as images a known emoji counts as two columns, even when
+// lipgloss measures it as one, and the toast limit uses the wider figure.
+func TestToastReasonImageModeEmoji(t *testing.T) {
+	emoji.SetImageMode(true, 2)
+	t.Cleanup(func() { emoji.SetImageMode(false, 2) })
+
+	got := toastReason(strings.Repeat("\u2764", 30), 40)
+	if want := strings.Repeat("\u2764", 20) + "…"; got != want {
+		t.Errorf("toastReason = %q, want %q", got, want)
 	}
 }
 

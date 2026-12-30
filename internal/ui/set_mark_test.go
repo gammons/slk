@@ -41,6 +41,32 @@ func pressMarkChord(app *App, letter rune) tea.Cmd {
 	return cmd
 }
 
+// The excerpt is cut by characters: a Cyrillic letter is two bytes, and a cut
+// between them left a broken character before the ellipsis.
+func TestSetMark_LongExcerptIsCutBetweenCharacters(t *testing.T) {
+	for name, text := range map[string]string{
+		"cyrillic":    "a" + strings.Repeat("ж", 150),
+		"japanese":    strings.Repeat("日", 150),
+		"short lines": strings.Repeat("да\n", 50),
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := setMarkTestApp(t)
+			app.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserName: "alice", Text: text}})
+			app.messagepane.SelectByTS("1.0")
+
+			pressMarkChord(app, 'a')
+
+			m, ok, _ := app.marks.Load("T1", "a")
+			if !ok {
+				t.Fatal("mark a was not recorded")
+			}
+			if want := string([]rune(text)[:100]) + "…"; m.Excerpt != want {
+				t.Errorf("excerpt = %q, want %q", m.Excerpt, want)
+			}
+		})
+	}
+}
+
 func TestSetMark_ChannelMessageRecordsLocationAndSnapshot(t *testing.T) {
 	app := setMarkTestApp(t)
 	app.messagepane.SetMessages([]messages.MessageItem{
