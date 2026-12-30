@@ -1364,6 +1364,14 @@ func (m *Model) SetDraftContext(teamID, channelID, threadTS string) {
 	m.activeKey = next
 }
 
+// RebindThread re-keys the bound slot to thread ts threadTS in place,
+// keeping text, attachments and pickers (SetDraftContext would stash and
+// clear them). A thread opened on a message still sending is keyed by
+// the placeholder's local ts until Slack answers with the real one.
+func (m *Model) RebindThread(threadTS string) {
+	m.activeKey.threadTS = threadTS
+}
+
 // saveVisibleDraft moves the visible composer state into the inactive
 // map under the current key, when that key addresses a real
 // conversation. Empty drafts don't create entries.

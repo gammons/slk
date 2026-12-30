@@ -182,7 +182,8 @@ type App struct {
 	railHidden bool
 	// threadCloseAfterUpload records a close that CloseThread refused
 	// while an upload was in flight (the open thread's parent was
-	// deleted). The UploadResultMsg arm runs it once the upload ends.
+	// deleted, or its send failed). The UploadResultMsg arm runs it once
+	// the upload ends.
 	threadCloseAfterUpload bool
 	// pendingDownloads tracks download names on the Update goroutine so one
 	// completion cannot clear another download's progress.
@@ -3171,6 +3172,19 @@ func (a *App) CloseThread() {
 	// doesn't itself move focus (e.g. a WS-driven reactivation) can't
 	// come up in front from stale state left by this closed thread.
 	a.stackFront = PanelMessages
+}
+
+// closeThreadOfGoneParent closes the open thread, whose parent no longer
+// exists (deleted, or its send failed). The edit is cancelled first so
+// the user isn't left in insert mode with a hidden compose; an upload in
+// flight defers the close until it ends (threadCloseAfterUpload).
+func (a *App) closeThreadOfGoneParent() {
+	a.cancelEdit()
+	if a.compose.Uploading() || a.threadCompose.Uploading() {
+		a.threadCloseAfterUpload = true
+		return
+	}
+	a.CloseThread()
 }
 
 // openSelectedThreadCmd updates UI state for whichever row the threadsview
