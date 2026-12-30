@@ -1467,12 +1467,14 @@ func SlackMrkdwnToCommonMarkWithUserGroups(text string, userNames map[string]str
 	// Fences longer than three backticks go first, kept whole with their
 	// own length, so a ``` inside one (MessageTextSource fences a table
 	// cell holding ``` this way) neither closes it nor opens a block.
+	// Entities in code are decoded here: the pass over the lines below
+	// sees only the placeholders.
 	var codeBlocks []string
 	text = protectLongFences(text, &codeBlocks)
 	text = codeBlockRe.ReplaceAllStringFunc(text, func(match string) string {
 		inner := trimCodeBlock(codeBlockRe.FindStringSubmatch(match)[1])
 		placeholder := fmt.Sprintf("\x00CB%d\x00", len(codeBlocks))
-		codeBlocks = append(codeBlocks, "```\n"+inner+"\n```")
+		codeBlocks = append(codeBlocks, "```\n"+slackEntityDecoder.Replace(inner)+"\n```")
 		return placeholder
 	})
 
@@ -1481,7 +1483,7 @@ func SlackMrkdwnToCommonMarkWithUserGroups(text string, userNames map[string]str
 	text = inlineCodeRe.ReplaceAllStringFunc(text, func(match string) string {
 		inner := inlineCodeRe.FindStringSubmatch(match)[1]
 		placeholder := fmt.Sprintf("\x00IC%d\x00", len(inlineCodes))
-		inlineCodes = append(inlineCodes, "`"+inner+"`")
+		inlineCodes = append(inlineCodes, "`"+slackEntityDecoder.Replace(inner)+"`")
 		return placeholder
 	})
 

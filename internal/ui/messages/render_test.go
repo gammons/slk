@@ -725,6 +725,22 @@ func TestCommonMark_EntityDecode(t *testing.T) {
 	}
 }
 
+// Slack escapes &, < and > inside code too, and Markdown shows code as
+// written, so an entity left there would show up in the export.
+func TestCommonMark_EntityDecodeInCode(t *testing.T) {
+	for in, want := range map[string]string{
+		"run `make &amp;&amp; ls &lt; in &gt; out`": "run `make && ls < in > out`",
+		"```if a &lt; b &amp;&amp; b &gt; c {}```":  "```\nif a < b && b > c {}\n```",
+		"`&lt;@U1&gt;` is a mention":                "`<@U1>` is a mention",
+		"`&amp;lt;` decodes once":                   "`&lt;` decodes once",
+		"&gt; quoted `a &amp; b`":                   "> quoted `a & b`",
+	} {
+		if got := SlackMrkdwnToCommonMark(in, map[string]string{"U1": "alice"}, nil); got != want {
+			t.Errorf("SlackMrkdwnToCommonMark(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestCommonMark_InlineCodePreserved(t *testing.T) {
 	got := SlackMrkdwnToCommonMark("use `*foo*`", nil, nil)
 	if got != "use `*foo*`" {
