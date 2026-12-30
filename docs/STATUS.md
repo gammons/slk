@@ -116,7 +116,7 @@ Last updated: 2026-05-03
 ## Not Yet Implemented
 
 ### Medium Priority
-- [ ] Search (`:search <query>` or `Ctrl+/`)
+- [x] Search (`:search [query]`, `Ctrl+f` / `Ctrl+/` for workspace search; `/` for local in-channel search)
 - [ ] File downloads (browser-style "save attachment" command; uploads via Ctrl+V paste are implemented)
 - [x] Self presence and DND/snooze controls (Ctrl+S menu, live status bar segment, notification suppression)
 ### Low Priority

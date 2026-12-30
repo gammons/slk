@@ -71,6 +71,23 @@ func wsSearchOpts() []testOpt {
 // took. Every row here depends on the modal being visible: HandleKey is
 // state-driven, and a closed modal would answer ActionNone to
 // everything, turning the inert rows into vacuous passes.
+
+func TestDefaultKeyMap_WorkspaceSearchIncludesSlashAlias(t *testing.T) {
+	km := DefaultKeyMap()
+	keys := km.WorkspaceSearch.Keys()
+	for _, want := range []string{"ctrl+f", "ctrl+/", "ctrl+_"} {
+		found := false
+		for _, k := range keys {
+			if k == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("WorkspaceSearch.Keys() = %v, missing %q", keys, want)
+		}
+	}
+}
 func openWorkspaceSearch(t *testing.T, a *App) {
 	t.Helper()
 	a.searchResults.Open()

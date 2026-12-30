@@ -49,6 +49,7 @@ var commands = map[string]commandFunc{
 	"only":       cmdOnlyWindow,
 	"on":         cmdOnlyWindow,
 	"activity":   cmdActivity,
+	"search":     cmdSearch,
 	"huddle":     cmdHuddle,
 	"help":       cmdHelp,
 	"compact":    cmdCompact,
@@ -92,6 +93,13 @@ func cmdCompact(a *App, _ commandArgs) tea.Cmd {
 func cmdActivity(a *App, _ commandArgs) tea.Cmd {
 	a.sidebar.SelectActivityRow()
 	return func() tea.Msg { return ActivityViewActivatedMsg{} }
+}
+
+// cmdSearch opens the Slack-side workspace message search (the same
+// modal as ctrl+f / ctrl+/). With a query, it pre-fills and runs the
+// search; with no args it opens the modal ready for input.
+func cmdSearch(a *App, args commandArgs) tea.Cmd {
+	return a.openWorkspaceSearch(args.Rest)
 }
 
 // cmdHuddle copies the huddle deep link for the conversation on

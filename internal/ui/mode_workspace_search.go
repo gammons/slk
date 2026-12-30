@@ -1,6 +1,7 @@
 // internal/ui/mode_workspace_search.go
 //
-// Workspace-search mode key handler: the ctrl+f modal.
+// Workspace-search mode key handler: the ctrl+f / ctrl+/ modal
+// (also opened by :search).
 //
 // Forwards normalized keys to the searchresults overlay and
 // translates its actions: Submit dispatches the server-side
@@ -11,6 +12,8 @@
 package ui
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/gammons/slk/internal/ids"
@@ -68,6 +71,25 @@ func handleWorkspaceSearchMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		}
 	}
 	return nil
+}
+
+// openWorkspaceSearch opens the Slack-side workspace search modal. When
+// query is non-empty, it pre-fills the query and submits it immediately.
+func (a *App) openWorkspaceSearch(query string) tea.Cmd {
+	a.searchResults.Open()
+	a.searchResults.SetCompletions(a.searchCompletions())
+	a.SetMode(ModeWorkspaceSearch)
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil
+	}
+	a.searchResults.SetQuery(query)
+	q, ok := a.searchResults.Submit()
+	if !ok {
+		return nil
+	}
+	search := a.searchSvc
+	return func() tea.Msg { return search.SearchWorkspace(q) }
 }
 
 // searchCompletions lists what the modal offers while a modifier is

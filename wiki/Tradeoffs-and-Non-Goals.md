@@ -4,7 +4,6 @@ slk is intentionally not a 1:1 port of the desktop client. Some Slack features a
 
 ## On the roadmap
 
-- Slack-side search (`Ctrl+/` / `:search`)
 - File uploads and downloads
 - Quiet hours and per-channel mute
 - Custom keybinding overrides

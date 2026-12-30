@@ -1,7 +1,7 @@
 // Package searchresults is the workspace-wide message search modal
-// (ctrl+f). Unlike channelfinder it does not filter locally: Enter
-// submits the query to Slack's search.messages and the caller injects
-// results via SetResults/SetError.
+// (ctrl+f / ctrl+/ / :search). Unlike channelfinder it does not filter
+// locally: Enter submits the query to Slack's search.messages and the
+// caller injects results via SetResults/SetError.
 package searchresults
 
 import (
@@ -141,6 +141,32 @@ func (m Model) IsVisible() bool { return m.visible }
 
 // Query returns the current query text.
 func (m Model) Query() string { return m.query }
+
+// SetQuery replaces the query text and resets the modal to the input
+// state, as if the user had typed it. It does not start a search.
+func (m *Model) SetQuery(query string) {
+	m.query = query
+	m.items = nil
+	m.selected = 0
+	m.st = stateInput
+	m.errMsg = ""
+	m.total = 0
+	m.highlightTerms = nil
+	m.refreshSuggestions()
+}
+
+// Submit starts a search for the current query, like pressing Enter.
+// It reports the query to run; ok is false when there is nothing to
+// search or a search is already in flight.
+func (m *Model) Submit() (query string, ok bool) {
+	if m.st == stateLoading || m.query == "" {
+		return "", false
+	}
+	m.sugg = nil
+	m.suggSel = -1
+	m.st = stateLoading
+	return m.query, true
+}
 
 // Loading reports whether a search is in flight.
 func (m Model) Loading() bool { return m.st == stateLoading }

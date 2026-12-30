@@ -173,10 +173,7 @@ func handleNormalMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		return a.searchStep(-1)
 
 	case key.Matches(msg, a.keys.WorkspaceSearch):
-		a.searchResults.Open()
-		a.searchResults.SetCompletions(a.searchCompletions())
-		a.SetMode(ModeWorkspaceSearch)
-		return nil
+		return a.openWorkspaceSearch("")
 
 	case key.Matches(msg, a.keys.ActivityView):
 		// Global toggle for the Activity feed (the desktop client's
