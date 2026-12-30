@@ -261,15 +261,17 @@ func TestOpenMessageInEditor_OwnMessageStartsEditAndOpensEditor(t *testing.T) {
 	a.focusedPanel = PanelMessages
 	a.SetComposeEditor([]string{"vim"})
 
-	var wrote string
-	editCalled := false
+	var (
+		wrote  string
+		doneFn func(err error) core.Msg
+	)
 	a.SetEditorService(core.NewEditorService(
 		func(text string) (string, error) { wrote = text; return "/tmp/draft.md", nil },
 		func(argv []string, path string, done func(err error) core.Msg) core.Cmd {
-			editCalled = true
+			doneFn = done
 			return func() core.Msg { return nil }
 		},
-		func(path string) (string, error) { return "", nil },
+		func(path string) (string, error) { return "edited in vim\n", nil },
 	))
 
 	cmd := a.openMessageInEditor()
@@ -288,11 +290,51 @@ func TestOpenMessageInEditor_OwnMessageStartsEditAndOpensEditor(t *testing.T) {
 	if wrote != "my message" {
 		t.Fatalf("editor draft = %q, want message text", wrote)
 	}
-	if !editCalled {
-		t.Fatal("expected external editor to be opened")
+	if !a.compose.EditingExternally() {
+		t.Fatal("expected compose to be locked while editor is open")
+	}
+	if doneFn == nil {
+		t.Fatal("expected external editor callback to be captured")
+	}
+
+	msg := doneFn(nil)
+	finished, ok := msg.(ComposeEditorFinishedMsg)
+	if !ok {
+		t.Fatalf("done() = %T, want ComposeEditorFinishedMsg", msg)
+	}
+	reduceComposeEditorFinished(a, finished)
+
+	if a.compose.EditingExternally() {
+		t.Fatal("compose should be unlocked after editor exits")
+	}
+	if got := a.compose.Value(); got != "edited in vim" {
+		t.Fatalf("compose = %q, want edited content", got)
+	}
+	if !a.editing.active || a.editing.ts != "1.0" {
+		t.Fatalf("editing should remain active after editor exits, got active=%v ts=%q", a.editing.active, a.editing.ts)
+	}
+	if got := a.compose.PlaceholderOverride(); got != "Editing message — Enter to save, Esc to cancel" {
+		t.Fatalf("placeholder = %q, want edit hint restored", got)
 	}
 }
 
+func TestOpenMessageInEditor_OwnMessageBlockedWhileUploading(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message"}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+	a.compose.SetUploading(true)
+
+	cmd := a.openMessageInEditor()
+	if cmd == nil {
+		t.Fatal("expected toast cmd")
+	}
+	if a.editing.active {
+		t.Fatal("should not start edit while uploading")
+	}
+}
 func TestOpenMessageInEditor_OtherUsersMessageOpensViewer(t *testing.T) {
 	a := NewApp()
 	a.activeChannelID = "C1"

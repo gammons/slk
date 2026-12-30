@@ -107,6 +107,9 @@ func (a *App) openMessageInEditor() tea.Cmd {
 		return toastWithClear(a, "No message selected for viewing in editor", 4*time.Second)
 	}
 	if a.isOwnMessage(target) {
+		if a.compose.Uploading() || a.threadCompose.Uploading() {
+			return toastWithClear(a, "Upload in progress", 2*time.Second)
+		}
 		if len(a.composeEditor) == 0 {
 			return toastWithClear(a, "No editor configured — set $VISUAL, $EDITOR, or compose.editor in config.toml", 4*time.Second)
 		}
