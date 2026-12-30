@@ -388,7 +388,9 @@ func TestFinderPermalink_StaleSwitchKeepsNewerLink(t *testing.T) {
 	}
 }
 
-func TestFinderPermalink_UnknownChannelOpensBrowser(t *testing.T) {
+// A pasted permalink to a channel the sidebar does not hold is joined
+// in the active workspace, not sent to a browser that cannot show it.
+func TestFinderPermalink_UnknownChannelJoins(t *testing.T) {
 	app, opened := finderPermalinkApp(t)
 	var switched bool
 	app.SetWorkspaceService(core.NewWorkspaceService(func(string) core.Msg {
@@ -400,14 +402,14 @@ func TestFinderPermalink_UnknownChannelOpensBrowser(t *testing.T) {
 	_, cmd := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	drainCmd(cmd)
 
-	if *opened != url {
-		t.Fatalf("browser opened %q, want %q", *opened, url)
+	if *opened != "" {
+		t.Fatalf("browser opened %q", *opened)
 	}
 	if switched {
 		t.Fatal("unknown channel switched workspace")
 	}
-	if app.pendingLinkNav != nil {
-		t.Fatalf("pending navigation started: %+v", app.pendingLinkNav)
+	if app.pendingLinkNav == nil || string(app.pendingLinkNav.ChannelID) != "CUNKNOWN1" {
+		t.Fatalf("pending navigation = %+v, want the channel target kept for the join", app.pendingLinkNav)
 	}
 	if app.activeChannelID != "C054JFCBN69" {
 		t.Fatalf("active channel = %q, want to stay put", app.activeChannelID)
@@ -434,5 +436,90 @@ func TestFinderPermalink_UnknownWorkspaceOpensBrowser(t *testing.T) {
 	}
 	if app.activeTeamID != "T1" {
 		t.Fatalf("active team = %q, want T1", app.activeTeamID)
+	}
+}
+
+// A link that only opens externally cancels an in-flight join; since a
+// cross-workspace jump has already emptied the pane, a conversation is
+// restored so the TUI does not sit there with no channel open.
+// Cancelling a join for a browser link also invalidates the join's
+// sequence, so a reply still in flight cannot open its channel after
+// the browser link replaced it.
+func TestOpenFinderPermalink_CancelledJoinReplyDoesNotOpenChannel(t *testing.T) {
+	app, opened := linkTestApp(t)
+	app.SetChannels([]sidebar.ChannelItem{{ID: "C0FAKEAAAA", Name: "random", Type: "channel"}})
+	app.activeChannelID = "C0FAKEAAAA"
+	fns := channelFuncsForTest(app)
+	fns.Join = func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
+		return ChannelJoinedMsg{ID: string(id), Name: name}
+	}
+	setChannelFuncsForTest(app, fns)
+
+	// An archive link starts a join for a channel the sidebar lacks.
+	url := "https://myteam.slack.com/archives/C0NEWLINK/p1779284733270139"
+	_, joinCmd := app.Update(OpenLinkMsg{URL: url})
+	if app.joiningChannel != "C0NEWLINK" {
+		t.Fatalf("joiningChannel = %q, want C0NEWLINK", app.joiningChannel)
+	}
+	// Run the join the way the runtime would: its reply carries the
+	// jump's sequence, captured before any replacement.
+	var reply *ChannelJoinedMsg
+	for _, m := range drainCmd(joinCmd) {
+		if j, ok := m.(ChannelJoinedMsg); ok {
+			reply = &j
+		}
+	}
+	if reply == nil {
+		t.Fatal("the join command produced no reply")
+	}
+
+	// Before it is applied, a browser-only link replaces the jump.
+	_, cancelCmd := app.Update(OpenLinkMsg{URL: "https://nope.slack.com/archives/C054JFCBN69/p1779284733270139"})
+	drainCmd(cancelCmd)
+	if *opened == "" {
+		t.Fatal("the replacing link did not open the browser")
+	}
+	if app.joiningChannel != "" {
+		t.Fatalf("joiningChannel = %q, want the join cancelled", app.joiningChannel)
+	}
+
+	// The cancelled join's reply still lands, and the commands it
+	// returns run: its channel joins the sidebar, but it must not take
+	// the user there.
+	_, cmds := app.Update(*reply)
+	for _, m := range drainCmd(cmds) {
+		app.Update(m)
+	}
+	if app.activeChannelID == "C0NEWLINK" {
+		t.Fatal("the cancelled join opened its channel")
+	}
+	if app.activeChannelID != "C0FAKEAAAA" {
+		t.Fatalf("activeChannelID = %q, want the restored channel", app.activeChannelID)
+	}
+}
+
+func TestOpenFinderPermalink_BrowserLinkRestoresAfterCancelledJoin(t *testing.T) {
+	app, opened := finderPermalinkApp(t)
+	app.SetChannels([]sidebar.ChannelItem{{ID: "C0FAKEAAAA", Name: "random", Type: "channel"}})
+	app.activeChannelID = ""
+	app.joiningChannel = "C0NEWLINK"
+	app.pendingLinkNav = &pendingLinkNav{Location: Location{ChannelID: "C0NEWLINK"}}
+
+	const url = "https://nope.slack.com/archives/C054JFCBN69/p1779284733270139"
+	var selected *ChannelSelectedMsg
+	for _, m := range drainCmd(app.openFinderPermalink(url)) {
+		if cs, ok := m.(ChannelSelectedMsg); ok {
+			selected = &cs
+		}
+	}
+
+	if *opened != url {
+		t.Fatalf("browser opened %q, want %q", *opened, url)
+	}
+	if selected == nil || selected.ID != "C0FAKEAAAA" {
+		t.Fatalf("restored %+v, want the workspace's channel C0FAKEAAAA", selected)
+	}
+	if app.joiningChannel != "" || app.pendingLinkNav != nil {
+		t.Fatalf("joiningChannel=%q pendingLinkNav=%+v, want both cleared", app.joiningChannel, app.pendingLinkNav)
 	}
 }

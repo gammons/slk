@@ -69,7 +69,7 @@ func TestChannelMentionClickJoinsUnknownChannel(t *testing.T) {
 	var joined []string
 	setChannelFuncsForTest(a, core.ChannelServiceFuncs{
 		Lookup: func(ids.ChannelID) (string, string, bool) { return "", "", false },
-		Join: func(id ids.ChannelID, name string) core.Msg {
+		Join: func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
 			joined = append(joined, string(id)+"/"+name)
 			return ChannelJoinedMsg{ID: string(id), Name: name}
 		},
@@ -167,7 +167,7 @@ func TestChannelMentionClickJoinsBrowseableChannel(t *testing.T) {
 	})
 	setChannelFuncsForTest(a, core.ChannelServiceFuncs{
 		Lookup: func(ids.ChannelID) (string, string, bool) { return "browseable", "channel", true },
-		Join: func(id ids.ChannelID, name string) core.Msg {
+		Join: func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
 			joined = append(joined, string(id)+"/"+name)
 			return ChannelJoinedMsg{ID: string(id), Name: name}
 		},
@@ -199,7 +199,7 @@ func TestChannelMentionClickUsesResolvedName(t *testing.T) {
 	var joined []string
 	setChannelFuncsForTest(a, core.ChannelServiceFuncs{
 		Lookup: func(ids.ChannelID) (string, string, bool) { return "", "", false },
-		Join: func(id ids.ChannelID, name string) core.Msg {
+		Join: func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
 			joined = append(joined, string(id)+"/"+name)
 			return ChannelJoinedMsg{ID: string(id), Name: name}
 		},

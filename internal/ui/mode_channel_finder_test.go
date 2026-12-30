@@ -81,7 +81,7 @@ func channelFinderOpts() []testOpt {
 			sidebar.ChannelItem{ID: "C3", Name: "design", Type: "channel"},
 		),
 		withChannelService(core.ChannelServiceFuncs{
-			Join: func(id ids.ChannelID, name string) core.Msg {
+			Join: func(_ ids.TeamID, id ids.ChannelID, name string) core.Msg {
 				return joinedMsg{id: id, name: name}
 			},
 		}),

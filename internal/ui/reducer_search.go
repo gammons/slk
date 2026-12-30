@@ -137,8 +137,12 @@ func (a *App) jumpToCurrentMatch() tea.Cmd {
 	ts := s.matches[s.idx]
 	// A search jump supersedes any permalink around-fetch still in
 	// flight, even when the match is already loaded: cancelling it
-	// means its late result cannot steal focus from the match.
+	// means its late result cannot steal focus from the match. It also
+	// supersedes an archive-link join still bringing in a channel,
+	// whose result must not replace the match once it lands.
 	a.cancelAroundFetch()
+	a.linkSeq++
+	a.joiningChannel = ""
 	a.pendingLinkNav = nil
 	if a.messagepane.SelectByTS(ts) {
 		return nil
