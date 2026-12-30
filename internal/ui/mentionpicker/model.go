@@ -63,8 +63,22 @@ func New() Model {
 	return Model{}
 }
 
+// SetUsers replaces the user list. An open picker updates its rows and
+// keeps the query, and the selected entry while it is still listed.
 func (m *Model) SetUsers(users []User) {
 	m.users = users
+	if !m.visible {
+		return
+	}
+	selected := m.Select()
+	m.filter()
+	m.selected = 0
+	for i, u := range m.filtered {
+		if selected != nil && u.ID == selected.UserID {
+			m.selected = i
+			break
+		}
+	}
 }
 
 // Users returns the user list most recently set via SetUsers.

@@ -911,6 +911,27 @@ func (m *Model) updateMentionQuery() {
 	m.mentionPicker.SetQuery(query)
 }
 
+// mentionText is what picking a mention writes: "@Name", or <@ID> when
+// another user has the same name. "@Name" could reach either of them,
+// and which one can change with every SetUsers.
+func (m *Model) mentionText(result *mentionpicker.MentionResult) string {
+	isUser, shared := false, false
+	for _, u := range m.users {
+		if u.DisplayName != result.DisplayName {
+			continue
+		}
+		if u.ID == result.UserID {
+			isUser = true
+		} else {
+			shared = true
+		}
+	}
+	if isUser && shared {
+		return "<@" + result.UserID + ">"
+	}
+	return "@" + result.DisplayName
+}
+
 // insertMention replaces the @query text with the selected mention.
 func (m *Model) insertMention(result *mentionpicker.MentionResult) {
 	val := m.input.Value()
@@ -924,7 +945,7 @@ func (m *Model) insertMention(result *mentionpicker.MentionResult) {
 	if pos < len(val) {
 		after = val[pos:]
 	}
-	inserted := "@" + result.DisplayName + " "
+	inserted := m.mentionText(result) + " "
 	m.input.SetValue(before + inserted + after)
 	// SetValue parks the cursor at the end of the whole draft.
 	m.setInputCursor(len(before) + len(inserted))
@@ -1846,7 +1867,8 @@ func (m *Model) TranslateMentionsForSend(text string) string {
 			}
 			idx := searchFrom + rel
 			end := idx + len(mention)
-			if !endsMention(text, end) {
+			// A Matrix ID in wire form, <@@bob:server>, contains "@bob".
+			if !endsMention(text, end) || strings.HasSuffix(text[:idx], "<@") {
 				searchFrom = end
 				continue
 			}
