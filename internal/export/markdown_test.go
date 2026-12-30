@@ -63,6 +63,22 @@ func TestThreadToMarkdown_ForwardedMessage(t *testing.T) {
 	}
 }
 
+// Slack escapes &, < and > in a message's text but not in its blocks: an
+// entity in a table cell is what the cell says and must stay as it is.
+func TestThreadToMarkdown_TableCellEntitiesStayLiteral(t *testing.T) {
+	parent := messages.MessageItem{
+		UserName: "alice", DateStr: "2026-05-18", Timestamp: "3:04 PM",
+		Text: "`a &amp; b`",
+		Blocks: []blockkit.Block{
+			blockkit.TableBlock{Rows: [][]string{{"&lt;b&gt;", "a &amp; b", "x < y"}}},
+		},
+	}
+	got := ThreadToMarkdown(parent, nil, nil, nil)
+	if want := "```\n&lt;b&gt; │ a &amp; b │ x < y\n```"; !strings.Contains(got, want) {
+		t.Errorf("missing literal table cells %q, got:\n%s", want, got)
+	}
+}
+
 func TestThreadToMarkdown_Reactions(t *testing.T) {
 	parent := messages.MessageItem{
 		UserName: "alice", DateStr: "2026-05-18", Timestamp: "3:04 PM", Text: "great idea",
