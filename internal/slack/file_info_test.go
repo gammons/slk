@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/slack-go/slack"
+
+	"github.com/gammons/slk/internal/slackhttp"
 )
 
 // fileInfoServer answers every request with resp and records the last
@@ -42,6 +44,14 @@ func TestGetFileInfo(t *testing.T) {
 	}
 	if f.ID != "F1" || f.Name != "report.csv" || f.URLPrivate != "https://files.slack.com/files-pri/T1-F1/report.csv" {
 		t.Errorf("file = %+v", f)
+	}
+}
+
+func TestFileAuth(t *testing.T) {
+	c := NewClient("xoxc-1", "d1")
+	c.teamID = "T1"
+	if got, want := c.FileAuth(), (slackhttp.TeamAuth{TeamID: "T1", Token: "xoxc-1", DCookie: "d1"}); got != want {
+		t.Errorf("FileAuth = %+v, want %+v", got, want)
 	}
 }
 

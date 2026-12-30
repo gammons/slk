@@ -59,16 +59,22 @@ func cmdFilesDownload(ctx context.Context, env cliEnv, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Read after open, which refreshes the selected workspace's stored
-	// token where it can. The resolver gets every workspace's, as for the
-	// TUI's `d`: the file's URL can name another team (Slack Connect, Grid).
+	// The resolver gets every workspace's credentials, as for the TUI's
+	// `d`: the file's URL can name another team (Slack Connect, Grid). The
+	// selected one's come from the client, which may hold a token open
+	// refreshed but couldn't save.
+	own := client.FileAuth()
 	tokens, err := env.listWorkspaces()
 	if err != nil {
 		return err
 	}
 	auths := make([]slackhttp.TeamAuth, 0, len(tokens))
 	for _, ot := range tokens {
-		auths = append(auths, slackhttp.TeamAuth{TeamID: ot.Token.TeamID, Token: ot.Token.AccessToken, DCookie: ot.Token.Cookie})
+		a := slackhttp.TeamAuth{TeamID: ot.Token.TeamID, Token: ot.Token.AccessToken, DCookie: ot.Token.Cookie}
+		if a.TeamID == own.TeamID {
+			a = own
+		}
+		auths = append(auths, a)
 	}
 	// The name keeps the extension; a title can be a description.
 	path, err := env.newDownloader(slackhttp.NewAuthResolver(auths), dir).Download(ctx, f.URLPrivate, f.Name)

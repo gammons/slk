@@ -5,7 +5,15 @@ import (
 	"fmt"
 
 	"github.com/slack-go/slack"
+
+	"github.com/gammons/slk/internal/slackhttp"
 )
+
+// FileAuth is the credentials this client sends, for downloading its
+// workspace's files.
+func (c *Client) FileAuth() slackhttp.TeamAuth {
+	return slackhttp.TeamAuth{TeamID: c.teamID, Token: c.token, DCookie: c.cookie}
+}
 
 // GetFileInfo fetches one file's metadata (files.info): its name and
 // the url_private a download needs.

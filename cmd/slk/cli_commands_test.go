@@ -17,6 +17,7 @@ import (
 	"github.com/gammons/slk/internal/config"
 	slackclient "github.com/gammons/slk/internal/slack"
 	"github.com/gammons/slk/internal/slack/edge"
+	"github.com/gammons/slk/internal/slackhttp"
 	"github.com/slack-go/slack"
 )
 
@@ -50,6 +51,7 @@ type fakeCLIClient struct {
 	fileInfo      map[string]*slack.File
 	fileInfoCalls []string
 	openWorkspace string
+	fileAuth      slackhttp.TeamAuth
 }
 
 func (f *fakeCLIClient) TeamID() string       { return f.teamID }
@@ -154,6 +156,8 @@ func (f *fakeCLIClient) GetConversationInfo(ctx context.Context, channelID strin
 	}
 	return nil, slack.SlackErrorResponse{Err: "channel_not_found"}
 }
+
+func (f *fakeCLIClient) FileAuth() slackhttp.TeamAuth { return f.fileAuth }
 
 func (f *fakeCLIClient) GetFileInfo(_ context.Context, fileID string) (*slack.File, error) {
 	f.fileInfoCalls = append(f.fileInfoCalls, fileID)

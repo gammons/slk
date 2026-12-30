@@ -145,37 +145,31 @@ func TestFilesDownload_UsesEveryWorkspaceTokenAndCurrentDir(t *testing.T) {
 	}
 }
 
-// The tokens are read after open, so a token open refreshed is the one
-// sent.
-func TestFilesDownload_ReadsTokensAfterOpen(t *testing.T) {
-	fc := &fakeCLIClient{fileInfo: map[string]*slack.File{"F1": {
-		ID: "F1", Name: "report.csv", URLPrivate: "https://files.slack.com/files-pri/T1-F1/report.csv",
-	}}}
-	opened := false
-	rec := &recordingDownloader{}
-	env := cliEnv{
-		stdin:  strings.NewReader(""),
-		stdout: &bytes.Buffer{},
-		stderr: &bytes.Buffer{},
-		open: func(_ context.Context, _ string) (cliClient, userSearcher, error) {
-			opened = true
-			return fc, nil, nil
-		},
-		listWorkspaces: func() ([]config.OrderedToken, error) {
-			tok := "xoxc-stale"
-			if opened {
-				tok = "xoxc-fresh"
-			}
-			return []config.OrderedToken{{Token: slackclient.Token{TeamID: "T1", AccessToken: tok, Cookie: "d1"}}}, nil
-		},
-		newDownloader: rec.new,
+// The selected workspace sends the credentials its client uses, even when
+// the store still holds an older token (open refreshed it but couldn't
+// save it); the other workspaces' come from the store.
+func TestFilesDownload_UsesTheClientsCredentials(t *testing.T) {
+	fc := &fakeCLIClient{
+		fileInfo: map[string]*slack.File{"F1": {
+			ID: "F1", Name: "report.csv", URLPrivate: "https://files.slack.com/files-pri/T1-F1/report.csv",
+		}},
+		fileAuth: slackhttp.TeamAuth{TeamID: "T1", Token: "xoxc-fresh", DCookie: "d-fresh"},
 	}
-	if err := dispatchCLICommand(context.Background(), env, "files", []string{"download", "--file-id", "F1"}); err != nil {
+	tokens := []config.OrderedToken{
+		{Token: slackclient.Token{TeamID: "T1", AccessToken: "xoxc-stale", Cookie: "d-stale"}},
+		{Token: slackclient.Token{TeamID: "T2", AccessToken: "xoxc-2", Cookie: "d2"}},
+	}
+	rec := &recordingDownloader{}
+	if _, _, err := runFilesCLIForTest(t, fc, tokens, rec.new, "download", "--file-id", "F1"); err != nil {
 		t.Fatalf("download: %v", err)
 	}
-	want := []slackhttp.TeamAuth{{TeamID: "T1", Token: "xoxc-fresh", DCookie: "d1"}}
-	if got := rec.resolver.AuthsForURL(rec.url); !slices.Equal(got, want) {
-		t.Errorf("auths = %+v, want the token as refreshed by open", got)
+	fresh := slackhttp.TeamAuth{TeamID: "T1", Token: "xoxc-fresh", DCookie: "d-fresh"}
+	t2 := slackhttp.TeamAuth{TeamID: "T2", Token: "xoxc-2", DCookie: "d2"}
+	if got := rec.resolver.AuthsForURL(rec.url); !slices.Equal(got, []slackhttp.TeamAuth{fresh}) {
+		t.Errorf("auths for the selected team = %+v, want the client's", got)
+	}
+	if got := rec.resolver.AuthsForURL("https://files.slack.com/files-pri/T9-F9/other.csv"); !slices.Equal(got, []slackhttp.TeamAuth{fresh, t2}) {
+		t.Errorf("auths for another team = %+v, want the client's then T2's stored ones", got)
 	}
 }
 

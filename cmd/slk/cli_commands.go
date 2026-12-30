@@ -82,6 +82,7 @@ type cliClient interface {
 	GetChannels(ctx context.Context) ([]slack.Channel, error)
 	GetConversationInfo(ctx context.Context, channelID string) (*slack.Channel, error)
 	GetFileInfo(ctx context.Context, fileID string) (*slack.File, error)
+	FileAuth() slackhttp.TeamAuth
 	GetHistory(ctx context.Context, channelID string, limit int, oldest string) ([]slack.Message, error)
 	GetReplies(ctx context.Context, channelID, threadTS string) ([]slack.Message, error)
 	GetUnreadCounts() ([]slackclient.UnreadInfo, slackclient.ThreadsAggregate, int, error)
