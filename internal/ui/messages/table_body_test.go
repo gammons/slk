@@ -18,10 +18,14 @@ func richSection(s string) *slack.RichTextBlock {
 	return slack.NewRichTextBlock("", slack.NewRichTextSection(slack.NewRichTextSectionTextElement(s, nil)))
 }
 
+func richCell(s string) slack.TableCell {
+	return slack.NewTableRichTextCell(slack.NewRichTextSection(slack.NewRichTextSectionTextElement(s, nil)))
+}
+
 func tableMessage() MessageItem {
 	tb := &slack.TableBlock{
 		Type:           slack.MBTTable,
-		Rows:           [][]*slack.RichTextBlock{{richSection("eps"), richSection("Coverage")}, {richSection("0.19"), richSection("84.0%")}},
+		Rows:           [][]slack.TableCell{{richCell("eps"), richCell("Coverage")}, {richCell("0.19"), richCell("84.0%")}},
 		ColumnSettings: []slack.ColumnSetting{{Align: slack.ColumnAlignmentRight}, {Align: slack.ColumnAlignmentRight}},
 	}
 	return MessageItem{
@@ -124,16 +128,16 @@ func separatorColumns(row string) []int {
 // Emoji, mrkdwn markers and a ``` inside cells must not change a cell's
 // drawn width: every │ lines up with the header's.
 func TestRenderMessage_TableColumnsAlignWithEmojiAndMarkup(t *testing.T) {
-	emojiCell := slack.NewRichTextBlock("", slack.NewRichTextSection(
+	emojiCell := slack.NewTableRichTextCell(slack.NewRichTextSection(
 		slack.NewRichTextSectionEmojiElement("white_check_mark", 0, nil),
 		slack.NewRichTextSectionTextElement(" done", nil),
 	))
 	tb := &slack.TableBlock{
 		Type: slack.MBTTable,
-		Rows: [][]*slack.RichTextBlock{
-			{richSection("status"), richSection("note")},
-			{emojiCell, richSection("a *b* _c_ ~d~")},
-			{richSection("todo"), richSection("x ``` y")},
+		Rows: [][]slack.TableCell{
+			{richCell("status"), richCell("note")},
+			{emojiCell, richCell("a *b* _c_ ~d~")},
+			{richCell("todo"), richCell("x ``` y")},
 		},
 	}
 	msg := MessageItem{Blocks: blockkit.Parse(slack.Blocks{BlockSet: []slack.Block{richSection("Report:"), tb, richSection("End.")}})}
@@ -276,7 +280,7 @@ func TestRenderMessage_TableBeforeFooterKeepsOrder(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			blocks := blockkit.Parse(slack.Blocks{BlockSet: []slack.Block{
 				richSection("Intro"),
-				&slack.TableBlock{Type: slack.MBTTable, Rows: [][]*slack.RichTextBlock{{richSection("k"), richSection("v")}, {richSection("a"), richSection("1")}}},
+				&slack.TableBlock{Type: slack.MBTTable, Rows: [][]slack.TableCell{{richCell("k"), richCell("v")}, {richCell("a"), richCell("1")}}},
 				richSection("Outro"),
 			}})
 			blocks = append(blocks, footer)
@@ -310,7 +314,7 @@ func TestRenderMessageBody_MatchesFencedCodeBlock(t *testing.T) {
 func TestMessageTextSource_FenceOutlastsBackticksInCells(t *testing.T) {
 	tb := &slack.TableBlock{
 		Type:           slack.MBTTable,
-		Rows:           [][]*slack.RichTextBlock{{richSection("id"), richSection("snippet")}, {richSection("1"), richSection("x ``` y")}},
+		Rows:           [][]slack.TableCell{{richCell("id"), richCell("snippet")}, {richCell("1"), richCell("x ``` y")}},
 		ColumnSettings: []slack.ColumnSetting{{Align: slack.ColumnAlignmentRight}},
 	}
 	msg := MessageItem{Blocks: blockkit.Parse(slack.Blocks{BlockSet: []slack.Block{richSection("Before *bold*"), tb, richSection("After *bold*")}})}

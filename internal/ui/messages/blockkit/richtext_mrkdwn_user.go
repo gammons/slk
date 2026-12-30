@@ -67,7 +67,7 @@ func inlineToMarkdown(e slack.RichTextSectionElement) string {
 		return textToMarkdown(v.Text, v.Style)
 	case *slack.RichTextSectionLinkElement:
 		return emphasize(LinkToMrkdwnUser(v.URL, v.Text), v.Style)
-	case *slack.RichTextSectionUnknownElement:
+	case *slack.RichTextSectionAttachmentMentionElement, *slack.RichTextSectionMessageMentionElement:
 		if m, ok := linkMention(v); ok {
 			return LinkToMrkdwnUser(m.URL, m.Text)
 		}

@@ -431,10 +431,9 @@ func TestRichTextToMrkdwn_UnknownElementSkippedSafely(t *testing.T) {
 func TestRichTextToMrkdwn_MessageMentionFixture(t *testing.T) {
 	// End-to-end check on the shape Slack really sends for a message
 	// that links to another message. The fixture is parsed through
-	// slack-go's own rich-text decoder, so the test exercises the
-	// RichTextSectionUnknownElement path rather than a hand-built
-	// struct: slack-go has no type for `message_mention` and hands the
-	// element back raw.
+	// slack-go's own rich-text decoder, so the test exercises the type
+	// slack-go decodes `message_mention` into rather than a hand-built
+	// struct.
 	p := loadFixture(t, "message_mention.json")
 	blocks := Parse(p.Blocks)
 	if len(blocks) == 0 {
@@ -451,8 +450,8 @@ func TestRichTextToMrkdwn_MessageMentionFixture(t *testing.T) {
 	if len(sec.Elements) != 4 {
 		t.Fatalf("section has %d elements, want 4", len(sec.Elements))
 	}
-	if _, ok := sec.Elements[2].(*slack.RichTextSectionUnknownElement); !ok {
-		t.Fatalf("third inline element = %T, want *slack.RichTextSectionUnknownElement", sec.Elements[2])
+	if _, ok := sec.Elements[2].(*slack.RichTextSectionMessageMentionElement); !ok {
+		t.Fatalf("third inline element = %T, want *slack.RichTextSectionMessageMentionElement", sec.Elements[2])
 	}
 
 	want := "<!subteam^S0000TEST1> <https://example.slack.com/archives/C0000TEST1/p1700000000000100> - see the earlier message"
@@ -462,8 +461,8 @@ func TestRichTextToMrkdwn_MessageMentionFixture(t *testing.T) {
 }
 
 func TestRichTextToMrkdwn_MessageMentionVariants(t *testing.T) {
-	mention := func(raw string) *slack.RichTextSectionUnknownElement {
-		return &slack.RichTextSectionUnknownElement{Type: "message_mention", Raw: raw}
+	mention := func(url, text string) *slack.RichTextSectionMessageMentionElement {
+		return &slack.RichTextSectionMessageMentionElement{Type: slack.RTSEMessageMention, URL: url, Text: text}
 	}
 	cases := []struct {
 		name string
@@ -472,32 +471,27 @@ func TestRichTextToMrkdwn_MessageMentionVariants(t *testing.T) {
 	}{
 		{
 			name: "url with different label",
-			elem: mention(`{"type":"message_mention","url":"https://x.slack.com/archives/C1/p1","text":"the other message"}`),
+			elem: mention("https://x.slack.com/archives/C1/p1", "the other message"),
 			want: "<https://x.slack.com/archives/C1/p1|the other message>",
 		},
 		{
 			name: "url without label",
-			elem: mention(`{"type":"message_mention","url":"https://x.slack.com/archives/C1/p1"}`),
+			elem: mention("https://x.slack.com/archives/C1/p1", ""),
 			want: "<https://x.slack.com/archives/C1/p1>",
 		},
 		{
 			name: "thread permalink labelled with itself",
-			elem: mention(`{"type":"message_mention","url":"https://x.slack.com/archives/C1/p2?thread_ts=1.0&cid=C1","text":"https://x.slack.com/archives/C1/p2?thread_ts=1.0&cid=C1"}`),
+			elem: mention("https://x.slack.com/archives/C1/p2?thread_ts=1.0&cid=C1", "https://x.slack.com/archives/C1/p2?thread_ts=1.0&cid=C1"),
 			want: "<https://x.slack.com/archives/C1/p2?thread_ts=1.0&cid=C1>",
 		},
 		{
 			name: "label escaped",
-			elem: mention(`{"type":"message_mention","url":"https://x.slack.com/archives/C1/p1","text":"A -> B & <C>"}`),
+			elem: mention("https://x.slack.com/archives/C1/p1", "A -> B & <C>"),
 			want: "<https://x.slack.com/archives/C1/p1|A -&gt; B &amp; &lt;C&gt;>",
 		},
 		{
 			name: "label without url",
-			elem: mention(`{"type":"message_mention","text":"just a label"}`),
-			want: "",
-		},
-		{
-			name: "malformed raw json",
-			elem: mention(`{not json`),
+			elem: mention("", "just a label"),
 			want: "",
 		},
 		{
@@ -582,8 +576,7 @@ func TestRichTextToMrkdwn_GitHubPendingReviewFixture(t *testing.T) {
 }
 
 // richTextFromJSON decodes a rich_text block the way a received message's
-// blocks are decoded, so element kinds slack-go does not know arrive as
-// *slack.RichTextSectionUnknownElement with their raw JSON.
+// blocks are decoded.
 func richTextFromJSON(t *testing.T, raw string) RichTextBlock {
 	t.Helper()
 	var rt slack.RichTextBlock

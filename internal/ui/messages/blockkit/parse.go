@@ -1,6 +1,9 @@
 package blockkit
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/slack-go/slack"
 )
 
@@ -34,9 +37,9 @@ func parseOne(b slack.Block) Block {
 		if v.Title != nil {
 			title = v.Title.Text
 		}
-		// slack-go v0.23.0's ImageBlock does not expose pixel
-		// dimensions, so Width/Height stay 0 and the renderer must
-		// fall back to its own size heuristics.
+		// slack-go's ImageBlock does not expose pixel dimensions,
+		// so Width/Height stay 0 and the renderer must fall back to
+		// its own size heuristics.
 		return ImageBlock{
 			URL:   v.ImageURL,
 			Title: title,
@@ -207,16 +210,13 @@ func actionElementOf(e slack.BlockElement) ActionElement {
 	}
 }
 
-// parseTable keeps each cell's plain text (RichTextToPlain) and each
-// column's alignment; a nil cell becomes "".
+// parseTable keeps each cell's plain text and each column's alignment.
 func parseTable(t *slack.TableBlock) TableBlock {
 	out := TableBlock{Rows: make([][]string, 0, len(t.Rows))}
 	for _, row := range t.Rows {
 		cells := make([]string, len(row))
 		for i, c := range row {
-			if c != nil {
-				cells[i] = RichTextToPlain(RichTextBlock{Elements: c.Elements})
-			}
+			cells[i] = tableCellText(c)
 		}
 		out.Rows = append(out.Rows, cells)
 	}
@@ -224,6 +224,26 @@ func parseTable(t *slack.TableBlock) TableBlock {
 		out.Align = append(out.Align, string(cs.Align))
 	}
 	return out
+}
+
+// tableCellText is a cell's plain text, "" for a nil (empty) cell. A
+// raw_number cell's text is an optional display form of its value.
+func tableCellText(c slack.TableCell) string {
+	var text string
+	switch v := c.(type) {
+	case *slack.TableRichTextCell:
+		return RichTextToPlain(RichTextBlock{Elements: v.Elements})
+	case *slack.TableRawTextCell:
+		text = v.Text
+	case *slack.TableRawNumberCell:
+		if v.Text == "" {
+			return strconv.FormatFloat(v.Value, 'f', -1, 64)
+		}
+		text = v.Text
+	}
+	// One line, as RichTextToPlain gives: a newline or tab would break
+	// TableToText's rows and columns.
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // textOf returns the .Text of a TextBlockObject, or "" if nil.

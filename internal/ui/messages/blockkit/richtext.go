@@ -1,7 +1,6 @@
 package blockkit
 
 import (
-	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -88,7 +87,7 @@ func inlineToMrkdwn(e slack.RichTextSectionElement) string {
 		return strconv.FormatInt(int64(v.Timestamp), 10)
 	case *slack.RichTextSectionColorElement:
 		return v.Value
-	case *slack.RichTextSectionUnknownElement:
+	case *slack.RichTextSectionAttachmentMentionElement, *slack.RichTextSectionMessageMentionElement:
 		if m, ok := linkMention(v); ok {
 			// A message_mention's label is usually its own URL; compare
 			// before escaping, or a thread permalink's "&cid=" would
@@ -108,26 +107,22 @@ func inlineToMrkdwn(e slack.RichTextSectionElement) string {
 //     (a Work Object, e.g. a Linear issue); text is the chip's title.
 //   - "message_mention", when a message links to another Slack message;
 //     url is the permalink and text usually that same permalink.
-//
-// slack-go has no type for either, so they arrive as a
-// RichTextSectionUnknownElement with their raw JSON.
 type linkMentionElement struct {
-	URL  string `json:"url"`
-	Text string `json:"text"`
+	URL  string
+	Text string
 }
 
-// linkMention decodes e when it is a link mention with a URL; anything
-// else (another unknown kind, bad JSON, no URL) reports false and is
-// dropped like any other unknown element.
-func linkMention(e *slack.RichTextSectionUnknownElement) (linkMentionElement, bool) {
+// linkMention reports e's link when it is a link mention with a URL; a
+// mention without one is dropped like an unknown element.
+func linkMention(e slack.RichTextSectionElement) (linkMentionElement, bool) {
 	var m linkMentionElement
-	if e.Type != "attachment_mention" && e.Type != "message_mention" {
-		return m, false
+	switch v := e.(type) {
+	case *slack.RichTextSectionAttachmentMentionElement:
+		m = linkMentionElement{URL: v.URL, Text: v.Text}
+	case *slack.RichTextSectionMessageMentionElement:
+		m = linkMentionElement{URL: v.URL, Text: v.Text}
 	}
-	if json.Unmarshal([]byte(e.Raw), &m) != nil || m.URL == "" {
-		return m, false
-	}
-	return m, true
+	return m, m.URL != ""
 }
 
 // mrkdwnEscaper entity-escapes text placed inside Slack markup, the way
@@ -252,7 +247,7 @@ func preformattedElementsToMrkdwn(elements []slack.RichTextSectionElement) strin
 			b.WriteString(v.Text)
 		case *slack.RichTextSectionLinkElement:
 			b.WriteString(v.URL)
-		case *slack.RichTextSectionUnknownElement:
+		case *slack.RichTextSectionAttachmentMentionElement, *slack.RichTextSectionMessageMentionElement:
 			if m, ok := linkMention(v); ok {
 				b.WriteString(m.URL)
 			}

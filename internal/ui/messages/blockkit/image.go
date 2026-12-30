@@ -248,7 +248,7 @@ func (f *ImageFetches) fetch(req blockImageRequest) {
 // Context.MaxCols if set); height is capped at Context.MaxRows
 // (default 20). Aspect ratio is derived from b.Width/b.Height when
 // the block declares them, otherwise a 16:9 default is assumed
-// (slack-go v0.23.0's ImageBlock doesn't expose source dims).
+// (slack-go's ImageBlock doesn't expose source dims).
 //
 // Returns a zero point when CellPixels are missing — the caller
 // must fall back to the textual link in that case.

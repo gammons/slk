@@ -57,8 +57,10 @@ type linkChip struct {
 	ProductName string `json:"product_name,omitempty"`
 }
 
-// element is the chip as a rich_text section element. slack-go has no
-// type for it; an unknown element marshals back to its raw JSON.
+// element is the chip as a rich_text section element. It stays an
+// unknown element, which marshals back to its raw JSON in the web
+// client's field order; slack-go's RichTextSectionAttachmentMentionElement
+// puts app_id before entity_id.
 func (ch linkChip) element() (*slack.RichTextSectionUnknownElement, error) {
 	raw, err := marshalUnescaped(struct {
 		Type string `json:"type"`
