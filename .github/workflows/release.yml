@@ -17,10 +17,14 @@ jobs:
   goreleaser:
     # macOS runner, not Ubuntu: the darwin build sets CGO_ENABLED=1 so
     # clipboard paste works (issue #156), and cgo for darwin needs the
-    # Apple SDK at link time. Go on macOS still cross-compiles the
-    # CGO_ENABLED=0 linux/windows targets, and nfpm runs fine there, so a
-    # single job covers every artifact.
-    runs-on: macos-latest
+    # Apple SDK at link time. Linux cannot cross-compile that target.
+    # Intel, not macos-latest: macos-latest is Apple silicon, and that
+    # pool has been cancelling jobs after ~15 min with "not acquired by
+    # Runner of type hosted". macos-26-intel is the same OS generation
+    # on the less contended Intel pool, and still cross-compiles
+    # darwin/arm64 plus the CGO_ENABLED=0 linux/windows targets. nfpm
+    # runs there too, so a single job covers every artifact.
+    runs-on: macos-26-intel
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
