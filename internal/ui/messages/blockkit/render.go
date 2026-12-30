@@ -6,6 +6,8 @@ import (
 	"image"
 	"strings"
 
+	"github.com/slack-go/slack"
+
 	"charm.land/lipgloss/v2"
 
 	"github.com/charmbracelet/x/ansi"
@@ -22,7 +24,6 @@ const narrowBreakpoint = 60
 // Render produces a RenderResult for a slice of blocks at the given
 // content width. Width is the available content width AFTER the
 // caller has subtracted avatar gutter and border columns.
-// A timeline host must flush visible results to start their cold fetches.
 //
 // The rich_text and table blocks the host draws in the message body
 // (BodyBlocks) are skipped; every other one is drawn here, in its
@@ -192,6 +193,9 @@ func appendBlock(out *RenderResult, b Block, ctx Context, width int, recordHits 
 		appendInput(out, v, ctx, width)
 	case ImageBlock:
 		appendImageBlock(out, v, ctx, width)
+	case TaskCardBlock:
+		appendTaskCard(out, v, ctx, width)
+		return
 	case RichTextBlock, TableBlock:
 		// render decides these: the host body draws the leading ones
 		// (BodyBlocks) and render draws the rest in place.
@@ -204,6 +208,70 @@ func appendBlock(out *RenderResult, b Block, ctx Context, width int, recordHits 
 		// package is total even mid-implementation.
 		out.Lines = append(out.Lines, renderUnsupported(blockType(v), width))
 	}
+}
+
+// appendTaskCard draws an AI agent's working step: a status glyph and
+// the title on one line, then the details and the output as wrapped
+// mrkdwn. The card is transient (agents replace it when a step
+// finishes), so nothing here is interactive.
+// TaskCardText is the card's details and output as mrkdwn, for a
+// host that collects links from the card's rich text (its sources can
+// appear only there).
+func TaskCardText(t TaskCardBlock) string {
+	mrkdwn := ""
+	if len(t.Details) > 0 {
+		mrkdwn += RichTextToMrkdwn(RichTextBlock{Elements: t.Details})
+	}
+	if len(t.Output) > 0 {
+		if mrkdwn != "" {
+			mrkdwn += "\n"
+		}
+		mrkdwn += RichTextToMrkdwn(RichTextBlock{Elements: t.Output})
+	}
+	return mrkdwn
+}
+
+func appendTaskCard(out *RenderResult, t TaskCardBlock, ctx Context, width int) {
+	glyph := "○"
+	switch t.Status {
+	case "in_progress":
+		glyph = "◐"
+	case "complete":
+		glyph = "✓"
+	case "error":
+		glyph = "⚠"
+	}
+	title := t.Title
+	renderPart := func(elements []slack.RichTextElement) {
+		if len(elements) == 0 {
+			return
+		}
+		mrkdwn := RichTextToMrkdwn(RichTextBlock{Elements: elements})
+		if mrkdwn == "" {
+			return
+		}
+		var text string
+		if ctx.RenderText != nil {
+			text = ctx.RenderText(mrkdwn, ctx.UserNames)
+		} else {
+			text = mrkdwn
+		}
+		if ctx.WrapText != nil {
+			text = ctx.WrapText(text, width-2)
+		}
+		for _, line := range strings.Split(text, "\n") {
+			out.Lines = append(out.Lines, mutedStyle().Width(width).Render("  "+line))
+		}
+	}
+	if title == "" {
+		// hide_title, or an empty title: the details stand in for the
+		// title line, rendered (wrapped) rather than truncated.
+		renderPart(t.Details)
+	} else {
+		out.Lines = append(out.Lines, fitFallbackLine(width, glyph+" "+title))
+		renderPart(t.Details)
+	}
+	renderPart(t.Output)
 }
 
 func appendSection(out *RenderResult, s SectionBlock, ctx Context, width int, recordHits bool) {

@@ -602,3 +602,34 @@ func TestRenderLegacyActionsRecordNoHits(t *testing.T) {
 		t.Errorf("legacy action hits = %+v, want none", r.ActionHits)
 	}
 }
+
+// A task card renders its status, title, details and output instead of
+// the unsupported-block placeholder. This is the block an AI agent
+// posts while it is working, and the message it came in is transient.
+func TestRender_TaskCard(t *testing.T) {
+	tc := &slack.TaskCardBlock{
+		Type:   "task_card",
+		TaskID: "task_1",
+		Title:  "Fetching weather data",
+		Status: slack.TaskCardStatusInProgress,
+		Output: &slack.RichTextBlock{Elements: []slack.RichTextElement{
+			&slack.RichTextSection{Elements: []slack.RichTextSectionElement{&slack.RichTextSectionTextElement{Text: "Found weather data for Chicago from 2 sources"}}},
+		}},
+	}
+	r := Render(Parse(slack.Blocks{BlockSet: []slack.Block{tc}}), Context{}, 50)
+	plain := ansi.Strip(strings.Join(r.Lines, "\n"))
+	for _, want := range []string{"◐", "Fetching weather data", "Found weather data for Chicago from"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("rendered task card lacks %q:\n%s", want, plain)
+		}
+	}
+	if strings.Contains(plain, "unsupported block") {
+		t.Errorf("task card rendered as unsupported:\n%s", plain)
+	}
+
+	done := &slack.TaskCardBlock{Type: "task_card", TaskID: "t", Title: "Summarized the thread", Status: slack.TaskCardStatusComplete}
+	d := Render(Parse(slack.Blocks{BlockSet: []slack.Block{done}}), Context{}, 50)
+	if plain := ansi.Strip(strings.Join(d.Lines, "\n")); !strings.Contains(plain, "✓ Summarized the thread") {
+		t.Errorf("completed task card:\n%s", plain)
+	}
+}

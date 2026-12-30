@@ -3,7 +3,9 @@ package messages
 import (
 	"testing"
 
+	"github.com/gammons/slk/internal/core/blocks"
 	emojiutil "github.com/gammons/slk/internal/emoji"
+	"github.com/slack-go/slack"
 )
 
 // A message carrying a codepoint-form name in its text must be
@@ -50,5 +52,25 @@ func TestMessageUsesEmojiURL_CodepointNameDespiteCustomAlias(t *testing.T) {
 	customMsg := MessageItem{Text: "love :heart:"}
 	if !messageUsesEmojiURL(customMsg, nil, customs, customs["heart"]) {
 		t.Error("the custom heart did not match its own image")
+	}
+}
+
+// A task card's details and output mention users like any body text;
+// the staleness walkers visit them, so a name that resolves later
+// redraws the card.
+func TestMessageShowsUser_TaskCardDetail(t *testing.T) {
+	msg := MessageItem{Blocks: []blocks.Block{blocks.TaskCardBlock{
+		TaskID: "task_1", Title: "Working",
+		Details: []slack.RichTextElement{&slack.RichTextSection{
+			Elements: []slack.RichTextSectionElement{
+				&slack.RichTextSectionTextElement{Text: "asked by <@U123>"},
+			},
+		}},
+	}}}
+	if !messageShowsUser(msg, "U123") {
+		t.Error("the card's detail mention did not match the user")
+	}
+	if messageShowsUser(msg, "U999") {
+		t.Error("the card matched a user it does not mention")
 	}
 }

@@ -199,6 +199,13 @@ func linksFromBlocks(bs []blocks.Block, inBody []bool) []Link {
 					out = append(out, ExtractLinks(f)...)
 				}
 			}
+		case blocks.TaskCardBlock:
+			// The card's details and output are rich text; a card can
+			// carry its source links only there. The extraction lives
+			// in blockkit so this file stays free of slack-go.
+			if text := blockkit.TaskCardText(v); text != "" {
+				out = append(out, ExtractLinks(text)...)
+			}
 		case blocks.ContextBlock:
 			for _, e := range v.Elements {
 				if e.Text != "" {
