@@ -82,14 +82,12 @@ func (a *App) openInEditor(text string, callback func(path string, err error) co
 
 func (a *App) openComposeInEditor() tea.Cmd {
 	target := &a.compose
-	if a.focusedPanel == PanelThread && a.threadVisible {
-		target = &a.threadCompose
-	}
-
 	panel := PanelMessages
 	if a.focusedPanel == PanelThread && a.threadVisible {
+		target = &a.threadCompose
 		panel = PanelThread
 	}
+	prevPlaceholder := target.PlaceholderOverride()
 	target.SetEditingExternally(true)
 	target.SetPlaceholderOverride("Editing in $EDITOR — waiting for it to exit...")
 
@@ -97,8 +95,7 @@ func (a *App) openComposeInEditor() tea.Cmd {
 		target.Value(),
 		func(path string, err error) core.Msg {
 			target.SetEditingExternally(false)
-			target.SetPlaceholderOverride("")
-
+			target.SetPlaceholderOverride(prevPlaceholder)
 			return ComposeEditorFinishedMsg{Panel: panel, Path: path, Err: err}
 		},
 	)
@@ -106,17 +103,23 @@ func (a *App) openComposeInEditor() tea.Cmd {
 
 func (a *App) openMessageInEditor() tea.Cmd {
 	target, _, hasMessage := a.selectedMessageInFocus()
-	if hasMessage {
-		text := messages.MessageCopyText(target)
-		return a.openInEditor(text,
-			func(path string, err error) core.Msg {
-				return MessageEditorFinishedMsg{OriginalText: text, Path: path, Err: err}
-			})
-	} else {
-		return toastWithClear(a,
-			"No message selected for viewing in editor",
-			4*time.Second)
+	if !hasMessage {
+		return toastWithClear(a, "No message selected for viewing in editor", 4*time.Second)
 	}
+	if a.isOwnMessage(target) {
+		if len(a.composeEditor) == 0 {
+			return toastWithClear(a, "No editor configured — set $VISUAL, $EDITOR, or compose.editor in config.toml", 4*time.Second)
+		}
+		focusCmd := a.beginEditOfSelected()
+		if !a.editing.IsActive() {
+			return focusCmd
+		}
+		return tea.Batch(focusCmd, a.openComposeInEditor())
+	}
+	text := messages.MessageCopyText(target)
+	return a.openInEditor(text, func(path string, err error) core.Msg {
+		return MessageEditorFinishedMsg{OriginalText: text, Path: path, Err: err}
+	})
 }
 
 // An error with an exit code (*exec.ExitError) means the editor ran

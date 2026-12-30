@@ -305,6 +305,11 @@ func (m *Model) SetPlaceholderOverride(text string) {
 	m.dirty()
 }
 
+// PlaceholderOverride reports the current custom placeholder override.
+func (m *Model) PlaceholderOverride() string {
+	return m.placeholderOverride
+}
+
 func (m *Model) Focus() tea.Cmd {
 	m.input.Placeholder = "" // hide placeholder when focused
 	m.dirty()

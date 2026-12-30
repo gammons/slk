@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/ui/messages"
 )
 
 func TestResolveEditor_PrefersVisualOverEditorOverConfig(t *testing.T) {
@@ -248,5 +250,74 @@ func TestApp_CtrlEWorksWithNumLockModifierBit(t *testing.T) {
 	}
 	if !a.compose.EditingExternally() {
 		t.Fatal("want compose locked — the NumLock bit must not defeat the ctrl+e check")
+	}
+}
+
+func TestOpenMessageInEditor_OwnMessageStartsEditAndOpensEditor(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message"}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+
+	var wrote string
+	editCalled := false
+	a.SetEditorService(core.NewEditorService(
+		func(text string) (string, error) { wrote = text; return "/tmp/draft.md", nil },
+		func(argv []string, path string, done func(err error) core.Msg) core.Cmd {
+			editCalled = true
+			return func() core.Msg { return nil }
+		},
+		func(path string) (string, error) { return "", nil },
+	))
+
+	cmd := a.openMessageInEditor()
+	if cmd == nil {
+		t.Fatal("expected cmd")
+	}
+	if !a.editing.active {
+		t.Fatal("expected editing to start for own message")
+	}
+	if a.editing.ts != "1.0" {
+		t.Fatalf("editing.ts = %q, want 1.0", a.editing.ts)
+	}
+	if got := a.compose.Value(); got != "my message" {
+		t.Fatalf("compose = %q, want message text", got)
+	}
+	if wrote != "my message" {
+		t.Fatalf("editor draft = %q, want message text", wrote)
+	}
+	if !editCalled {
+		t.Fatal("expected external editor to be opened")
+	}
+}
+
+func TestOpenMessageInEditor_OtherUsersMessageOpensViewer(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_OTHER", Text: "their message"}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+
+	var wrote string
+	a.SetEditorService(core.NewEditorService(
+		func(text string) (string, error) { wrote = text; return "/tmp/draft.md", nil },
+		func(argv []string, path string, done func(err error) core.Msg) core.Cmd {
+			return func() core.Msg { return nil }
+		},
+		func(path string) (string, error) { return "", nil },
+	))
+
+	cmd := a.openMessageInEditor()
+	if cmd == nil {
+		t.Fatal("expected cmd")
+	}
+	if a.editing.active {
+		t.Fatal("should not start editing someone else's message")
+	}
+	if wrote != "their message" {
+		t.Fatalf("viewer draft = %q, want message text", wrote)
 	}
 }
