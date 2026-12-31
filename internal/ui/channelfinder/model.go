@@ -490,6 +490,30 @@ func (m *Model) displayName(item core.ChannelFinderItem) string {
 	return m.workspaceName + " - " + item.Name
 }
 
+func (m *Model) truncatedDisplayName(item core.ChannelFinderItem, budget int) string {
+	if budget < 1 {
+		return ""
+	}
+	full := m.displayName(item)
+	if lipgloss.Width(full) <= budget {
+		return full
+	}
+	if m.workspaceName == "" || item.Synthetic {
+		return truncate.StringWithTail(full, uint(budget), "…")
+	}
+	suffix := " - " + item.Name
+	if lipgloss.Width(suffix) >= budget {
+		// Keep as much of the channel name visible as possible.
+		return truncate.StringWithTail(item.Name, uint(budget), "…")
+	}
+	wsBudget := budget - lipgloss.Width(suffix) - 1 // room for workspace + ellipsis
+	if wsBudget < 1 {
+		return truncate.StringWithTail(item.Name, uint(budget), "…")
+	}
+	ws := truncate.StringWithTail(m.workspaceName, uint(wsBudget), "…")
+	return ws + suffix
+}
+
 func (m *Model) filter() {
 	// Live updates can remove the selected forwarding destination.
 	defer func() {
@@ -748,7 +772,7 @@ func (m Model) renderBox(termWidth int) string {
 			label := m.displayName(item)
 			nameBudget := max(contentWidth-lipgloss.Width(prefix)-1-len(deactivatedTag)-1, 1)
 			if lipgloss.Width(label) > nameBudget {
-				label = truncate.StringWithTail(label, uint(nameBudget), "…")
+				label = m.truncatedDisplayName(item, nameBudget)
 			}
 			name = dim.Render(label) + dim.Render(" ") + dim.Italic(true).Render(deactivatedTag)
 		case item.Joined:
@@ -782,7 +806,7 @@ func (m Model) renderBox(termWidth int) string {
 				nameBudget = 1
 			}
 			if lipgloss.Width(label) > nameBudget {
-				label = truncate.StringWithTail(label, uint(nameBudget), "…")
+				label = m.truncatedDisplayName(item, nameBudget)
 			}
 			if glyph != "" && image == "" {
 				label += " " + glyph
