@@ -96,6 +96,31 @@ func TestSetItemsDropsStatusesForRemovedRows(t *testing.T) {
 	}
 }
 
+func TestView_PrefixesWorkspaceName(t *testing.T) {
+	m := New()
+	m.SetWorkspaceName("acme")
+	m.SetItems([]core.ChannelFinderItem{{ID: "C1", Name: "general", Type: "channel", Joined: true}})
+	m.Open()
+	view := m.View(60)
+	if !strings.Contains(view, "acme - general") {
+		t.Fatalf("expected workspace-prefixed name, got:\n%s", view)
+	}
+}
+
+func TestView_NoWorkspacePrefixForSynthetic(t *testing.T) {
+	m := New()
+	m.SetWorkspaceName("acme")
+	m.SetSyntheticItems([]core.ChannelFinderItem{{ID: ThreadsViewID, Name: "Threads", Type: "threads", Synthetic: true}})
+	m.Open()
+	view := m.View(60)
+	if strings.Contains(view, "acme - Threads") {
+		t.Fatalf("synthetic item should not be prefixed, got:\n%s", view)
+	}
+	if !strings.Contains(view, "Threads") {
+		t.Fatalf("expected Threads item, got:\n%s", view)
+	}
+}
+
 func TestFilterEmpty(t *testing.T) {
 	m := New()
 	m.SetItems(testItems())

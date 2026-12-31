@@ -77,6 +77,9 @@ type Model struct {
 	// unread is the set of channel IDs the sidebar shows as unread;
 	// they lead the empty-query list. Owned by the App (SetUnread).
 	unread map[string]bool
+
+	// workspaceName prefixes displayed channel names ("workspace - channel").
+	workspaceName string
 }
 
 // SetUnread sets the channel IDs listed before other joined
@@ -120,6 +123,11 @@ func (m *Model) SetUnsendableUsers(users map[string]bool) {
 	if m.visible {
 		m.filter()
 	}
+}
+
+// SetWorkspaceName sets the workspace name shown before each channel.
+func (m *Model) SetWorkspaceName(name string) {
+	m.workspaceName = name
 }
 
 var _ interface {
@@ -475,6 +483,13 @@ func (m *Model) HandleKey(keyStr string) *ChannelResult {
 //  3. Subsequence matches (e.g. "csp" matches "cs-product-triage" because
 //     c, s, p appear in order). Tighter matches with more word-boundary
 //     hits score higher.
+func (m *Model) displayName(item core.ChannelFinderItem) string {
+	if m.workspaceName == "" || item.Synthetic {
+		return item.Name
+	}
+	return m.workspaceName + " - " + item.Name
+}
+
 func (m *Model) filter() {
 	// Live updates can remove the selected forwarding destination.
 	defer func() {
@@ -730,7 +745,7 @@ func (m Model) renderBox(termWidth int) string {
 			// the name's budget so a long name truncates first.
 			dim := lipgloss.NewStyle().Background(bg).Foreground(nonJoinedColor)
 			prefix = dim.Render("○")
-			label := item.Name
+			label := m.displayName(item)
 			nameBudget := max(contentWidth-lipgloss.Width(prefix)-1-len(deactivatedTag)-1, 1)
 			if lipgloss.Width(label) > nameBudget {
 				label = truncate.StringWithTail(label, uint(nameBudget), "…")
@@ -749,7 +764,7 @@ func (m Model) renderBox(termWidth int) string {
 			// cell footprint and appended after every truncation below,
 			// so truncation never cuts it. Its upload fires here: the
 			// finder renders every frame and caches nothing.
-			label := item.Name
+			label := m.displayName(item)
 			glyph := st.Glyph(time.Now())
 			glyphCells := 0
 			if glyph != "" {
@@ -778,7 +793,7 @@ func (m Model) renderBox(termWidth int) string {
 			// Non-joined: dim grey for everything, including the prefix.
 			dim := lipgloss.NewStyle().Background(bg).Foreground(nonJoinedColor)
 			prefix = dim.Render("#")
-			name = dim.Render(item.Name)
+			name = dim.Render(m.displayName(item))
 		}
 
 		line := prefix + " " + name
