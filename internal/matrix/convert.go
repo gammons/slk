@@ -155,11 +155,11 @@ func plainToSlack(body string) string {
 	var b strings.Builder
 	last := 0
 	for _, loc := range mdCodeRe.FindAllStringIndex(body, -1) {
-		b.WriteString(linkify(body[last:loc[0]]))
+		b.WriteString(linkify(emoji.UnicodeToShortcodes(body[last:loc[0]])))
 		b.WriteString(slackEscaper.Replace(body[loc[0]:loc[1]]))
 		last = loc[1]
 	}
-	b.WriteString(linkify(body[last:]))
+	b.WriteString(linkify(emoji.UnicodeToShortcodes(body[last:])))
 	return mdBoldRe.ReplaceAllString(b.String(), "*$1*")
 }
 

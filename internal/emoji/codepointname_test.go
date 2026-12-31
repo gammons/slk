@@ -96,6 +96,20 @@ func TestExpandShortcodes(t *testing.T) {
 	}
 }
 
+func TestUnicodeToShortcodes(t *testing.T) {
+	if got, want := UnicodeToShortcodes("hi 😂 there"), "hi :joy: there"; got != want {
+		t.Errorf("UnicodeToShortcodes = %q, want %q", got, want)
+	}
+	// Text-presentation heart normalizes to the heart shortcode (displayed as red heart by TUI).
+	if got, want := UnicodeToShortcodes("I \u2764 you"), "I :heart: you"; got != want {
+		t.Errorf("UnicodeToShortcodes text heart = %q, want %q", got, want)
+	}
+	// Emoji-presentation heart also normalizes.
+	if got, want := UnicodeToShortcodes("I ❤️ you"), "I :heart: you"; got != want {
+		t.Errorf("UnicodeToShortcodes emoji heart = %q, want %q", got, want)
+	}
+}
+
 func TestResolveShortcodesInText_CodepointName(t *testing.T) {
 	if got, want := ResolveShortcodesInText(":1f44d:"), "👍 "; got != want {
 		t.Errorf("single codepoint name = %q, want %q", got, want)
