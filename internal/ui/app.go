@@ -5231,6 +5231,9 @@ func (a *App) tryAttachFromClipboard(target *compose.Model, pathCandidate string
 // in the focused pane. Returns a no-op + status toast if not owned;
 // returns nil if no message is selected.
 func (a *App) beginEditOfSelected() tea.Cmd {
+	if a.compose.Uploading() || a.threadCompose.Uploading() {
+		return toastWithClear(a, "Upload in progress", 2*time.Second)
+	}
 	p, channelID, focused := a.focusedContentPane()
 	if !focused {
 		return nil
@@ -5241,6 +5244,9 @@ func (a *App) beginEditOfSelected() tea.Cmd {
 	}
 	if !a.isOwnMessage(msg) {
 		return func() tea.Msg { return statusbar.EditNotOwnMsg{} }
+	}
+	if msg.Deleted {
+		return toastWithClear(a, "Cannot edit a deleted message", 2*time.Second)
 	}
 	ts, panel := msg.TS, a.focusedPanel
 	if channelID == "" || ts == "" {
@@ -5645,15 +5651,22 @@ func hasPreviewThumb(att messages.Attachment) bool {
 }
 
 // submitEdit emits an EditMessageMsg if the edit text is non-empty.
-// Empty text refuses with an inline toast and keeps edit mode open.
+// Empty text offers to delete the message instead.
 func (a *App) submitEdit(rawValue, translated string) tea.Cmd {
-	if strings.TrimSpace(rawValue) == "" {
-		return func() tea.Msg {
-			return editEmptyToastMsg{}
-		}
-	}
 	chID := a.editing.ChannelID()
 	ts := a.editing.TS()
+	if strings.TrimSpace(rawValue) == "" {
+		if chID == "" || ts == "" {
+			return func() tea.Msg { return editEmptyToastMsg{} }
+		}
+		a.cancelEdit()
+		a.openConfirmPrompt("Delete message?", "The edited message is empty. Delete it instead?", func() tea.Msg {
+			messageSvc := a.messageSvc
+			channelID, messageTS := ids.ChannelID(chID), ids.MessageTS(ts)
+			return messageSvc.Delete(channelID, messageTS)
+		})
+		return nil
+	}
 	return func() tea.Msg {
 		return EditMessageMsg{
 			ChannelID: chID,

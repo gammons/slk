@@ -59,6 +59,10 @@ type MessageItem struct {
 	// read-marking target; Slack does not return it from history.
 	Ephemeral bool
 
+	// Deleted marks a tombstone (redacted/deleted) message. It cannot
+	// be edited or replied to.
+	Deleted bool
+
 	// BotID is the Slack bot_id of the app that posted the message, empty
 	// for a person's message. Sent as service_id when one of its buttons
 	// is pressed.

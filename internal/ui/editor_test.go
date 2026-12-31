@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/ui/messages"
 )
 
 func TestResolveEditor_PrefersVisualOverEditorOverConfig(t *testing.T) {
@@ -248,5 +250,189 @@ func TestApp_CtrlEWorksWithNumLockModifierBit(t *testing.T) {
 	}
 	if !a.compose.EditingExternally() {
 		t.Fatal("want compose locked — the NumLock bit must not defeat the ctrl+e check")
+	}
+}
+
+func TestOpenMessageInEditor_OwnMessageStartsEditAndOpensEditor(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message"}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+
+	var (
+		wrote  string
+		doneFn func(err error) core.Msg
+	)
+	a.SetEditorService(core.NewEditorService(
+		func(text string) (string, error) { wrote = text; return "/tmp/draft.md", nil },
+		func(argv []string, path string, done func(err error) core.Msg) core.Cmd {
+			doneFn = done
+			return func() core.Msg { return nil }
+		},
+		func(path string) (string, error) { return "edited in vim\n", nil },
+	))
+
+	cmd := a.openMessageInEditor()
+	if cmd == nil {
+		t.Fatal("expected cmd")
+	}
+	if a.editing.active {
+		t.Fatal("own-message ctrl-e should not enter compose edit mode")
+	}
+	if got := a.compose.Value(); got != "" {
+		t.Fatalf("compose = %q, want unchanged", got)
+	}
+	if wrote != "my message" {
+		t.Fatalf("editor draft = %q, want message text", wrote)
+	}
+	if doneFn == nil {
+		t.Fatal("expected external editor callback to be captured")
+	}
+
+	msg := doneFn(nil)
+	finished, ok := msg.(MessageEditorFinishedMsg)
+	if !ok {
+		t.Fatalf("done() = %T, want MessageEditorFinishedMsg", msg)
+	}
+	if finished.ChannelID != "C1" || finished.TS != "1.0" {
+		t.Fatalf("finished target = %s/%s, want C1/1.0", finished.ChannelID, finished.TS)
+	}
+	cmd = reduceMessageEditorFinished(a, finished)
+	if cmd == nil {
+		t.Fatal("expected edit send cmd")
+	}
+	out := cmd()
+	em, ok := out.(EditMessageMsg)
+	if !ok {
+		t.Fatalf("result = %T, want EditMessageMsg", out)
+	}
+	if em.ChannelID != "C1" || em.TS != "1.0" || em.NewText != "edited in vim" {
+		t.Fatalf("edit = %+v, want C1/1.0/edited in vim", em)
+	}
+}
+
+type exitErr struct{ code int }
+
+func (e exitErr) Error() string { return "exit status 1" }
+func (e exitErr) ExitCode() int { return e.code }
+
+func TestOpenMessageInEditor_OwnMessageAbortedByEditorError(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message"}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+
+	var doneFn func(err error) core.Msg
+	a.SetEditorService(core.NewEditorService(
+		func(text string) (string, error) { return "/tmp/draft.md", nil },
+		func(argv []string, path string, done func(err error) core.Msg) core.Cmd {
+			doneFn = done
+			return func() core.Msg { return nil }
+		},
+		func(path string) (string, error) { return "intermediate save\n", nil },
+	))
+
+	_ = a.openMessageInEditor()
+	if doneFn == nil {
+		t.Fatal("expected editor callback")
+	}
+	cmd := reduceMessageEditorFinished(a, doneFn(exitErr{code: 1}).(MessageEditorFinishedMsg))
+	if cmd == nil {
+		t.Fatal("expected toast cmd")
+	}
+	msg := cmd()
+	if _, ok := msg.(EditMessageMsg); ok {
+		t.Fatal("aborted editor exit must not send edit")
+	}
+}
+
+func TestOpenMessageInEditor_HiddenChannelPaneRefused(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message"}})
+	a.focusedPanel = PanelMessages
+	a.view = ViewThreads
+	a.SetComposeEditor([]string{"vim"})
+
+	called := false
+	a.SetEditorService(core.NewEditorService(
+		func(text string) (string, error) { called = true; return "/tmp/draft.md", nil },
+		func(argv []string, path string, done func(err error) core.Msg) core.Cmd {
+			return func() core.Msg { return nil }
+		},
+		func(path string) (string, error) { return "", nil },
+	))
+
+	_ = a.openMessageInEditor()
+	if called {
+		t.Fatal("ctrl-e must not act on hidden channel pane selection")
+	}
+}
+
+func TestOpenMessageInEditor_OwnMessageBlockedWhileUploading(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message"}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+	a.compose.SetUploading(true)
+
+	cmd := a.openMessageInEditor()
+	if cmd == nil {
+		t.Fatal("expected toast cmd")
+	}
+	if a.editing.active {
+		t.Fatal("should not start edit while uploading")
+	}
+}
+func TestOpenMessageInEditor_DeletedOwnMessageRefused(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message", Deleted: true}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+
+	cmd := a.openMessageInEditor()
+	if cmd == nil {
+		t.Fatal("expected toast cmd")
+	}
+	if a.editing.IsActive() {
+		t.Fatal("deleted message must not enter edit mode")
+	}
+}
+
+func TestOpenMessageInEditor_OtherUsersMessageOpensViewer(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_OTHER", Text: "their message"}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+
+	var wrote string
+	a.SetEditorService(core.NewEditorService(
+		func(text string) (string, error) { wrote = text; return "/tmp/draft.md", nil },
+		func(argv []string, path string, done func(err error) core.Msg) core.Cmd {
+			return func() core.Msg { return nil }
+		},
+		func(path string) (string, error) { return "", nil },
+	))
+
+	cmd := a.openMessageInEditor()
+	if cmd == nil {
+		t.Fatal("expected cmd")
+	}
+	if a.editing.active {
+		t.Fatal("should not start editing someone else's message")
+	}
+	if wrote != "their message" {
+		t.Fatalf("viewer draft = %q, want message text", wrote)
 	}
 }
