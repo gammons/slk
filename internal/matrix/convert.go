@@ -203,6 +203,21 @@ func trimURLTail(url string) string {
 	}
 }
 
+// normalizeEmojiOutsideCode converts known Unicode emoji to :shortcode:
+// form outside markdown code spans/blocks so the TUI emoji pipeline
+// renders them consistently.
+func normalizeEmojiOutsideCode(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range mdCodeRe.FindAllStringIndex(s, -1) {
+		b.WriteString(emoji.UnicodeToShortcodes(s[last:loc[0]]))
+		b.WriteString(s[loc[0]:loc[1]])
+		last = loc[1]
+	}
+	b.WriteString(emoji.UnicodeToShortcodes(s[last:]))
+	return b.String()
+}
+
 // messageText renders a message event's content as TUI text.
 func messageText(content *event.MessageEventContent, senderName string, names func(id.UserID) string) string {
 	if content.NewContent != nil {
@@ -211,7 +226,7 @@ func messageText(content *event.MessageEventContent, senderName string, names fu
 	content.RemoveReplyFallback()
 	var text string
 	if content.Format == event.FormatHTML && content.FormattedBody != "" {
-		text = htmlToSlack(content.FormattedBody, names)
+		text = normalizeEmojiOutsideCode(htmlToSlack(content.FormattedBody, names))
 	} else {
 		text = plainToSlack(content.Body)
 	}
