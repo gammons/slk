@@ -319,6 +319,10 @@ type App struct {
 	// by ui.ResolveEditor (editor.go). Nil means unconfigured.
 	composeEditor []string
 
+	// editorSendOnFinish makes the next compose-editor finish send the
+	// edited message (set by Ctrl+E on an own message).
+	editorSendOnFinish bool
+
 	// composeVim gives the composers a vi normal mode
 	// (ModeComposeNormal); see mode_compose_normal.go.
 	composeVim bool
@@ -5052,6 +5056,7 @@ func (a *App) cancelEdit() {
 	if !a.editing.IsActive() {
 		return
 	}
+	a.editorSendOnFinish = false
 	stashed := a.editing.StashedDraft()
 	// Saving or cancelling an edit puts back the stashed draft, a
 	// different draft from the one the preview was showing: close it.
@@ -5244,6 +5249,9 @@ func (a *App) beginEditOfSelected() tea.Cmd {
 	}
 	if !a.isOwnMessage(msg) {
 		return func() tea.Msg { return statusbar.EditNotOwnMsg{} }
+	}
+	if msg.Deleted {
+		return toastWithClear(a, "Cannot edit a deleted message", 2*time.Second)
 	}
 	ts, panel := msg.TS, a.focusedPanel
 	if channelID == "" || ts == "" {

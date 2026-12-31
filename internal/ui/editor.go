@@ -90,6 +90,7 @@ func (a *App) openComposeInEditor() tea.Cmd {
 	prevPlaceholder := target.PlaceholderOverride()
 	target.SetEditingExternally(true)
 	target.SetPlaceholderOverride("Editing in $EDITOR — waiting for it to exit...")
+	a.editorSendOnFinish = false
 
 	return a.openInEditor(
 		target.Value(),
@@ -117,7 +118,9 @@ func (a *App) openMessageInEditor() tea.Cmd {
 		if !a.editing.IsActive() {
 			return focusCmd
 		}
-		return tea.Batch(focusCmd, a.openComposeInEditor())
+		cmd := tea.Batch(focusCmd, a.openComposeInEditor())
+		a.editorSendOnFinish = true
+		return cmd
 	}
 	text := messages.MessageCopyText(target)
 	return a.openInEditor(text, func(path string, err error) core.Msg {
@@ -140,6 +143,8 @@ func reduceComposeEditorFinished(a *App, m ComposeEditorFinishedMsg) tea.Cmd {
 	if m.Panel == PanelThread {
 		target = &a.threadCompose
 	}
+	sendOnFinish := a.editorSendOnFinish
+	a.editorSendOnFinish = false
 	launchFailed := didLaunchFail(m.Err)
 	debuglog.General("editor: finished path=%s err=%v launchFailed=%v", m.Path, m.Err, launchFailed)
 
@@ -151,6 +156,10 @@ func reduceComposeEditorFinished(a *App, m ComposeEditorFinishedMsg) tea.Cmd {
 
 	if launchFailed {
 		return toastWithClear(a, "Could not open editor: "+m.Err.Error(), 4*time.Second)
+	}
+	if sendOnFinish && a.editing.IsActive() && a.editing.Panel() == m.Panel {
+		text := target.Value()
+		return a.submitEdit(text, target.TranslateMentionsForSend(text))
 	}
 	return nil
 }

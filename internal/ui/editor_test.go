@@ -302,7 +302,18 @@ func TestOpenMessageInEditor_OwnMessageStartsEditAndOpensEditor(t *testing.T) {
 	if !ok {
 		t.Fatalf("done() = %T, want ComposeEditorFinishedMsg", msg)
 	}
-	reduceComposeEditorFinished(a, finished)
+	cmd = reduceComposeEditorFinished(a, finished)
+	if cmd == nil {
+		t.Fatal("expected edit send cmd")
+	}
+	out := cmd()
+	em, ok := out.(EditMessageMsg)
+	if !ok {
+		t.Fatalf("result = %T, want EditMessageMsg", out)
+	}
+	if em.ChannelID != "C1" || em.TS != "1.0" || em.NewText != "edited in vim" {
+		t.Fatalf("edit = %+v, want C1/1.0/edited in vim", em)
+	}
 
 	if a.compose.EditingExternally() {
 		t.Fatal("compose should be unlocked after editor exits")
@@ -311,10 +322,7 @@ func TestOpenMessageInEditor_OwnMessageStartsEditAndOpensEditor(t *testing.T) {
 		t.Fatalf("compose = %q, want edited content", got)
 	}
 	if !a.editing.active || a.editing.ts != "1.0" {
-		t.Fatalf("editing should remain active after editor exits, got active=%v ts=%q", a.editing.active, a.editing.ts)
-	}
-	if got := a.compose.PlaceholderOverride(); got != "Editing message — Enter to save, Esc to cancel" {
-		t.Fatalf("placeholder = %q, want edit hint restored", got)
+		t.Fatalf("editing should remain active until edit result arrives, got active=%v ts=%q", a.editing.active, a.editing.ts)
 	}
 }
 
@@ -335,6 +343,23 @@ func TestOpenMessageInEditor_OwnMessageBlockedWhileUploading(t *testing.T) {
 		t.Fatal("should not start edit while uploading")
 	}
 }
+func TestOpenMessageInEditor_DeletedOwnMessageRefused(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message", Deleted: true}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+
+	cmd := a.openMessageInEditor()
+	if cmd == nil {
+		t.Fatal("expected toast cmd")
+	}
+	if a.editing.IsActive() {
+		t.Fatal("deleted message must not enter edit mode")
+	}
+}
+
 func TestOpenMessageInEditor_OtherUsersMessageOpensViewer(t *testing.T) {
 	a := NewApp()
 	a.activeChannelID = "C1"
