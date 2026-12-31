@@ -25,3 +25,16 @@ func Sprint(s string) string {
 		return match
 	})
 }
+
+// ExpandShortcodes substitutes known :shortcode: sequences in s with
+// their Unicode glyphs. Unlike Sprint it adds no trailing space, so it
+// is safe for text that will be sent. Unknown shortcodes pass through
+// unchanged.
+func ExpandShortcodes(s string) string {
+	return shortcodeRe.ReplaceAllStringFunc(s, func(match string) string {
+		if glyph, ok := ShortcodeGlyph(strings.Trim(match, ":")); ok {
+			return glyph
+		}
+		return match
+	})
+}

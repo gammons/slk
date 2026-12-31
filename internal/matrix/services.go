@@ -422,6 +422,7 @@ func (b *Backend) prepareText(text string) (string, *event.Mentions) {
 			text = strings.ReplaceAll(text, special, "@room")
 		}
 	}
+	text = emoji.ExpandShortcodes(text)
 	// A leading slash is a command to hicli; sending text that merely
 	// starts with one needs the escape.
 	if strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "/me ") && !strings.HasPrefix(text, "/notice ") {

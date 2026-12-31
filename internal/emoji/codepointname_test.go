@@ -82,6 +82,20 @@ func TestSprint_ResolvesCodepointNames(t *testing.T) {
 	}
 }
 
+func TestExpandShortcodes(t *testing.T) {
+	if got, want := ExpandShortcodes("hi :joy: there"), "hi 😂 there"; got != want {
+		t.Errorf("ExpandShortcodes = %q, want %q", got, want)
+	}
+	// No trailing space (unlike Sprint).
+	if got, want := ExpandShortcodes(":1f44d:"), "👍"; got != want {
+		t.Errorf("ExpandShortcodes codepoint = %q, want %q", got, want)
+	}
+	// Unknown shortcodes pass through.
+	if got, want := ExpandShortcodes("a :not_an_emoji: b"), "a :not_an_emoji: b"; got != want {
+		t.Errorf("ExpandShortcodes unknown = %q, want %q", got, want)
+	}
+}
+
 func TestResolveShortcodesInText_CodepointName(t *testing.T) {
 	if got, want := ResolveShortcodesInText(":1f44d:"), "👍 "; got != want {
 		t.Errorf("single codepoint name = %q, want %q", got, want)
