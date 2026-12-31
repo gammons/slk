@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
+	"github.com/gammons/slk/internal/bubbles/ansi"
 	"github.com/gammons/slk/internal/bubbles/chrome"
 	"github.com/gammons/slk/internal/core"
 	imgpkg "github.com/gammons/slk/internal/image"
@@ -17,7 +18,6 @@ import (
 	"github.com/gammons/slk/internal/ui/overlay"
 	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/styles"
-	"github.com/muesli/reflow/truncate"
 )
 
 // deactivatedTag follows the name of a DM with a deactivated user.
@@ -495,22 +495,22 @@ func (m *Model) truncatedDisplayName(item core.ChannelFinderItem, budget int) st
 		return ""
 	}
 	full := m.displayName(item)
-	if lipgloss.Width(full) <= budget {
+	if ansi.Cells(full) <= budget {
 		return full
 	}
 	if m.workspaceName == "" || item.Synthetic {
-		return truncate.StringWithTail(full, uint(budget), "…")
+		return ansi.Truncate(full, budget)
 	}
 	suffix := " - " + item.Name
-	if lipgloss.Width(suffix) >= budget {
+	if ansi.Cells(suffix) >= budget {
 		// Keep as much of the channel name visible as possible.
-		return truncate.StringWithTail(item.Name, uint(budget), "…")
+		return ansi.Truncate(item.Name, budget)
 	}
-	wsBudget := budget - lipgloss.Width(suffix) - 1 // room for workspace + ellipsis
-	if wsBudget < 1 {
-		return truncate.StringWithTail(item.Name, uint(budget), "…")
+	wsBudget := budget - ansi.Cells(suffix)
+	ws := ansi.Truncate(m.workspaceName, wsBudget)
+	if ws == "" {
+		return ansi.Truncate(item.Name, budget)
 	}
-	ws := truncate.StringWithTail(m.workspaceName, uint(wsBudget), "…")
 	return ws + suffix
 }
 
@@ -828,8 +828,8 @@ func (m Model) renderBox(termWidth int) string {
 		if image != "" {
 			lineWidth = max(contentWidth-1-m.emojiCtx.ImageCells(), 0)
 		}
-		if lipgloss.Width(line) > lineWidth {
-			line = truncate.StringWithTail(line, uint(lineWidth), "…")
+		if ansi.Cells(line) > lineWidth {
+			line = ansi.Truncate(line, lineWidth)
 		}
 		if image != "" {
 			line += imageStyle.Render(" " + image)
