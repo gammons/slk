@@ -202,11 +202,35 @@ func (m Model) View(width int) string {
 		innerWidth = 0
 	}
 
-	// Compute the widest display preview so name columns line up.
+	// Compute each row's glyph-cell preview up front, gated the way
+	// message text is (internal/emoji/shouldrender.go): a
+	// multi-codepoint form (a skin tone, VS16, a ZWJ family) draws as
+	// tofu in many terminal fonts, so resolve the base emoji's glyph
+	// the way message text does (:wave_tone3: renders as :wave:) and
+	// leave the cell empty when even that has no single-codepoint
+	// glyph - the shortcode column says the rest. The widest of these
+	// previews lines the shortcode columns up.
+	previews := make([]string, len(visible))
 	previewWidth := 1
-	for _, e := range visible {
-		w := lipgloss.Width(e.Display)
-		if w > previewWidth {
+	for i, e := range visible {
+		preview := e.Display
+		if !emoji.ShouldRenderUnicode(preview) {
+			if base, ok := emoji.ShortcodeGlyph(emoji.StripSkinTone(e.Name)); ok {
+				// A VS16 form's base codepoint renders where the
+				// composition does not (a wcwidth terminal draws the
+				// base at one cell and FE0F at zero).
+				base = strings.TrimSuffix(base, "\uFE0F")
+				if emoji.ShouldRenderUnicode(base) {
+					preview = base
+				} else {
+					preview = ""
+				}
+			} else {
+				preview = ""
+			}
+		}
+		previews[i] = preview
+		if w := lipgloss.Width(preview); w > previewWidth {
 			previewWidth = w
 		}
 	}
@@ -260,7 +284,7 @@ func (m Model) View(width int) string {
 			}
 		}
 		if preview == "" {
-			preview = e.Display
+			preview = previews[row]
 			if ansi.Cells(preview) > innerWidth {
 				preview = ansi.Truncate(preview, innerWidth)
 			}
