@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/rs/zerolog"
 	"golang.design/x/clipboard"
+	"golang.org/x/term"
 
 	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/config"
@@ -90,6 +91,43 @@ func openMatrixBackend() (*matrix.Backend, error) {
 		return nil, fmt.Errorf("loading pickle key: %w", err)
 	}
 	return matrix.Open(filepath.Join(dataDir, matrixDBFiles[0]), key, logger)
+}
+
+// matrixImportKeys imports Megolm room keys from a Matrix key export file
+// (the format Element uses for "Export E2E room keys") into the local
+// Matrix crypto store (slk --matrix-import-keys).
+func matrixImportKeys(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("reading key export: %w", err)
+	}
+	fmt.Fprint(os.Stderr, "Key export passphrase: ")
+	pass, err := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return fmt.Errorf("reading passphrase: %w", err)
+	}
+
+	b, err := openMatrixBackend()
+	if err != nil {
+		return err
+	}
+	defer b.Stop()
+	ctx := context.Background()
+	userID, err := b.Load(ctx)
+	if err != nil {
+		return err
+	}
+	if userID == "" {
+		return fmt.Errorf("not logged in to Matrix (run: slk --matrix)")
+	}
+	imported, total, err := b.ImportKeys(ctx, string(pass), data)
+	if err != nil {
+		return fmt.Errorf("importing keys: %w", err)
+	}
+	fmt.Printf("Imported %d of %d room keys from %s\n", imported, total, filepath.Base(path))
+	fmt.Println("Restart slk --matrix to use the imported keys.")
+	return nil
 }
 
 // matrixLogout ends the Matrix session on the server, then deletes the
