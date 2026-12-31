@@ -16,7 +16,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/rs/zerolog"
 	"golang.design/x/clipboard"
-	"golang.org/x/term"
 
 	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/config"
@@ -101,11 +100,14 @@ func matrixImportKeys(path string) error {
 	if err != nil {
 		return fmt.Errorf("reading key export: %w", err)
 	}
-	fmt.Fprint(os.Stderr, "Key export passphrase: ")
-	pass, err := term.ReadPassword(int(os.Stdin.Fd()))
-	fmt.Fprintln(os.Stderr)
+	p := newMatrixPrompter()
+	fmt.Println()
+	fmt.Println(p.st.subtitle.Render("Import Matrix room keys from an Element key export."))
+	fmt.Println(p.st.dim.Render("The keys are added to this device's local encrypted store."))
+	fmt.Println()
+	pass, err := p.secret("Key export passphrase")
 	if err != nil {
-		return fmt.Errorf("reading passphrase: %w", err)
+		return err
 	}
 
 	b, err := openMatrixBackend()
@@ -119,14 +121,17 @@ func matrixImportKeys(path string) error {
 		return err
 	}
 	if userID == "" {
-		return fmt.Errorf("not logged in to Matrix (run: slk --matrix)")
+		err := fmt.Errorf("not logged in to Matrix (run: slk --matrix)")
+		p.errorLine(err.Error())
+		return err
 	}
-	imported, total, err := b.ImportKeys(ctx, string(pass), data)
+	imported, total, err := b.ImportKeys(ctx, pass, data)
 	if err != nil {
+		p.errorLine("Importing keys: " + err.Error())
 		return fmt.Errorf("importing keys: %w", err)
 	}
-	fmt.Printf("Imported %d of %d room keys from %s\n", imported, total, filepath.Base(path))
-	fmt.Println("Restart slk --matrix to use the imported keys.")
+	fmt.Println(p.st.success.Render(fmt.Sprintf("  Imported %d of %d room keys from %s.", imported, total, filepath.Base(path))))
+	fmt.Println(p.st.dim.Render("  Restart slk --matrix to use the imported keys."))
 	return nil
 }
 
