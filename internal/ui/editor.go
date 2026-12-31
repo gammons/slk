@@ -108,7 +108,7 @@ func (a *App) openComposeInEditor() tea.Cmd {
 
 func (a *App) openMessageInEditor() tea.Cmd {
 	p, channelID, focused := a.focusedContentPane()
-	if !focused {
+	if !focused || a.channelPaneBehindList() {
 		return toastWithClear(a, "No message selected for viewing in editor", 4*time.Second)
 	}
 	target, ok := p.SelectedMessage()
@@ -184,6 +184,11 @@ func reduceMessageEditorFinished(a *App, m MessageEditorFinishedMsg) tea.Cmd {
 		}
 		if didLaunchFail(m.Err) {
 			return toastWithClear(a, "Could not open editor: "+m.Err.Error(), 4*time.Second)
+		}
+		if m.Err != nil {
+			// Editor ran but exited with error (e.g. :cq). Do not publish
+			// an intermediate save automatically.
+			return toastWithClear(a, "Edit not sent (editor exited with error)", 3*time.Second)
 		}
 		text := strings.TrimRight(content, "\n")
 		if text == m.OriginalText {

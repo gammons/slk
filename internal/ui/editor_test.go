@@ -313,6 +313,67 @@ func TestOpenMessageInEditor_OwnMessageStartsEditAndOpensEditor(t *testing.T) {
 	}
 }
 
+type exitErr struct{ code int }
+
+func (e exitErr) Error() string { return "exit status 1" }
+func (e exitErr) ExitCode() int { return e.code }
+
+func TestOpenMessageInEditor_OwnMessageAbortedByEditorError(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message"}})
+	a.focusedPanel = PanelMessages
+	a.SetComposeEditor([]string{"vim"})
+
+	var doneFn func(err error) core.Msg
+	a.SetEditorService(core.NewEditorService(
+		func(text string) (string, error) { return "/tmp/draft.md", nil },
+		func(argv []string, path string, done func(err error) core.Msg) core.Cmd {
+			doneFn = done
+			return func() core.Msg { return nil }
+		},
+		func(path string) (string, error) { return "intermediate save\n", nil },
+	))
+
+	_ = a.openMessageInEditor()
+	if doneFn == nil {
+		t.Fatal("expected editor callback")
+	}
+	cmd := reduceMessageEditorFinished(a, doneFn(exitErr{code: 1}).(MessageEditorFinishedMsg))
+	if cmd == nil {
+		t.Fatal("expected toast cmd")
+	}
+	msg := cmd()
+	if _, ok := msg.(EditMessageMsg); ok {
+		t.Fatal("aborted editor exit must not send edit")
+	}
+}
+
+func TestOpenMessageInEditor_HiddenChannelPaneRefused(t *testing.T) {
+	a := NewApp()
+	a.activeChannelID = "C1"
+	a.SetCurrentUserID("U_ME")
+	a.messagepane.SetMessages([]messages.MessageItem{{TS: "1.0", UserID: "U_ME", Text: "my message"}})
+	a.focusedPanel = PanelMessages
+	a.view = ViewThreads
+	a.SetComposeEditor([]string{"vim"})
+
+	called := false
+	a.SetEditorService(core.NewEditorService(
+		func(text string) (string, error) { called = true; return "/tmp/draft.md", nil },
+		func(argv []string, path string, done func(err error) core.Msg) core.Cmd {
+			return func() core.Msg { return nil }
+		},
+		func(path string) (string, error) { return "", nil },
+	))
+
+	_ = a.openMessageInEditor()
+	if called {
+		t.Fatal("ctrl-e must not act on hidden channel pane selection")
+	}
+}
+
 func TestOpenMessageInEditor_OwnMessageBlockedWhileUploading(t *testing.T) {
 	a := NewApp()
 	a.activeChannelID = "C1"
