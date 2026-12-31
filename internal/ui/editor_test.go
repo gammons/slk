@@ -278,31 +278,28 @@ func TestOpenMessageInEditor_OwnMessageStartsEditAndOpensEditor(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("expected cmd")
 	}
-	if !a.editing.active {
-		t.Fatal("expected editing to start for own message")
+	if a.editing.active {
+		t.Fatal("own-message ctrl-e should not enter compose edit mode")
 	}
-	if a.editing.ts != "1.0" {
-		t.Fatalf("editing.ts = %q, want 1.0", a.editing.ts)
-	}
-	if got := a.compose.Value(); got != "my message" {
-		t.Fatalf("compose = %q, want message text", got)
+	if got := a.compose.Value(); got != "" {
+		t.Fatalf("compose = %q, want unchanged", got)
 	}
 	if wrote != "my message" {
 		t.Fatalf("editor draft = %q, want message text", wrote)
-	}
-	if !a.compose.EditingExternally() {
-		t.Fatal("expected compose to be locked while editor is open")
 	}
 	if doneFn == nil {
 		t.Fatal("expected external editor callback to be captured")
 	}
 
 	msg := doneFn(nil)
-	finished, ok := msg.(ComposeEditorFinishedMsg)
+	finished, ok := msg.(MessageEditorFinishedMsg)
 	if !ok {
-		t.Fatalf("done() = %T, want ComposeEditorFinishedMsg", msg)
+		t.Fatalf("done() = %T, want MessageEditorFinishedMsg", msg)
 	}
-	cmd = reduceComposeEditorFinished(a, finished)
+	if finished.ChannelID != "C1" || finished.TS != "1.0" {
+		t.Fatalf("finished target = %s/%s, want C1/1.0", finished.ChannelID, finished.TS)
+	}
+	cmd = reduceMessageEditorFinished(a, finished)
 	if cmd == nil {
 		t.Fatal("expected edit send cmd")
 	}
@@ -313,16 +310,6 @@ func TestOpenMessageInEditor_OwnMessageStartsEditAndOpensEditor(t *testing.T) {
 	}
 	if em.ChannelID != "C1" || em.TS != "1.0" || em.NewText != "edited in vim" {
 		t.Fatalf("edit = %+v, want C1/1.0/edited in vim", em)
-	}
-
-	if a.compose.EditingExternally() {
-		t.Fatal("compose should be unlocked after editor exits")
-	}
-	if got := a.compose.Value(); got != "edited in vim" {
-		t.Fatalf("compose = %q, want edited content", got)
-	}
-	if !a.editing.active || a.editing.ts != "1.0" {
-		t.Fatalf("editing should remain active until edit result arrives, got active=%v ts=%q", a.editing.active, a.editing.ts)
 	}
 }
 

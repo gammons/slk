@@ -51,6 +51,10 @@ type MessageEditorFinishedMsg struct {
 	OriginalText string
 	Path         string
 	Err          error
+	// When ChannelID/TS are set, this was an edit of an existing own message.
+	ChannelID string
+	TS        string
+	Panel     Panel
 }
 
 // Opens text in editor, calling a callback when the editor has finished.
@@ -90,7 +94,6 @@ func (a *App) openComposeInEditor() tea.Cmd {
 	prevPlaceholder := target.PlaceholderOverride()
 	target.SetEditingExternally(true)
 	target.SetPlaceholderOverride("Editing in $EDITOR — waiting for it to exit...")
-	a.editorSendOnFinish = false
 
 	return a.openInEditor(
 		target.Value(),
@@ -103,8 +106,12 @@ func (a *App) openComposeInEditor() tea.Cmd {
 }
 
 func (a *App) openMessageInEditor() tea.Cmd {
-	target, _, hasMessage := a.selectedMessageInFocus()
-	if !hasMessage {
+	p, channelID, focused := a.focusedContentPane()
+	if !focused {
+		return toastWithClear(a, "No message selected for viewing in editor", 4*time.Second)
+	}
+	target, ok := p.SelectedMessage()
+	if !ok {
 		return toastWithClear(a, "No message selected for viewing in editor", 4*time.Second)
 	}
 	if a.isOwnMessage(target) {
@@ -114,13 +121,23 @@ func (a *App) openMessageInEditor() tea.Cmd {
 		if len(a.composeEditor) == 0 {
 			return toastWithClear(a, "No editor configured — set $VISUAL, $EDITOR, or compose.editor in config.toml", 4*time.Second)
 		}
-		focusCmd := a.beginEditOfSelected()
-		if !a.editing.IsActive() {
-			return focusCmd
+		if target.Deleted {
+			return toastWithClear(a, "Cannot edit a deleted message", 2*time.Second)
 		}
-		cmd := tea.Batch(focusCmd, a.openComposeInEditor())
-		a.editorSendOnFinish = true
-		return cmd
+		if channelID == "" || target.TS == "" {
+			return nil
+		}
+		panel := a.focusedPanel
+		text := messages.EditSource(target)
+		// Show the same mention form users type in the composer.
+		source := &a.compose
+		if panel == PanelThread {
+			source = &a.threadCompose
+		}
+		editText := source.MentionsForEdit(text)
+		return a.openInEditor(editText, func(path string, err error) core.Msg {
+			return MessageEditorFinishedMsg{OriginalText: editText, Path: path, Err: err, ChannelID: channelID, TS: target.TS, Panel: panel}
+		})
 	}
 	text := messages.MessageCopyText(target)
 	return a.openInEditor(text, func(path string, err error) core.Msg {
@@ -143,8 +160,6 @@ func reduceComposeEditorFinished(a *App, m ComposeEditorFinishedMsg) tea.Cmd {
 	if m.Panel == PanelThread {
 		target = &a.threadCompose
 	}
-	sendOnFinish := a.editorSendOnFinish
-	a.editorSendOnFinish = false
 	launchFailed := didLaunchFail(m.Err)
 	debuglog.General("editor: finished path=%s err=%v launchFailed=%v", m.Path, m.Err, launchFailed)
 
@@ -157,15 +172,34 @@ func reduceComposeEditorFinished(a *App, m ComposeEditorFinishedMsg) tea.Cmd {
 	if launchFailed {
 		return toastWithClear(a, "Could not open editor: "+m.Err.Error(), 4*time.Second)
 	}
-	if sendOnFinish && a.editing.IsActive() && a.editing.Panel() == m.Panel {
-		text := target.Value()
-		return a.submitEdit(text, target.TranslateMentionsForSend(text))
-	}
 	return nil
 }
 
 func reduceMessageEditorFinished(a *App, m MessageEditorFinishedMsg) tea.Cmd {
 	content, readErr := a.editor.TakeDraft(m.Path)
+	if m.ChannelID != "" && m.TS != "" {
+		if readErr != nil {
+			return toastWithClear(a, "Editor: could not read draft back: "+readErr.Error(), 3*time.Second)
+		}
+		if didLaunchFail(m.Err) {
+			return toastWithClear(a, "Could not open editor: "+m.Err.Error(), 4*time.Second)
+		}
+		text := strings.TrimRight(content, "\n")
+		if text == m.OriginalText {
+			return nil
+		}
+		if strings.TrimSpace(text) == "" {
+			return toastWithClear(a, "Cannot save an empty edit", 2*time.Second)
+		}
+		c := &a.compose
+		if m.Panel == PanelThread {
+			c = &a.threadCompose
+		}
+		translated := c.TranslateMentionsForSend(text)
+		return func() tea.Msg {
+			return EditMessageMsg{ChannelID: m.ChannelID, TS: m.TS, NewText: translated}
+		}
+	}
 	if readErr == nil && content != m.OriginalText {
 		return toastWithClear(a, "Message not edited — you need to be in Insert mode (press "+a.keys.Edit.Help().Key+" first)", 4*time.Second)
 	}
