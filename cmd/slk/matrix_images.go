@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -77,6 +78,8 @@ func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrix
 		if strings.HasPrefix(ref, "mxc://") || strings.HasPrefix(ref, "matrix-event:") {
 			return b.FetchImage(ctx, ref)
 		}
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ref, nil)
 		if err != nil {
 			return nil, "", err
