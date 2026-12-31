@@ -372,3 +372,44 @@ func TestPopupRowsStayWithinNarrowWidth(t *testing.T) {
 		t.Errorf("first body row %q contains second entry glyph %q:\n%s", lines[1], entries[1].Display, got)
 	}
 }
+
+// A skin-toned preview (a multi-codepoint glyph) falls back to the
+// base emoji's single-codepoint glyph, the same gate message text
+// applies, instead of tofu squares; a ZWJ sequence with no
+// single-codepoint base leaves the preview cell empty and the
+// shortcode column carries the entry.
+func TestViewTonedPreviewFallsBackToBaseGlyph(t *testing.T) {
+	emoji.SetGraphemeClusters(false)
+	m := New()
+	m.SetEntries([]emoji.EmojiEntry{
+		{Name: "+1", Display: "\U0001F44D"},
+		{Name: "+1_tone3", Display: "\U0001F44D\U0001F3FD"},
+		{Name: "family", Display: "\U0001F468\u200d\U0001F469\u200d\U0001F466"},
+	})
+	m.Open("")
+	view := ansi.Strip(m.View(40))
+	rows := strings.Split(view, "\n")
+	var tone, family, base string
+	for _, r := range rows {
+		switch {
+		case strings.Contains(r, "+1_tone3"):
+			tone = r
+		case strings.Contains(r, "family"):
+			family = r
+		case strings.Contains(r, ":+1:"):
+			base = r
+		}
+	}
+	if tone == "" || family == "" || base == "" {
+		t.Fatalf("picker rows missing:\n%s", view)
+	}
+	if !strings.Contains(base, "\U0001F44D") {
+		t.Errorf("the base entry lost its glyph:\n%s", view)
+	}
+	if !strings.Contains(tone, "\U0001F44D") || strings.Contains(tone, "\U0001F44D\U0001F3FD") {
+		t.Errorf("toned entry = %q, want the base glyph only", tone)
+	}
+	if strings.Contains(family, "\U0001F468\u200d") {
+		t.Errorf("ZWJ entry rendered raw: %q", family)
+	}
+}
