@@ -22,4 +22,7 @@ func TestImportKeys_InvalidExport(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for invalid export data")
 	}
+	if err.Error() == "encryption is not available" {
+		t.Fatalf("test did not reach key import: %v", err)
+	}
 }

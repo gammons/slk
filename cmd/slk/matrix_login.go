@@ -86,18 +86,28 @@ func (p *matrixPrompter) lineValid(prompt, def string, validate func(string) err
 }
 
 func (p *matrixPrompter) secret(prompt string) (string, error) {
+	v, err := p.secretExact(prompt)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(v), nil
+}
+
+// secretExact reads a secret without trimming whitespace, for values where
+// spaces are significant (e.g. key export passphrases).
+func (p *matrixPrompter) secretExact(prompt string) (string, error) {
 	if p.interactive() {
 		var value string
 		field := huh.NewInput().Title(prompt).EchoMode(huh.EchoModePassword).Value(&value)
 		if err := matrixForm(field).Run(); err != nil {
 			return "", err
 		}
-		return strings.TrimSpace(value), nil
+		return value, nil
 	}
 	fmt.Printf("%s: ", prompt)
 	b, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Println()
-	return strings.TrimSpace(string(b)), err
+	return string(b), err
 }
 
 func (p *matrixPrompter) yes(prompt string, def bool) (bool, error) {

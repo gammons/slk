@@ -105,7 +105,7 @@ func matrixImportKeys(path string) error {
 	fmt.Println(p.st.subtitle.Render("Import Matrix room keys from an Element key export."))
 	fmt.Println(p.st.dim.Render("The keys are added to this device's local encrypted store."))
 	fmt.Println()
-	pass, err := p.secret("Key export passphrase")
+	pass, err := p.secretExact("Key export passphrase")
 	if err != nil {
 		return err
 	}
