@@ -72,7 +72,8 @@ func (b *Backend) Services() core.Services {
 		Unread:    core.NewUnreadService(b.ReadStates, b.UnreadWorkspaces),
 		Workspace: core.NewWorkspaceService(b.switchWorkspace),
 		Search: core.NewSearchService(core.SearchServiceFuncs{
-			SearchChannel: b.searchChannel,
+			SearchChannel:   b.searchChannel,
+			SearchWorkspace: b.searchWorkspace,
 		}),
 		File: core.NewFileService(b.upload, b.download),
 		Command: core.NewCommandService(core.CommandServiceFuncs{

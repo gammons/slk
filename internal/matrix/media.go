@@ -25,6 +25,7 @@ import (
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/text"
 	"github.com/gammons/slk/internal/ui"
+	"github.com/gammons/slk/internal/ui/searchresults"
 )
 
 // searchChannel runs a local full-text search over the room's (decrypted)
@@ -56,6 +57,82 @@ func (b *Backend) searchChannel(channelID ids.ChannelID, query string) core.Msg 
 			msg.TSes = append(msg.TSes, b.idx.put(evt))
 		}
 	}
+	return msg
+}
+
+func searchPreviewText(evt *database.Event) string {
+	content := parseMessage(evt)
+	if content == nil {
+		return ""
+	}
+	if content.NewContent != nil {
+		content = content.NewContent
+	}
+	content.RemoveReplyFallback()
+	if content.MsgType == event.MsgEmote {
+		return content.Body
+	}
+	if content.FileName != "" && content.Body == content.FileName {
+		return content.FileName
+	}
+	return content.Body
+}
+
+func (b *Backend) searchWorkspace(query string) core.Msg {
+	ctx := b.ctx()
+	terms := strings.Fields(query)
+	quoted := make([]string, 0, len(terms))
+	for _, t := range terms {
+		quoted = append(quoted, `"`+strings.ReplaceAll(t, `"`, `""`)+`"*`)
+	}
+	resp, err := b.cli.SearchLocal(ctx, &jsoncmd.SearchParams{
+		SearchTerm: strings.Join(quoted, " "),
+		Limit:      50,
+		SortByTime: true,
+	})
+	msg := ui.WorkspaceSearchResultsMsg{Query: query, Err: err}
+	if err != nil {
+		return msg
+	}
+	for _, evt := range resp.Events {
+		if !isTimelineMessage(evt) {
+			continue
+		}
+		roomID := evt.RoomID
+		name := string(roomID)
+		isDM := false
+		if room := b.room(roomID); room != nil {
+			if room.Name != nil {
+				name = *room.Name
+			}
+			if room.DMUserID != nil {
+				isDM = true
+				if name == "" || name == string(roomID) {
+					name = b.displayName(*room.DMUserID)
+				}
+			}
+			if name == "" {
+				name = string(roomID)
+			}
+		}
+		clock, date := formatTime(evt.Timestamp.Time, b.TimestampFormat)
+		item := searchresults.Item{
+			ChannelID:   string(roomID),
+			ChannelName: name,
+			UserName:    b.displayName(evt.Sender),
+			TS:          b.idx.put(evt),
+			Text:        searchPreviewText(evt),
+			Timestamp:   clock + " " + date,
+			IsDM:        isDM,
+		}
+		if root := threadRoot(evt); root != "" {
+			if rootTS, ok := b.tsForEvent(ctx, roomID, root); ok {
+				item.ThreadTS = rootTS
+			}
+		}
+		msg.Items = append(msg.Items, item)
+	}
+	msg.Total = len(msg.Items)
 	return msg
 }
 
