@@ -40,7 +40,7 @@ func initUnicodeToShortcodeReplacer() *strings.Replacer {
 				set(noVS)
 			}
 			// And the FE0F form for text-presentation glyphs stored bare.
-			if strings.IndexRune(glyph, 0xfe0f) < 0 && !strings.Contains(glyph, "\u200d") {
+			if !strings.ContainsRune(glyph, 0xfe0f) && !strings.Contains(glyph, "\u200d") {
 				runes := []rune(glyph)
 				if len(runes) == 1 {
 					set(string(runes[0]) + "\ufe0f")
