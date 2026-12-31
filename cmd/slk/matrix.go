@@ -297,6 +297,7 @@ func runMatrix() error {
 	}
 	// Fetched images report back to the program, which exists only now.
 	app.SetImageContext(images.context(prog.Send))
+	app.SetEmojiContext(images.emojiContext(prog.Send))
 	// Keep sixel's cell size honest, as the Slack startup does: a font
 	// change or a terminal settling its scale changes it after startup.
 	if images.proto == imgpkg.ProtoSixel {

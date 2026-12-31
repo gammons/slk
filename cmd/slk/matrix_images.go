@@ -3,9 +3,14 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"image"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -16,6 +21,7 @@ import (
 	"github.com/gammons/slk/internal/matrix"
 	"github.com/gammons/slk/internal/ui"
 	"github.com/gammons/slk/internal/ui/imgrender"
+	"github.com/gammons/slk/internal/ui/messages"
 )
 
 // matrixImageCacheDir holds downloaded images, decrypted ones included,
@@ -29,10 +35,11 @@ func matrixImageCacheDir() string {
 // again with the program's Send once it exists), and the fetcher and
 // protocol the avatars share. fetcher is nil when images are off.
 type matrixImages struct {
-	output  *imgpkg.FrameOutput
-	context func(send func(tea.Msg)) imgrender.ImageContext
-	fetcher *imgpkg.Fetcher
-	proto   imgpkg.Protocol
+	output       *imgpkg.FrameOutput
+	context      func(send func(tea.Msg)) imgrender.ImageContext
+	emojiContext func(send func(tea.Msg)) messages.EmojiContext
+	fetcher      *imgpkg.Fetcher
+	proto        imgpkg.Protocol
 }
 
 // setupMatrixImages settles the terminal's image protocol
@@ -47,7 +54,7 @@ func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrix
 	app.SetSixelFrameStore(sixelFrames)
 	off := matrixImages{output: output, context: func(func(tea.Msg)) imgrender.ImageContext {
 		return imgrender.ImageContext{Protocol: imgpkg.ProtoOff}
-	}}
+	}, emojiContext: func(func(tea.Msg)) messages.EmojiContext { return messages.EmojiContext{} }}
 
 	proto, pxW, pxH := detectTerminalImages(cfg)
 	// Standard emoji images work from the CDN in Matrix too; only
@@ -66,7 +73,28 @@ func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrix
 		return off
 	}
 	fetcher := imgpkg.NewFetcher(cache, nil)
-	fetcher.SetDownloader(b.FetchImage)
+	fetcher.SetDownloader(func(ctx context.Context, ref string) ([]byte, string, error) {
+		if strings.HasPrefix(ref, "mxc://") || strings.HasPrefix(ref, "matrix-event:") {
+			return b.FetchImage(ctx, ref)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, ref, nil)
+		if err != nil {
+			return nil, "", err
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, "", fmt.Errorf("http %d", resp.StatusCode)
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		if err != nil {
+			return nil, "", err
+		}
+		return data, resp.Header.Get("Content-Type"), nil
+	})
 	// [general] image_loading, as for Slack. Matrix media comes through
 	// the user's own homeserver, so it loads like a trusted host's.
 	imageMode, _ := imgpkg.ParseLoadMode(cfg.General.ImageLoading)
@@ -91,6 +119,22 @@ func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrix
 			SendMsg:     send,
 		}
 	}
+	emojiCtx := func(send func(tea.Msg)) messages.EmojiContext {
+		return messages.EmojiContext{
+			PlaceCtx: emojiwidth.PlaceContext{
+				Fetcher: fetcher,
+				SendMsg: func(v any) {
+					if send != nil {
+						if msg, ok := v.(tea.Msg); ok {
+							send(msg)
+						}
+					}
+				},
+			},
+			Cells: cfg.Appearance.EmojiCells,
+		}
+	}
 	app.SetImageContext(ctx(nil))
-	return matrixImages{output: output, context: ctx, fetcher: fetcher, proto: proto}
+	app.SetEmojiContext(emojiCtx(nil))
+	return matrixImages{output: output, context: ctx, emojiContext: emojiCtx, fetcher: fetcher, proto: proto}
 }
