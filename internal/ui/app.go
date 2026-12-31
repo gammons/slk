@@ -5651,15 +5651,22 @@ func hasPreviewThumb(att messages.Attachment) bool {
 }
 
 // submitEdit emits an EditMessageMsg if the edit text is non-empty.
-// Empty text refuses with an inline toast and keeps edit mode open.
+// Empty text offers to delete the message instead.
 func (a *App) submitEdit(rawValue, translated string) tea.Cmd {
-	if strings.TrimSpace(rawValue) == "" {
-		return func() tea.Msg {
-			return editEmptyToastMsg{}
-		}
-	}
 	chID := a.editing.ChannelID()
 	ts := a.editing.TS()
+	if strings.TrimSpace(rawValue) == "" {
+		if chID == "" || ts == "" {
+			return func() tea.Msg { return editEmptyToastMsg{} }
+		}
+		a.cancelEdit()
+		a.openConfirmPrompt("Delete message?", "The edited message is empty. Delete it instead?", func() tea.Msg {
+			messageSvc := a.messageSvc
+			channelID, messageTS := ids.ChannelID(chID), ids.MessageTS(ts)
+			return messageSvc.Delete(channelID, messageTS)
+		})
+		return nil
+	}
 	return func() tea.Msg {
 		return EditMessageMsg{
 			ChannelID: chID,

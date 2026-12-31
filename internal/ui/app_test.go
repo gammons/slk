@@ -1946,7 +1946,7 @@ func TestBeginEditOfSelected_StashesAndRestoresDraft(t *testing.T) {
 	}
 }
 
-func TestSubmitEdit_EmptyText_ReturnsEmptyToast(t *testing.T) {
+func TestSubmitEdit_EmptyText_SuggestsDelete(t *testing.T) {
 	app := NewApp()
 	app.editing.active = true
 	app.editing.channelID = "C1"
@@ -1954,12 +1954,14 @@ func TestSubmitEdit_EmptyText_ReturnsEmptyToast(t *testing.T) {
 	app.editing.panel = PanelMessages
 
 	cmd := app.submitEdit("   ", "   ")
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd")
+	if cmd != nil {
+		t.Fatalf("expected nil cmd (prompt opened), got %T", cmd())
 	}
-	res := cmd()
-	if _, ok := res.(editEmptyToastMsg); !ok {
-		t.Errorf("expected editEmptyToastMsg, got %T", res)
+	if !app.confirmPrompt.IsVisible() {
+		t.Fatal("expected delete confirmation prompt")
+	}
+	if app.editing.active {
+		t.Error("edit mode should be cancelled before delete prompt")
 	}
 }
 
@@ -2017,21 +2019,33 @@ func TestChannelSwitchCancelsEdit(t *testing.T) {
 	}
 }
 
-func TestSubmitEdit_EmptyText_KeepsEditModeOpen(t *testing.T) {
+func TestSubmitEdit_EmptyText_ConfirmDeletesMessage(t *testing.T) {
 	app := NewApp()
+	var deleted bool
+	app.messageSvc = core.NewMessageService(core.MessageServiceFuncs{
+		Delete: func(channelID ids.ChannelID, ts ids.MessageTS) core.Msg {
+			deleted = channelID == "C1" && ts == "1.0"
+			return MessageDeletedMsg{ChannelID: string(channelID), TS: string(ts)}
+		},
+	})
 	app.editing.active = true
 	app.editing.channelID = "C1"
 	app.editing.ts = "1.0"
 	app.editing.panel = PanelMessages
 
-	cmd := app.submitEdit("   ", "   ")
-	if cmd == nil {
-		t.Fatal("expected non-nil cmd")
+	_ = app.submitEdit("   ", "   ")
+	if !app.confirmPrompt.IsVisible() {
+		t.Fatal("expected delete confirmation prompt")
 	}
-	_ = cmd()
-	// Empty submit must NOT exit edit mode.
-	if !app.editing.active {
-		t.Error("editing.active should remain true after empty-text submit")
+	_, cmd := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd != nil {
+		msg := cmd()
+		if msg != nil {
+			_, _ = app.Update(msg)
+		}
+	}
+	if !deleted {
+		t.Fatal("expected delete to be confirmed")
 	}
 }
 

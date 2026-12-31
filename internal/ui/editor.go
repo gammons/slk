@@ -16,6 +16,7 @@ import (
 
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/debuglog"
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/messages"
 )
 
@@ -189,7 +190,13 @@ func reduceMessageEditorFinished(a *App, m MessageEditorFinishedMsg) tea.Cmd {
 			return nil
 		}
 		if strings.TrimSpace(text) == "" {
-			return toastWithClear(a, "Cannot save an empty edit", 2*time.Second)
+			chID, ts := m.ChannelID, m.TS
+			a.openConfirmPrompt("Delete message?", "The edited message is empty. Delete it instead?", func() tea.Msg {
+				messageSvc := a.messageSvc
+				channelID, messageTS := ids.ChannelID(chID), ids.MessageTS(ts)
+				return messageSvc.Delete(channelID, messageTS)
+			})
+			return nil
 		}
 		c := &a.compose
 		if m.Panel == PanelThread {
