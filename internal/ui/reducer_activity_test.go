@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/sidebar"
 )
 
@@ -153,5 +154,41 @@ func TestActivityBadge_FailedReadRollsBackSwitchedWorkspace(t *testing.T) {
 	<-calls
 	if got := a.activityBadgeTotals["T1"]; got != 1 {
 		t.Fatalf("T1 stored total after failed read = %d, want 1 (rolled back)", got)
+	}
+}
+
+// The badge follows Slack live, so a total that moves while the Activity
+// view is open means the list on screen is out of date: without a reload
+// the badge says 1 over a list with nothing unread in it.
+func TestActivityBadge_ChangeReloadsTheOpenList(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		view   View
+		teamID string
+		total  int
+		want   int
+	}{
+		{"new item", ViewActivity, "T1", 2, 1},
+		{"item read elsewhere", ViewActivity, "T1", 0, 1},
+		{"echo of slk's own change", ViewActivity, "T1", 1, 0},
+		{"another workspace", ViewActivity, "T2", 7, 0},
+		{"activity not on screen", ViewChannels, "T1", 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp(t, withActiveTeam("T1"), withView(tc.view))
+			fetches := 0
+			a.SetActivityService(core.NewActivityService(core.ActivityServiceFuncs{
+				Fetch: func(ids.TeamID, int, bool) core.Msg { fetches++; return nil },
+			}))
+			a.activityBadgeTotals = map[string]int{"T1": 1}
+
+			if _, cmd := a.Update(ActivityBadgeUpdatedMsg{TeamID: tc.teamID, Total: tc.total}); cmd != nil {
+				cmd()
+			}
+
+			if fetches != tc.want {
+				t.Errorf("reloads = %d, want %d", fetches, tc.want)
+			}
+		})
 	}
 }
