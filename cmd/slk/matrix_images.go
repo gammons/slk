@@ -50,10 +50,11 @@ func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrix
 	}}
 
 	proto, pxW, pxH := detectTerminalImages(cfg)
-	// Emoji stay glyphs: Matrix has no custom emoji, and the emoji
-	// images Slack draws come from Slack's CDN.
-	emojiwidth.SetImageMode(false, cfg.Appearance.EmojiCells)
-	emojiwidth.SetSixelInlineMode(false, cfg.Appearance.EmojiCells)
+	// Standard emoji images work from the CDN in Matrix too; only
+	// custom workspace emoji are Slack-specific.
+	emojiImageMode := cfg.Appearance.EmojiImages == "on" && proto == imgpkg.ProtoKitty
+	emojiwidth.SetImageMode(emojiImageMode, cfg.Appearance.EmojiCells)
+	emojiwidth.SetSixelInlineMode(proto == imgpkg.ProtoSixel && cfg.Appearance.EmojiImages == "on", cfg.Appearance.EmojiCells)
 	app.SetImageProtocol(proto)
 	if proto == imgpkg.ProtoOff {
 		return off
