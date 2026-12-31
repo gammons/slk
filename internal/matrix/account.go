@@ -54,7 +54,14 @@ var ErrStaleSecretStorage = errors.New("secret storage holds an older cross-sign
 // the imported keys are stale, the error wraps ErrStaleSecretStorage.
 func (b *Backend) Verify(ctx context.Context, recoveryKey string) error {
 	err := b.cli.Verify(ctx, strings.TrimSpace(recoveryKey))
-	if errors.Is(err, crypto.ErrSignatureUploadFail) && b.importedKeysStale(ctx) {
+	return explainVerifyError(err, func() bool { return b.importedKeysStale(ctx) })
+}
+
+// explainVerifyError wraps a refused device signature in
+// ErrStaleSecretStorage when stale says the imported keys are why. Any
+// other result of a verification is returned as is, without asking.
+func explainVerifyError(err error, stale func() bool) error {
+	if errors.Is(err, crypto.ErrSignatureUploadFail) && stale() {
 		return fmt.Errorf("%w: %w", ErrStaleSecretStorage, err)
 	}
 	return err

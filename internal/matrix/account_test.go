@@ -33,11 +33,32 @@ func TestIdentityDiffers(t *testing.T) {
 }
 
 // The login prompt recognises the stale case through errors.Is, and the
-// server's refusal stays in the chain for the log.
-func TestStaleSecretStorageWrapsRefusal(t *testing.T) {
+// server's refusal stays in the chain for the log. Every other result
+// passes through, without a key comparison (which can drop keys).
+func TestExplainVerifyError(t *testing.T) {
 	refusal := fmt.Errorf("failed to sign own device: %w", fmt.Errorf("%w: 400", crypto.ErrSignatureUploadFail))
-	err := fmt.Errorf("%w: %w", ErrStaleSecretStorage, refusal)
-	if !errors.Is(err, ErrStaleSecretStorage) || !errors.Is(err, crypto.ErrSignatureUploadFail) {
-		t.Fatalf("chain lost: %v", err)
+	other := errors.New("wrong recovery key")
+	for _, tc := range []struct {
+		name               string
+		err                error
+		stale              bool
+		wantAsked, wrapped bool
+	}{
+		{"refused, stale keys", refusal, true, true, true},
+		{"refused, current keys", refusal, false, true, false},
+		{"another failure", other, true, false, false},
+		{"verified", nil, true, false, false},
+	} {
+		asked := false
+		got := explainVerifyError(tc.err, func() bool { asked = true; return tc.stale })
+		if asked != tc.wantAsked {
+			t.Errorf("%s: compared keys = %v, want %v", tc.name, asked, tc.wantAsked)
+		}
+		if errors.Is(got, ErrStaleSecretStorage) != tc.wrapped {
+			t.Errorf("%s: got %v, want stale = %v", tc.name, got, tc.wrapped)
+		}
+		if !errors.Is(got, tc.err) {
+			t.Errorf("%s: %v lost the original error %v", tc.name, got, tc.err)
+		}
 	}
 }
