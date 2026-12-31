@@ -817,20 +817,14 @@ func (m Model) renderBox(termWidth int) string {
 			// Non-joined: dim grey for everything, including the prefix.
 			dim := lipgloss.NewStyle().Background(bg).Foreground(nonJoinedColor)
 			prefix = dim.Render("#")
-			name = dim.Render(m.displayName(item))
+			nameBudget := contentWidth - 2
+			if image != "" {
+				nameBudget = max(contentWidth-2-1-m.emojiCtx.ImageCells(), 0)
+			}
+			name = dim.Render(ansi.Truncate(m.displayName(item), max(nameBudget, 0)))
 		}
 
 		line := prefix + " " + name
-		// Backstop for the non-joined branch; the joined branch above
-		// already budgets to fit. An image is appended after it, in
-		// the room left for it.
-		lineWidth := contentWidth
-		if image != "" {
-			lineWidth = max(contentWidth-1-m.emojiCtx.ImageCells(), 0)
-		}
-		if ansi.Cells(line) > lineWidth {
-			line = ansi.Truncate(line, lineWidth)
-		}
 		if image != "" {
 			line += imageStyle.Render(" " + image)
 		}
