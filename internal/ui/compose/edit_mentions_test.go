@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/gammons/slk/internal/bubbles/channelpicker"
@@ -55,5 +56,52 @@ func TestMentionsForEditRoundTrips(t *testing.T) {
 	want := "hey <@U1> <!here> see <#C111|general> and <#C222|general-help> cc <!subteam^S1|@platform-team>"
 	if got := m.TranslateMentionsForSend(m.MentionsForEdit(in)); got != want {
 		t.Errorf("round trip = %q, want %q", got, want)
+	}
+}
+
+// With two users of one name, "@Sam Lee" could reach the other one after
+// the next SetUsers, so the box keeps the ID.
+func TestMentionsForEditKeepsIDOfSharedName(t *testing.T) {
+	users := []mentionpicker.User{
+		{ID: "U1", DisplayName: "Sam Lee", Username: "sam.new"},
+		{ID: "U2", DisplayName: "Sam Lee", Username: "sam.old"},
+		{ID: "U3", DisplayName: "Alice", Username: "alice"},
+	}
+	m := New("general")
+	in := "hey <@U1>, <@U2> and <@U3>"
+	want := "hey <@U1>, <@U2> and @Alice"
+	for range 2 {
+		m.SetUsers(users)
+		draft := m.MentionsForEdit(in)
+		if draft != want {
+			t.Errorf("MentionsForEdit = %q, want %q", draft, want)
+		}
+		slices.Reverse(users)
+		m.SetUsers(users)
+		if got := m.TranslateMentionsForSend(draft); got != in {
+			t.Errorf("sent = %q, want %q", got, in)
+		}
+	}
+}
+
+// A name that is also part of a mention token must not match in there.
+func TestTranslateMentionsForSendLeavesTokensAlone(t *testing.T) {
+	m := New("general")
+	m.SetUsers([]mentionpicker.User{
+		{ID: "U7", DisplayName: "U1"},
+		{ID: "U8", DisplayName: "bob"},
+		{ID: "U9", DisplayName: "design"},
+	})
+	cases := []struct{ in, want string }{
+		{"<@U1> hi", "<@U1> hi"},
+		{"<@@bob:a.org> hi", "<@@bob:a.org> hi"},
+		{"<!subteam^S9|@design> hi", "<!subteam^S9|@design> hi"},
+		{"<@U1> and @U1", "<@U1> and <@U7>"},
+		{"a < b @bob", "a < b <@U8>"},
+	}
+	for _, c := range cases {
+		if got := m.TranslateMentionsForSend(c.in); got != c.want {
+			t.Errorf("TranslateMentionsForSend(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
