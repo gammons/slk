@@ -86,16 +86,21 @@ func (b *Backend) searchWorkspace(query string) core.Msg {
 	var textTerms []string
 	var roomFilter string
 	for _, t := range terms {
-		if strings.HasPrefix(strings.ToLower(t), "in:") {
-			roomFilter = strings.TrimPrefix(t, t[:3])
+		lower := strings.ToLower(t)
+		if strings.HasPrefix(lower, "in:") {
+			roomFilter = t[3:]
 			roomFilter = strings.TrimPrefix(roomFilter, "#")
 			continue
 		}
-		if strings.Contains(t, ":") {
+		switch {
+		case strings.HasPrefix(lower, "from:"), strings.HasPrefix(lower, "to:"), strings.HasPrefix(lower, "with:"),
+			strings.HasPrefix(lower, "before:"), strings.HasPrefix(lower, "after:"), strings.HasPrefix(lower, "on:"),
+			strings.HasPrefix(lower, "during:"), strings.HasPrefix(lower, "has:"), strings.HasPrefix(lower, "is:"):
 			msg.Err = fmt.Errorf("unsupported search filter %q", t)
 			return msg
+		default:
+			textTerms = append(textTerms, t)
 		}
-		textTerms = append(textTerms, t)
 	}
 	quoted := make([]string, 0, len(textTerms))
 	for _, t := range textTerms {
