@@ -4468,6 +4468,7 @@ func (a *App) SetWorkspaceService(s core.WorkspaceService) {
 //
 // Services can therefore change between two Updates: a tea.Cmd must use
 // the service its reducer read, not read the App's field when it runs.
+// TestDeferredWorkCapturesItsServices checks that.
 func (a *App) SetWorkspaceActivated(fn func(teamID string)) { a.workspaceActivated = fn }
 
 // setActiveTeam records the workspace on screen.
