@@ -439,7 +439,6 @@ func TestSlashRefusalsGiveTheTextBack(t *testing.T) {
 	}{
 		{"/msg hello there", "Usage: /msg @someone [message]", false},
 		{"/msg @nobody hi", "No one called @nobody", false},
-		{"/leave", "/leave isn't supported in slk yet", false},
 		{"/status :palm_tree: on holiday", "/status isn't supported in slk yet", false},
 		{"/open", "Usage: /open #channel", false},
 		{"/open #nope", "No channel named #nope", true},
@@ -529,7 +528,9 @@ func TestSlashBuiltin_RefusalFromTheThreadComposerGivesTheTextBackThere(t *testi
 	showThread(t, a)
 	a.threadCompose.SetDraftContext("T1", "C1", "10.0")
 	a.threadCompose.SetValue("/leave")
-	_ = pressEnter(a)
+	for _, m := range deliveredMsgs[leaveDoneMsg](t, pressEnter(a)) {
+		a.Update(m)
+	}
 	if got := a.threadCompose.Value(); got != "/leave" {
 		t.Errorf("thread compose = %q, want the typed text back", got)
 	}
@@ -541,14 +542,21 @@ func TestSlashBuiltin_RefusalFromTheThreadComposerGivesTheTextBackThere(t *testi
 	}
 }
 
+// An engine that cannot leave (Slack, for now) refuses /leave and its
+// aliases, giving the text back.
 func TestSlashUnsupportedBuiltins(t *testing.T) {
 	for _, name := range []string{"/leave", "/close", "/part"} {
 		t.Run(name, func(t *testing.T) {
 			a, _ := slashApp(t, nil)
 			a.compose.SetValue(name)
-			_ = pressEnter(a)
+			for _, m := range deliveredMsgs[leaveDoneMsg](t, pressEnter(a)) {
+				a.Update(m)
+			}
 			if want := name + " isn't supported in slk yet"; !strings.Contains(statusbarText(a), want) {
 				t.Errorf("status bar = %q, want %q", statusbarText(a), want)
+			}
+			if got := a.compose.Value(); got != name {
+				t.Errorf("compose = %q, want the typed text back", got)
 			}
 		})
 	}

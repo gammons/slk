@@ -84,3 +84,17 @@ func (db *DB) DeleteMark(workspaceID, letter string) error {
 	}
 	return nil
 }
+
+// PrefixMarkWorkspaces puts prefix in front of every workspace ID that
+// starts with match, for an engine whose workspace IDs gained one. A
+// mark whose letter is already taken under the new ID stays as it is.
+func (db *DB) PrefixMarkWorkspaces(match, prefix string) error {
+	const q = `
+UPDATE OR IGNORE marks SET workspace_id = ? || workspace_id
+WHERE substr(workspace_id, 1, length(?)) = ?
+`
+	if _, err := db.conn.Exec(q, prefix, match, match); err != nil {
+		return fmt.Errorf("prefixing mark workspaces %s*: %w", match, err)
+	}
+	return nil
+}
