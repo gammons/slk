@@ -4,15 +4,17 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 var (
-	unicodeToShortcodeReplacerOnce sync.Once
-	unicodeToShortcodeReplacer     *strings.Replacer
+	unicodeToShortcodeOnce sync.Once
+	unicodeToShortcodeKeys []string
+	unicodeToShortcodeMap  map[string]string
 )
 
-func initUnicodeToShortcodeReplacer() *strings.Replacer {
-	unicodeToShortcodeReplacerOnce.Do(func() {
+func initUnicodeToShortcode() ([]string, map[string]string) {
+	unicodeToShortcodeOnce.Do(func() {
 		// Build a reverse map: glyph -> canonical shortcode name.
 		byGlyph := make(map[string]string, len(slackCodeMap))
 		for k, glyph := range slackCodeMap {
@@ -52,19 +54,73 @@ func initUnicodeToShortcodeReplacer() *strings.Replacer {
 			keys = append(keys, k)
 		}
 		sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
-		pairs := make([]string, 0, len(keys)*2)
-		for _, k := range keys {
-			pairs = append(pairs, k, ":"+byGlyph[k]+":")
-		}
-		unicodeToShortcodeReplacer = strings.NewReplacer(pairs...)
+		unicodeToShortcodeKeys = keys
+		unicodeToShortcodeMap = byGlyph
 	})
-	return unicodeToShortcodeReplacer
+	return unicodeToShortcodeKeys, unicodeToShortcodeMap
 }
 
 // UnicodeToShortcodes replaces known Unicode emoji glyphs in s with
 // their :shortcode: form. It is the inverse of ExpandShortcodes for
 // display normalization: Matrix messages carry Unicode emoji, while
 // slk's TUI emoji pipeline renders :shortcode: tokens consistently.
+//
+// It does not replace a glyph that is part of a larger joined emoji
+// sequence (ZWJ/skin-tone/VS16 chain) unless the whole matched form is
+// the sequence boundary-safe match.
 func UnicodeToShortcodes(s string) string {
-	return initUnicodeToShortcodeReplacer().Replace(s)
+	keys, byGlyph := initUnicodeToShortcode()
+	if len(keys) == 0 || s == "" {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		// Don't replace inside a joined sequence.
+		if i > 0 {
+			prev, _ := utf8.DecodeLastRuneInString(s[:i])
+			if prev == '\u200d' {
+				r, size := utf8.DecodeRuneInString(s[i:])
+				b.WriteRune(r)
+				i += size
+				continue
+			}
+		}
+		matched := ""
+		name := ""
+		for _, k := range keys {
+			if strings.HasPrefix(s[i:], k) {
+				// Reject partial match that would split a joined/toned sequence.
+				nextIdx := i + len(k)
+				if nextIdx < len(s) {
+					next, _ := utf8.DecodeRuneInString(s[nextIdx:])
+					if next == '\u200d' || (next >= 0x1F3FB && next <= 0x1F3FF) {
+						continue
+					}
+					// Don't consume a bare base when a VS16-joined form continues
+					// except we already prefer mapped forms via keys; a trailing
+					// FE0F after a non-FE0F match may indicate a different sequence.
+					if next == 0xFE0F && !strings.HasSuffix(k, "\ufe0f") {
+						// only allow if the FE0F form was not a better key
+						if _, ok := byGlyph[k+"\ufe0f"]; ok {
+							continue
+						}
+					}
+				}
+				matched = k
+				name = byGlyph[k]
+				break
+			}
+		}
+		if matched != "" {
+			b.WriteString(":")
+			b.WriteString(name)
+			b.WriteString(":")
+			i += len(matched)
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		b.WriteRune(r)
+		i += size
+	}
+	return b.String()
 }
