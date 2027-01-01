@@ -23,9 +23,14 @@ type railMerger struct {
 // newRailMerger starts from each engine's entries on the rail the App
 // opens with. They are given here, not recorded later, because startup
 // must not take the lock: a sender can hold it from the moment an engine
-// has one, waiting for the program to run.
+// has one, waiting for the program to run. They are copied: the App
+// marks unread dots in the slice it was given.
 func newRailMerger(parts ...[]workspace.WorkspaceItem) *railMerger {
-	return &railMerger{parts: parts}
+	m := &railMerger{parts: make([][]workspace.WorkspaceItem, len(parts))}
+	for i, part := range parts {
+		m.parts[i] = slices.Clone(part)
+	}
+	return m
 }
 
 // mergeLocked records engine i's entries and returns the merged rail, a

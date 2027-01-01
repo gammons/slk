@@ -346,6 +346,23 @@ func TestRailMerger(t *testing.T) {
 	}
 }
 
+// The merger shares no entries with the App, which writes to its own: not
+// the ones it starts from, nor the ones it sends.
+func TestRailMergerCopiesEntries(t *testing.T) {
+	start := items("a/home")
+	m := newRailMerger(start, items("b/home"))
+	start[0].ID = "written by the App"
+	var got []workspace.WorkspaceItem
+	change := m.sender(1, func(msg tea.Msg) { got = msg.(ui.WorkspacesChangedMsg).Items })
+	for range 2 {
+		change(ui.WorkspacesChangedMsg{Items: items("b/home")})
+		if ids, want := itemIDs(got), []string{"a/home", "b/home"}; !slices.Equal(ids, want) {
+			t.Errorf("got %v, want %v", ids, want)
+		}
+		got[0].ID = "written by the App"
+	}
+}
+
 // A rail is delivered before the next one is merged, so the last one
 // delivered always has every engine's latest entries.
 func TestRailMergerDeliversInOrder(t *testing.T) {
