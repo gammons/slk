@@ -37,10 +37,11 @@ type matrixImages struct {
 
 // setupMatrixImages settles the terminal's image protocol
 // (detectTerminalImages, as for Slack) and wires inline images into app,
-// fetching Matrix media through b, which downloads and decrypts it. It
+// fetching Matrix media through download (an account's FetchImage,
+// which downloads and decrypts it; matrixFetchImage tries each). It
 // probes the terminal, so it must run before bubbletea takes stdin. On
 // any failure images stay off and the TUI shows link lines.
-func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrixImages {
+func setupMatrixImages(cfg config.Config, app *ui.App, download imgpkg.Downloader) matrixImages {
 	sixelFrames := imgpkg.NewSixelFrameStore()
 	output := imgpkg.NewFrameOutput(os.Stdout, sixelFrames)
 	imgpkg.KittyOutput = output.SideChannel()
@@ -65,7 +66,7 @@ func setupMatrixImages(cfg config.Config, app *ui.App, b *matrix.Backend) matrix
 		return off
 	}
 	fetcher := imgpkg.NewFetcher(cache, nil)
-	fetcher.SetDownloader(b.FetchImage)
+	fetcher.SetDownloader(download)
 	// [general] image_loading, as for Slack. Matrix media comes through
 	// the user's own homeserver, so it loads like a trusted host's.
 	imageMode, _ := imgpkg.ParseLoadMode(cfg.General.ImageLoading)

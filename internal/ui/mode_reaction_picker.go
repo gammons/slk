@@ -81,14 +81,15 @@ func handleReactionPickerMode(a *App, msg tea.KeyMsg) tea.Cmd {
 		UserID:    a.currentUserID,
 		Remove:    result.Remove,
 	}
+	reactions := a.reactions
 	if result.Remove {
 		return func() tea.Msg {
-			sent.Err = a.reactions.Remove(channelID, messageTS, emojiName)
+			sent.Err = reactions.Remove(channelID, messageTS, emojiName)
 			return sent
 		}
 	}
 	return func() tea.Msg {
-		sent.Err = a.reactions.Add(channelID, messageTS, emojiName)
+		sent.Err = reactions.Add(channelID, messageTS, emojiName)
 		return sent
 	}
 }
