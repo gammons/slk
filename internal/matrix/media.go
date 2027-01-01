@@ -80,23 +80,76 @@ func searchPreviewText(evt *database.Event) string {
 
 func (b *Backend) searchWorkspace(query string) core.Msg {
 	ctx := b.ctx()
+	msg := ui.WorkspaceSearchResultsMsg{Query: query}
+
 	terms := strings.Fields(query)
-	quoted := make([]string, 0, len(terms))
+	var textTerms []string
+	var roomFilter string
 	for _, t := range terms {
+		if strings.HasPrefix(strings.ToLower(t), "in:") {
+			roomFilter = strings.TrimPrefix(t, t[:3])
+			roomFilter = strings.TrimPrefix(roomFilter, "#")
+			continue
+		}
+		if strings.Contains(t, ":") {
+			msg.Err = fmt.Errorf("unsupported search filter %q", t)
+			return msg
+		}
+		textTerms = append(textTerms, t)
+	}
+	quoted := make([]string, 0, len(textTerms))
+	for _, t := range textTerms {
 		quoted = append(quoted, `"`+strings.ReplaceAll(t, `"`, `""`)+`"*`)
 	}
-	resp, err := b.cli.SearchLocal(ctx, &jsoncmd.SearchParams{
-		SearchTerm: strings.Join(quoted, " "),
-		Limit:      50,
-		SortByTime: true,
-	})
-	msg := ui.WorkspaceSearchResultsMsg{Query: query, Err: err}
-	if err != nil {
+	if len(quoted) == 0 {
+		msg.Err = fmt.Errorf("search query is empty")
 		return msg
 	}
+
+	ws := b.activeWorkspace()
+	roomIDs := b.workspaceRoomIDs(ws)
+	if roomFilter != "" {
+		want := text.Fold(strings.TrimSpace(roomFilter))
+		filtered := roomIDs[:0]
+		for _, roomID := range roomIDs {
+			r := b.room(roomID)
+			if r == nil {
+				continue
+			}
+			name := roomName(r)
+			if text.Fold(name) == want || text.Fold(string(roomID)) == want || strings.EqualFold(string(roomID), roomFilter) {
+				filtered = append(filtered, roomID)
+			}
+		}
+		roomIDs = filtered
+		if len(roomIDs) == 0 {
+			msg.Err = fmt.Errorf("no room matches %q in this workspace", roomFilter)
+			return msg
+		}
+	}
+
+	const limit = 50
+	resp, err := b.cli.SearchLocal(ctx, &jsoncmd.SearchParams{
+		SearchTerm: strings.Join(quoted, " "),
+		RoomIDs:    roomIDs,
+		Limit:      limit + 1,
+		SortByTime: true,
+	})
+	if err != nil {
+		msg.Err = err
+		return msg
+	}
+	msg.Total = len(resp.Events)
+	if msg.Total > limit {
+		msg.Total = limit
+	}
+	count := 0
 	for _, evt := range resp.Events {
 		if !isTimelineMessage(evt) {
 			continue
+		}
+		if count >= limit {
+			break
 		}
 		roomID := evt.RoomID
 		name := string(roomID)
@@ -131,9 +184,30 @@ func (b *Backend) searchWorkspace(query string) core.Msg {
 			}
 		}
 		msg.Items = append(msg.Items, item)
+		count++
 	}
-	msg.Total = len(msg.Items)
+	// If we got more than limit from DB, report total as limit+ (UI shows "showing N of M" when Total>len)
+	if len(resp.Events) > limit {
+		msg.Total = len(resp.Events)
+	} else {
+		msg.Total = len(msg.Items)
+	}
 	return msg
+}
+
+func (b *Backend) workspaceRoomIDs(ws string) []id.RoomID {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var ids []id.RoomID
+	for roomID, r := range b.rooms {
+		if _, ok := b.channelItemLocked(r); !ok {
+			continue
+		}
+		if b.inWorkspaceLocked(roomID, ws) {
+			ids = append(ids, roomID)
+		}
+	}
+	return ids
 }
 
 // upload sends each attachment as its own file message, encrypting it

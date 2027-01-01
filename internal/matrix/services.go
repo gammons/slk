@@ -43,6 +43,7 @@ func (b *Backend) Services() core.Services {
 		Channel: core.NewChannelService(core.ChannelServiceFuncs{
 			Fetch:            b.fetchChannel,
 			FetchOlder:       b.fetchOlder,
+			FetchAround:      b.fetchAround,
 			ReadCache:        b.readCache,
 			MarkRead:         b.markRead,
 			Lookup:           b.lookup,
@@ -160,6 +161,94 @@ func (b *Backend) fetchChannel(channelID ids.ChannelID, _ string) core.Msg {
 	return ui.MessagesLoadedMsg{ChannelID: string(channelID), Messages: items, LastReadTS: lastRead, MarkedTS: marked}
 }
 
+func (b *Backend) fetchAround(channelID ids.ChannelID, ts ids.MessageTS) core.Msg {
+	ctx := b.ctx()
+	roomID := id.RoomID(channelID)
+	row, err := b.timelineRowForTS(ctx, roomID, string(ts))
+	if err != nil {
+		return ui.MessagesAroundLoadedMsg{ChannelID: string(channelID), TargetTS: string(ts), Err: err}
+	}
+	before, err := b.timelineEventsBefore(ctx, roomID, row, 25)
+	if err != nil {
+		return ui.MessagesAroundLoadedMsg{ChannelID: string(channelID), TargetTS: string(ts), Err: err}
+	}
+	after, err := b.timelineEventsAfter(ctx, roomID, row, 26)
+	if err != nil {
+		return ui.MessagesAroundLoadedMsg{ChannelID: string(channelID), TargetTS: string(ts), Err: err}
+	}
+	window := append(before, after...)
+	var rows []*database.Event
+	for _, evt := range window {
+		if threadRoot(evt) == "" {
+			rows = append(rows, evt)
+		}
+	}
+	msgs := b.convert(ctx, roomID, rows)
+	b.recheckUndecrypted(roomID, rows)
+	if msgs == nil {
+		msgs = []messages.MessageItem{}
+	}
+	return ui.MessagesAroundLoadedMsg{ChannelID: string(channelID), TargetTS: string(ts), Messages: msgs}
+}
+
+func (b *Backend) timelineRowForTS(ctx context.Context, roomID id.RoomID, ts string) (database.TimelineRowID, error) {
+	if row, ok := b.idx.timelineRow(roomID, ts); ok {
+		return row, nil
+	}
+	evt, err := b.eventForTS(ctx, roomID, ts)
+	if err != nil {
+		return 0, err
+	}
+	var row database.TimelineRowID
+	err = b.cli.DB.QueryRow(ctx, `SELECT rowid FROM timeline WHERE room_id = $1 AND event_rowid = $2`, roomID, evt.RowID).Scan(&row)
+	return row, err
+}
+
+func (b *Backend) timelineEventsBefore(ctx context.Context, roomID id.RoomID, row database.TimelineRowID, n int) ([]*database.Event, error) {
+	evts, err := b.cli.DB.Timeline.Get(ctx, roomID, n, row)
+	if err != nil {
+		return nil, err
+	}
+	slices.Reverse(evts)
+	return evts, nil
+}
+
+func (b *Backend) timelineEventsAfter(ctx context.Context, roomID id.RoomID, row database.TimelineRowID, n int) ([]*database.Event, error) {
+	qrows, err := b.cli.DB.Query(ctx, `SELECT event_rowid FROM timeline WHERE room_id = $1 AND rowid >= $2 ORDER BY rowid ASC LIMIT $3`, roomID, row, n)
+	if err != nil {
+		return nil, err
+	}
+	defer qrows.Close()
+	var ids []database.EventRowID
+	for qrows.Next() {
+		var rowID database.EventRowID
+		if err := qrows.Scan(&rowID); err != nil {
+			return nil, err
+		}
+		ids = append(ids, rowID)
+	}
+	if err := qrows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	evts, err := b.cli.DB.Event.GetByRowIDs(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
+	byRow := make(map[database.EventRowID]*database.Event, len(evts))
+	for _, evt := range evts {
+		byRow[evt.RowID] = evt
+	}
+	out := make([]*database.Event, 0, len(ids))
+	for _, id := range ids {
+		if evt := byRow[id]; evt != nil {
+			out = append(out, evt)
+		}
+	}
+	return out, nil
+}
 func (b *Backend) fetchOlder(channelID ids.ChannelID, oldestTS ids.MessageTS) core.Msg {
 	ctx := b.ctx()
 	roomID := id.RoomID(channelID)
