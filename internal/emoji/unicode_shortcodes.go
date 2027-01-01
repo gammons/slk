@@ -8,12 +8,12 @@ import (
 )
 
 var (
-	unicodeToShortcodeOnce sync.Once
-	unicodeToShortcodeKeys []string
-	unicodeToShortcodeMap  map[string]string
+	unicodeToShortcodeOnce    sync.Once
+	unicodeToShortcodeByFirst map[rune][]string
+	unicodeToShortcodeMap     map[string]string
 )
 
-func initUnicodeToShortcode() ([]string, map[string]string) {
+func initUnicodeToShortcode() (map[rune][]string, map[string]string) {
 	unicodeToShortcodeOnce.Do(func() {
 		// Build a reverse map: glyph -> canonical shortcode name.
 		byGlyph := make(map[string]string, len(slackCodeMap))
@@ -49,15 +49,23 @@ func initUnicodeToShortcode() ([]string, map[string]string) {
 				}
 			}
 		}
-		keys := make([]string, 0, len(byGlyph))
+		byFirst := make(map[rune][]string)
 		for k := range byGlyph {
-			keys = append(keys, k)
+			r, _ := utf8.DecodeRuneInString(k)
+			if r == utf8.RuneError {
+				continue
+			}
+			byFirst[r] = append(byFirst[r], k)
 		}
-		sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
-		unicodeToShortcodeKeys = keys
+		for r := range byFirst {
+			keys := byFirst[r]
+			sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+			byFirst[r] = keys
+		}
+		unicodeToShortcodeByFirst = byFirst
 		unicodeToShortcodeMap = byGlyph
 	})
-	return unicodeToShortcodeKeys, unicodeToShortcodeMap
+	return unicodeToShortcodeByFirst, unicodeToShortcodeMap
 }
 
 // UnicodeToShortcodes replaces known Unicode emoji glyphs in s with
@@ -69,8 +77,8 @@ func initUnicodeToShortcode() ([]string, map[string]string) {
 // sequence (ZWJ/skin-tone/VS16 chain) unless the whole matched form is
 // the sequence boundary-safe match.
 func UnicodeToShortcodes(s string) string {
-	keys, byGlyph := initUnicodeToShortcode()
-	if len(keys) == 0 || s == "" {
+	byFirst, byGlyph := initUnicodeToShortcode()
+	if len(byFirst) == 0 || s == "" {
 		return s
 	}
 	var b strings.Builder
@@ -85,9 +93,16 @@ func UnicodeToShortcodes(s string) string {
 				continue
 			}
 		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		candidates := byFirst[r]
+		if len(candidates) == 0 {
+			b.WriteRune(r)
+			i += size
+			continue
+		}
 		matched := ""
 		name := ""
-		for _, k := range keys {
+		for _, k := range candidates {
 			if strings.HasPrefix(s[i:], k) {
 				// Reject partial match that would split a joined/toned sequence.
 				nextIdx := i + len(k)
@@ -118,7 +133,6 @@ func UnicodeToShortcodes(s string) string {
 			i += len(matched)
 			continue
 		}
-		r, size := utf8.DecodeRuneInString(s[i:])
 		b.WriteRune(r)
 		i += size
 	}
