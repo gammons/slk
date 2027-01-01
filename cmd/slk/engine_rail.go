@@ -20,16 +20,12 @@ type railMerger struct {
 	parts [][]workspace.WorkspaceItem
 }
 
-func newRailMerger(engines int) *railMerger {
-	return &railMerger{parts: make([][]workspace.WorkspaceItem, engines)}
-}
-
-// set records engine i's entries without sending anything, for the rail
-// the App starts with.
-func (m *railMerger) set(i int, items []workspace.WorkspaceItem) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.mergeLocked(i, items)
+// newRailMerger starts from each engine's entries on the rail the App
+// opens with. They are given here, not recorded later, because startup
+// must not take the lock: a sender can hold it from the moment an engine
+// has one, waiting for the program to run.
+func newRailMerger(parts ...[]workspace.WorkspaceItem) *railMerger {
+	return &railMerger{parts: parts}
 }
 
 // mergeLocked records engine i's entries and returns the merged rail, a

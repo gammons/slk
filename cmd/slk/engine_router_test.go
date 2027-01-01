@@ -313,18 +313,19 @@ func itemIDs(items []workspace.WorkspaceItem) []string {
 // Each engine's rail change becomes the whole rail, in engine order;
 // other messages pass through untouched.
 func TestRailMerger(t *testing.T) {
-	m := newRailMerger(2)
+	m := newRailMerger(items("a/home"), items("b/home"))
 	var sent []tea.Msg
 	send := func(msg tea.Msg) { sent = append(sent, msg) }
 	second, first := m.sender(1, send), m.sender(0, send)
 
+	// The other engine's starting entries are there from the first change.
 	second(ui.WorkspacesChangedMsg{Items: items("b/home")})
 	first(ui.WorkspacesChangedMsg{Items: items("a/home", "a/space")})
 	second(ui.WorkspacesChangedMsg{Items: items("b/home", "b/space")})
 	first(ui.ToastMsg{Text: "hi"})
 
 	want := [][]string{
-		{"b/home"},
+		{"a/home", "b/home"},
 		{"a/home", "a/space", "b/home"},
 		{"a/home", "a/space", "b/home", "b/space"},
 	}
@@ -348,7 +349,7 @@ func TestRailMerger(t *testing.T) {
 // A rail is delivered before the next one is merged, so the last one
 // delivered always has every engine's latest entries.
 func TestRailMergerDeliversInOrder(t *testing.T) {
-	m := newRailMerger(2)
+	m := newRailMerger(items("a/home"), items("b/home"))
 	entered, release := make(chan struct{}), make(chan struct{})
 	rails := make(chan []string, 2)
 	slow := m.sender(0, func(msg tea.Msg) {

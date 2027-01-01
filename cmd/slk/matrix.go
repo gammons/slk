@@ -373,10 +373,13 @@ func runMatrix() error {
 
 	prog := tea.NewProgram(app, tea.WithOutput(images.output))
 	startSpellcheck(cfg.Compose, filepath.Join(xdgConfig(), "dictionary.txt"), spell.Load, prog.Send)
-	rail := newRailMerger(len(accts))
+	parts := make([][]workspace.WorkspaceItem, len(accts))
+	for i := range accts {
+		parts[i] = homes[i : i+1]
+	}
+	rail := newRailMerger(parts...)
 	for i, a := range accts {
 		a.b.SetSender(rail.sender(i, prog.Send))
-		rail.set(i, homes[i:i+1])
 	}
 	if avatars != nil {
 		avatars.SetOnReady(func(userID string) { prog.Send(messages.AvatarReadyMsg{UserID: userID}) })
