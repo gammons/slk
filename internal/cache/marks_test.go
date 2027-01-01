@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -192,5 +193,48 @@ func TestMigrate_AddsMarksChannelType(t *testing.T) {
 	has, err := db.hasColumn("marks", "channel_type")
 	if err != nil || !has {
 		t.Fatalf("hasColumn = %v, %v; want true", has, err)
+	}
+}
+
+func TestPrefixMarkWorkspaces(t *testing.T) {
+	db, err := New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	add := func(ws, letter, excerpt string) {
+		t.Helper()
+		m := testMark(letter)
+		m.Excerpt = excerpt
+		if err := db.UpsertMark(ws, letter, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("!space:hs", "a", "old a")
+	add("!space:hs", "b", "old b")
+	add("@me:hs/!space:hs", "b", "new b")
+	add("@me:hs", "a", "home")
+
+	for range 2 { // every start runs it
+		if err := db.PrefixMarkWorkspaces("!", "@me:hs/"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	excerpts := func(ws string) (out []string) {
+		t.Helper()
+		marks, err := db.ListMarks(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range marks {
+			out = append(out, m.Letter+"="+m.Excerpt)
+		}
+		return out
+	}
+	if got, want := excerpts("@me:hs/!space:hs"), []string{"a=old a", "b=new b"}; !slices.Equal(got, want) {
+		t.Errorf("space marks %v, want %v", got, want)
+	}
+	if got, want := excerpts("@me:hs"), []string{"a=home"}; !slices.Equal(got, want) {
+		t.Errorf("home marks %v, want %v", got, want)
 	}
 }

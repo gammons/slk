@@ -275,6 +275,12 @@ func runMatrix() error {
 		return fmt.Errorf("opening marks cache: %w", err)
 	}
 	defer marksDB.Close()
+	// A space's workspace ID used to be its bare room ID ("!…"). Those
+	// marks are the first account's: it is the one that was there before
+	// accounts had names.
+	if err := marksDB.PrefixMarkWorkspaces("!", string(accts[0].b.UserID())+"/"); err != nil {
+		log.Printf("matrix: %v", err)
+	}
 
 	app := ui.NewApp()
 	applyUISettings(app, uiSettingsFromConfig(cfg))
