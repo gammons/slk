@@ -58,7 +58,10 @@ func matrixAccounts(root string, names []string) ([]matrixAccount, error) {
 
 // adoptUnnamedMatrixAccount moves the unnamed account's files from root
 // into dir. It does nothing when root holds no database or dir already
-// does, and reports whether it moved anything.
+// does, and reports whether it moved anything. The database moves last:
+// while it is still in root the move is unfinished, so one that was
+// interrupted carries on at the next start instead of opening the
+// database without its key.
 func adoptUnnamedMatrixAccount(root, dir string) (bool, error) {
 	if !fileExists(filepath.Join(root, matrixDBFiles[0])) || fileExists(filepath.Join(dir, matrixDBFiles[0])) {
 		return false, nil
@@ -66,7 +69,7 @@ func adoptUnnamedMatrixAccount(root, dir string) (bool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, err
 	}
-	for _, name := range matrixAccountFiles {
+	for _, name := range append(slices.Clone(matrixAccountFiles[1:]), matrixDBFiles[0]) {
 		err := os.Rename(filepath.Join(root, name), filepath.Join(dir, name))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false, err

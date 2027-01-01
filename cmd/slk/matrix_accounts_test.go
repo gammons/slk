@@ -78,6 +78,38 @@ func TestMatrixAccountsAdoptUnnamed(t *testing.T) {
 	}
 }
 
+// A move that stops partway leaves the database where it was, and the
+// next start finishes it, so the database never opens without its key.
+func TestMatrixAccountsAdoptResumes(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "personal")
+	files := map[string]string{"matrix.db": "db", "matrix.db-wal": "wal", "pickle.key": "key", "recent-emoji.json": "[]"}
+	for name, body := range files {
+		writeFile(t, filepath.Join(root, name), body)
+	}
+	// A directory in the way of one file stops the move there.
+	blocker := filepath.Join(dir, "recent-emoji.json", "x")
+	writeFile(t, blocker, "")
+	if _, err := matrixAccounts(root, []string{"personal"}); err == nil {
+		t.Fatal("the blocked move reported no error")
+	}
+	if !fileExists(filepath.Join(root, "matrix.db")) || fileExists(filepath.Join(dir, "matrix.db")) {
+		t.Fatal("the database moved before the other files")
+	}
+
+	if err := os.RemoveAll(filepath.Dir(blocker)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := matrixAccounts(root, []string{"personal"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range files {
+		if got := readFile(t, filepath.Join(dir, name)); got != want {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestPickMatrixAccount(t *testing.T) {
 	unnamed := []matrixAccount{{dir: "/d"}}
 	named := []matrixAccount{{name: "personal"}, {name: "work"}}
