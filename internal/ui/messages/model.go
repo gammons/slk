@@ -607,7 +607,7 @@ func renderMessageBody(msg MessageItem, opts RenderSlackMarkdownOpts) string {
 // attachment, with an empty top-level Text and no rich_text block --
 // exactly what renderMessagePlain's LegacyAttachments branch draws on
 // screen. Callers that report a message's text to the user (copy,
-// export, link extraction) need this fallback so a forwarded message
+// ctrl+e, export) need this fallback so a forwarded message
 // isn't reported as textless; the render path doesn't, since it
 // renders LegacyAttachments itself, separately from the body row.
 //
@@ -621,15 +621,19 @@ func renderMessageBody(msg MessageItem, opts RenderSlackMarkdownOpts) string {
 // text and the shared message an attachment whose FromURL is a Slack
 // permalink (the same test MessageLinks uses). The shared text is then
 // appended after the comment; ordinary link unfurls are never appended
-// to typed text.
+// to typed text. A bot's card (an attachment that unfurls no URL) adds
+// its tables, which the message shows but its text doesn't hold.
 func MessageCopyText(msg MessageItem) string {
 	if text := MessageTextSource(msg); text != "" {
 		for _, la := range msg.LegacyAttachments {
-			if _, ok := slackurl.Parse(la.FromURL); !ok {
-				continue
+			var extra string
+			if _, ok := slackurl.Parse(la.FromURL); ok {
+				extra = legacyAttachmentText(la)
+			} else if previewURL(la) == "" {
+				extra = partsSource(MessageItem{}, attachmentTables(la))
 			}
-			if shared := legacyAttachmentText(la); shared != "" {
-				text += "\n\n" + shared
+			if extra != "" {
+				text += "\n\n" + extra
 			}
 		}
 		return text
@@ -643,22 +647,34 @@ func MessageCopyText(msg MessageItem) string {
 }
 
 // legacyAttachmentText extracts the best available text from one
-// legacy attachment: Text (the classic shape -- a forwarded message),
-// then a rich_text block (Slack's newer link-unfurl shape, where
-// Title/Text/Fields are empty and the content lives in Blocks; see
-// LegacyAttachment's doc comment), then Title as a last resort.
+// legacy attachment: Text (the classic shape -- a forwarded message)
+// followed by its tables, which the attachment draws after it; else
+// its rich_text and table blocks (Slack's newer link-unfurl shape,
+// where Title/Text/Fields are empty and the content lives in Blocks;
+// see LegacyAttachment's doc comment); else Title as a last resort.
 func legacyAttachmentText(la blockkit.LegacyAttachment) string {
 	if la.Text != "" {
-		return la.Text
-	}
-	for _, b := range la.Blocks {
-		if rt, ok := b.(blockkit.RichTextBlock); ok {
-			if reconstructed := blockkit.RichTextToMrkdwn(rt); reconstructed != "" {
-				return reconstructed
-			}
+		tables := attachmentTables(la)
+		if len(tables) == 0 {
+			return la.Text
 		}
+		return partsSource(MessageItem{}, append([]bodyPart{{text: strings.TrimRight(la.Text, "\n")}}, tables...))
+	}
+	if s := MessageTextSource(MessageItem{Blocks: la.Blocks}); s != "" {
+		return s
 	}
 	return la.Title
+}
+
+// attachmentTables returns la's tables as body parts, in block order.
+func attachmentTables(la blockkit.LegacyAttachment) []bodyPart {
+	var out []bodyPart
+	for _, p := range bodyParts(MessageItem{Blocks: la.Blocks}, nil) {
+		if p.table {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // BlocksCarryBody reports whether msg's blocks already render its body,
