@@ -256,3 +256,22 @@ func TestOwns(t *testing.T) {
 		}
 	}
 }
+
+// Startup opens the initial workspace unless the user already switched
+// to one from the rail.
+func TestOpenWorkspaceKeepsSwitch(t *testing.T) {
+	open := func(b *Backend) string {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.openWorkspaceLocked(signalWS)
+	}
+	b := spacesBackend(t)
+	if got := open(b); got != signalWS || b.activeWorkspace() != signalWS {
+		t.Errorf("no switch: opened %q, active %q", got, b.activeWorkspace())
+	}
+	b = spacesBackend(t)
+	b.switchWorkspace(string(testMe))
+	if got := open(b); got != string(testMe) || b.activeWorkspace() != string(testMe) {
+		t.Errorf("switched to Home: opened %q, active %q", got, b.activeWorkspace())
+	}
+}

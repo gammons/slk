@@ -352,6 +352,7 @@ func runMatrix() error {
 	app.SetSettingsService(core.NewSettingsService(func(string, string, core.ThemeScope) {}, func(string, int) {}, func(string, int) {}))
 	avatars := setupMatrixAvatars(app, matrixAvatars{accts: accts, active: router.activeIndex}, images.fetcher, images.proto)
 	installServices(app, router.Services())
+	app.SetWorkspaceActivated(func(teamID string) { installServices(app, router.ServicesFor(teamID)) })
 
 	// Until each account's rooms are loaded, the rail lists their homes.
 	var homes []workspace.WorkspaceItem
@@ -388,15 +389,16 @@ func runMatrix() error {
 		go watchCellPixels(prog.Send, avatars)
 	}
 	for i, a := range accts {
-		go startMatrixAccount(ctx, a, i == 0, rail.sender(i, prog.Send))
+		go startMatrixAccount(ctx, a, i == 0, router, engines[i], rail.sender(i, prog.Send))
 	}
 	_, err = prog.Run()
 	return err
 }
 
 // startMatrixAccount loads an account's rooms and puts its workspaces on
-// the rail; the first account (open) also opens its workspace.
-func startMatrixAccount(ctx context.Context, a matrixAccount, open bool, send func(tea.Msg)) {
+// the rail; the first account (open) also opens its workspace, unless the
+// user has switched to another by then.
+func startMatrixAccount(ctx context.Context, a matrixAccount, open bool, router *engineRouter, e *engine, send func(tea.Msg)) {
 	// Restarts show the rooms already in the database right away.
 	// After a fresh login there are none until the initial sync,
 	// which can take a while on big accounts.
@@ -420,6 +422,8 @@ func startMatrixAccount(ctx context.Context, a matrixAccount, open bool, send fu
 	// are loaded.
 	send(ui.WorkspacesChangedMsg{Items: a.b.RailItems()})
 	if open {
-		send(ready)
+		router.finishStartup(e, &ready, send)
+	} else {
+		router.finishStartup(e, nil, send)
 	}
 }

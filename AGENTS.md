@@ -122,11 +122,14 @@ Matrix account do not share a rail yet.
 - **Several accounts** (`[matrix] accounts`, `cmd/slk/matrix_accounts.go`)
   run one `Backend` each, behind `engineRouter` (`cmd/slk/engine_router.go`):
   a port call that names a workspace goes to the account that `Owns` it,
-  any other to the account on screen; a switch to another account's
+  any other to the account whose workspace the App shows
+  (`App.SetWorkspaceActivated` installs `engineRouter.ServicesFor` it, so a
+  send queued before a switch keeps its account); a switch to another account's
   workspace backgrounds the one before (`Backend.SetBackground`: it then
   sends the TUI only rail, read-state and toast messages). Each account's
   `WorkspacesChangedMsg` goes through `railMerger`, which sends the whole
-  rail. Media and avatars try the account on screen first
+  rail. An account's rooms can finish loading after the user has switched:
+  `engineRouter.finishStartup` lets that switch win. Media and avatars try the account on screen first
   (`matrixFetchImage`, `matrixAvatars`).
 - **Inline images** (`m.image`) reach the TUI as `Kind: "image"`
   attachments whose thumb URLs are `matrix-event:` refs (`imageThumbs`);
@@ -473,7 +476,7 @@ scrollbars, date formatting, case folding, or ID formatting: it already exists.
 | Does the open thread pane draw a given message — as a reply or as the thread parent — so an image arrival or live update for it must drop the thread's render cache? | `(*App).threadShowsMessage(channel, ts)` (`internal/ui/reducer_io.go`); `thread.Model.HasReply` alone is not the test: it indexes only replies and ignores the channel. Only for a key the thread pane itself stamps, i.e. `imgrender.ImageReadyMsg`: the channel pane keys image fetches by channel NAME and the thread pane by ID (plan decision P3), so a message that may come from either — `blockkit.BlockImageReadyMsg`, deduped by URL across every pane — takes `threadShowsTS(ts)`, the same test without the channel comparison |
 | Replace the workspace rail's entries after startup (a Matrix space joined, left or renamed), keeping the active workspace selected | `WorkspacesChangedMsg{Items}`, reduced in `reducer_workspace.go` |
 | Let Ctrl+N start a DM with a typed user ID the picker does not know (`@local:server`) | `App.SetTypedUserIDs(true)` → `newmessagepicker.(*Model).SetTypedUserIDs`; off for Slack |
-| Put an engine's (a backend's) services on the App, or several engines behind one set of ports (a call naming a workspace goes to the engine owning it, any other to the active one; the rail's unread dots are every engine's) | `core.Services` (`internal/core/services.go`), `installServices(app, s)` (`cmd/slk/engine_services.go`), `newEngineRouter(engines...)` and its `Services()` (`cmd/slk/engine_router.go`); one rail from every engine's `WorkspacesChangedMsg`: `railMerger` (`cmd/slk/engine_rail.go`) |
+| Put an engine's (a backend's) services on the App, or several engines behind one set of ports (a call naming a workspace goes to the engine owning it, any other to the one whose workspace the App shows; the rail's unread dots are every engine's) | `core.Services` (`internal/core/services.go`), `installServices(app, s)` (`cmd/slk/engine_services.go`), `newEngineRouter(engines...)` with its `Services()` and, for the workspace on screen, `ServicesFor(teamID)` (`cmd/slk/engine_router.go`), installed from `App.SetWorkspaceActivated`; because of that a `tea.Cmd` must capture `a.<service>` in its reducer, never read the field when it runs; one rail from every engine's `WorkspacesChangedMsg`: `railMerger` (`cmd/slk/engine_rail.go`) |
 | Switch the active workspace from the UI | `App.switchWorkspace(teamID)` (`internal/ui/app.go`). Always use it: it saves a theme a cycle left pending, so a switch back to that workspace reads the new theme |
 | Save a per-workspace theme | `settings.SaveTheme(teamID, name, scope)` with the workspace on screen (`a.activeTeamID`), never the backend's active one: a switch moves that first |
 | Open the profile dialog for a user, or the info prompt for a sidebar conversation | `(*App).openUserProfileFor(userID, refusal)` (`internal/ui/app.go`), `(*App).openChannelInfo(item)` (`internal/ui/channel_info.go`); `K` picks between them in `openUserProfile` / `openSidebarInfo`. The info comes from `core.ChannelService.Info`, wired to `(*slackclient.Client).GetConversationInfoWithMembers` through `conversationLookupFor` (`cmd/slk/conversations.go`, `conversationResolverFor` with the lookup given); plain `GetConversationInfo` skips the member count. A workspace switch closes the prompt and drops its fetch (`closeChannelInfo`, beside `resetActionPrompts`) |

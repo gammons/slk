@@ -1140,10 +1140,10 @@ func (b *Backend) Workspace(ctx context.Context) (ui.WorkspaceReadyMsg, error) {
 		return ui.WorkspaceReadyMsg{}, fmt.Errorf("loading spaces: %w", err)
 	}
 	b.loadStarredFromTags(ctx)
-	ws := b.initialWorkspace()
+	initial := b.initialWorkspace()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.activeWS = ws
+	ws := b.openWorkspaceLocked(initial)
 	channels := b.channelListLocked(ws)
 	var lastChannel string
 	if len(channels) > 0 {

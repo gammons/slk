@@ -332,7 +332,7 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 		if a.activeTeamID != m.TeamID {
 			a.typing.clearWorkspaceActivity()
 		}
-		a.activeTeamID = m.TeamID
+		a.setActiveTeam(m.TeamID)
 		// The back-jump slot is not per-workspace: it holds the latest
 		// departure, which is meaningless once the workspace changes.
 		a.backJump = nil
@@ -529,7 +529,7 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	if a.activeTeamID != m.TeamID {
 		a.typing.clearWorkspaceActivity()
 	}
-	a.activeTeamID = m.TeamID
+	a.setActiveTeam(m.TeamID)
 	// The back-jump slot is not per-workspace: clear it on switch (see
 	// WorkspaceReadyMsg).
 	a.backJump = nil

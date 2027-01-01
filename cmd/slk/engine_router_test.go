@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -119,6 +120,129 @@ func TestEngineRouterSwitch(t *testing.T) {
 	}
 }
 
+// The bundle for a workspace on screen stays with the engine owning it
+// when another becomes active; a call naming a workspace still goes to
+// that workspace's engine.
+func TestEngineRouterServicesFor(t *testing.T) {
+	r, a, b := twoEngines(t)
+	s := r.ServicesFor("a/home")
+	s.Workspace.Switch("b/home")
+	s.Channel.Fetch("!room", "room")
+	s.Thread.ListFetch("nobody/home") // unowned: the bundle's engine
+	s.Thread.ListFetch("b/home")
+	if want := []string{"fetch !room", "threads nobody/home"}; !slices.Equal(a.calls, want) {
+		t.Errorf("a got %v, want %v", a.calls, want)
+	}
+	if want := []string{"switch b/home", "threads b/home"}; !slices.Equal(b.calls, want) {
+		t.Errorf("b got %v, want %v", b.calls, want)
+	}
+}
+
+// A message goes out from the account whose workspace the App shows,
+// even when a switch to another account runs before the send does, or has
+// run but not reached the App yet.
+func TestSendKeepsItsAccount(t *testing.T) {
+	sent := make(chan string, 8)
+	account := func(name string) *engine {
+		return &engine{
+			services: core.Services{
+				Message: core.NewMessageService(core.MessageServiceFuncs{
+					Send: func(_ ids.ChannelID, text string) core.Msg {
+						sent <- name + ": " + text
+						return nil
+					},
+				}),
+				Workspace: core.NewWorkspaceService(func(team string) core.Msg {
+					return ui.WorkspaceSwitchedMsg{TeamID: team}
+				}),
+			},
+			owns:       func(team string) bool { return strings.HasPrefix(team, name+"/") },
+			background: func(bool) {},
+		}
+	}
+	r := newEngineRouter(account("a"), account("b"))
+	app := ui.NewApp()
+	installServices(app, r.Services())
+	app.SetWorkspaceActivated(func(team string) { installServices(app, r.ServicesFor(team)) })
+	app.Update(ui.WorkspaceReadyMsg{TeamID: "a/home", InitialActive: true})
+
+	send := func(text string) tea.Cmd {
+		_, cmd := app.Update(ui.SendMessageMsg{ChannelID: "!shared", Text: text})
+		return cmd
+	}
+	expect := func(cmd tea.Cmd, want string) {
+		t.Helper()
+		runCmds(cmd)
+		select {
+		case got := <-sent:
+			if got != want {
+				t.Errorf("sent %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%q was not sent", want)
+		}
+	}
+
+	queued := send("queued before the switch")
+	switched := r.Services().Workspace.Switch("b/home")
+	expect(queued, "a: queued before the switch")
+	expect(send("typed before the App shows b"), "a: typed before the App shows b")
+	app.Update(switched)
+	expect(send("typed in b"), "b: typed in b")
+}
+
+// runCmds runs cmd and what it batches, each on its own goroutine as the
+// runtime does, dropping the messages.
+func runCmds(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	go func() {
+		if batch, ok := cmd().(tea.BatchMsg); ok {
+			for _, c := range batch {
+				runCmds(c)
+			}
+		}
+	}()
+}
+
+// The end of an account's startup opens its workspace only if the user
+// has not switched meanwhile; a workspace of its own they switched to is
+// sent again with its rooms.
+func TestEngineRouterFinishStartup(t *testing.T) {
+	ready := &ui.WorkspaceReadyMsg{TeamID: "a/home", InitialActive: true}
+	for _, tc := range []struct {
+		name     string
+		switchTo string
+		second   bool // the second account finishes, not the first
+		want     []tea.Msg
+	}{
+		{name: "no switch", want: []tea.Msg{ui.WorkspaceReadyMsg{TeamID: "a/home", InitialActive: true}}},
+		{name: "switched to the other account", switchTo: "b/home", want: []tea.Msg{ui.WorkspaceReadyMsg{TeamID: "a/home"}}},
+		{name: "switched within the account", switchTo: "a/space", want: []tea.Msg{ui.WorkspaceReadyMsg{TeamID: "a/home"}, "a/space"}},
+		{name: "second account, no switch", second: true},
+		{name: "second account, chosen while loading", second: true, switchTo: "b/home", want: []tea.Msg{"b/home"}},
+		{name: "second account, other chosen", second: true, switchTo: "a/space"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _, _ := twoEngines(t)
+			if tc.switchTo != "" {
+				r.switchTo(tc.switchTo)
+			}
+			var got []tea.Msg
+			send := func(msg tea.Msg) { got = append(got, msg) }
+			if tc.second {
+				r.finishStartup(r.engines[1], nil, send)
+			} else {
+				r.finishStartup(r.engines[0], ready, send)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("sent %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
 // The rail's unread dots are every engine's.
 func TestEngineRouterUnreadWorkspaces(t *testing.T) {
 	r, a, b := twoEngines(t)
@@ -218,5 +342,33 @@ func TestRailMerger(t *testing.T) {
 	}
 	if toast, ok := sent[3].(ui.ToastMsg); !ok || toast.Text != "hi" {
 		t.Errorf("toast not passed through: %#v", sent[3])
+	}
+}
+
+// A rail is delivered before the next one is merged, so the last one
+// delivered always has every engine's latest entries.
+func TestRailMergerDeliversInOrder(t *testing.T) {
+	m := newRailMerger(2)
+	entered, release := make(chan struct{}), make(chan struct{})
+	rails := make(chan []string, 2)
+	slow := m.sender(0, func(msg tea.Msg) {
+		close(entered)
+		<-release
+		rails <- itemIDs(msg.(ui.WorkspacesChangedMsg).Items)
+	})
+	fast := m.sender(1, func(msg tea.Msg) { rails <- itemIDs(msg.(ui.WorkspacesChangedMsg).Items) })
+
+	go slow(ui.WorkspacesChangedMsg{Items: items("a/home", "a/space")})
+	<-entered
+	go fast(ui.WorkspacesChangedMsg{Items: items("b/home", "b/space")})
+	select {
+	case got := <-rails:
+		t.Fatalf("%v overtook the rail being delivered", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-rails
+	if got, want := <-rails, []string{"a/home", "a/space", "b/home", "b/space"}; !slices.Equal(got, want) {
+		t.Errorf("last rail %v, want %v", got, want)
 	}
 }

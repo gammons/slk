@@ -141,6 +141,17 @@ func (b *Backend) activeWorkspaceLocked() string {
 	return b.activeWS
 }
 
+// openWorkspaceLocked makes initial the active workspace at the end of
+// startup and returns it. The rail lists the account before its rooms
+// are loaded, so the user may have switched to one of its workspaces
+// already; that one is kept instead.
+func (b *Backend) openWorkspaceLocked(initial string) string {
+	if b.activeWS == "" || !b.knownWorkspaceLocked(b.activeWS) {
+		b.activeWS = initial
+	}
+	return b.activeWS
+}
+
 // workspacesOfLocked returns the workspaces roomID is listed in.
 func (b *Backend) workspacesOfLocked(roomID id.RoomID) []string {
 	spaces := b.roomSpaces[roomID]

@@ -7,9 +7,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/core/blocks"
 	"github.com/gammons/slk/internal/ids"
+	"github.com/gammons/slk/internal/ui"
 )
 
 // An engine is one connected account (a Matrix account; later a Slack
@@ -42,8 +45,12 @@ type engineRouter struct {
 	offered core.Services
 	active  atomic.Pointer[engine]
 	// switchMu serialises switches, so two cannot interleave their
-	// background changes.
+	// background changes, and the end of an account's startup with them
+	// (finishStartup).
 	switchMu sync.Mutex
+	// switched is the workspace the user last switched to, "" before the
+	// first switch. Guarded by switchMu.
+	switched string
 }
 
 // newEngineRouter routes between engines, the first one active and the
@@ -79,13 +86,29 @@ func (r *engineRouter) owner(teamID string) *engine {
 	return nil
 }
 
-// forTeam is the services of the engine owning teamID, else the active
-// engine's.
-func (r *engineRouter) forTeam(teamID string) core.Services {
-	if e := r.owner(teamID); e != nil {
+// engineView is the router as the routes see it. A call that names a
+// workspace goes to the engine owning it; any other goes to home, or to
+// whichever engine is active when the call runs if home is nil.
+type engineView struct {
+	*engineRouter
+	home *engine
+}
+
+// homeServices answers the calls that name no workspace.
+func (v engineView) homeServices() core.Services {
+	if v.home != nil {
+		return v.home.services
+	}
+	return v.activeServices()
+}
+
+// forTeam is the services of the engine owning teamID, else
+// homeServices.
+func (v engineView) forTeam(teamID string) core.Services {
+	if e := v.owner(teamID); e != nil {
 		return e.services
 	}
-	return r.activeServices()
+	return v.homeServices()
 }
 
 // switchTo switches to workspace teamID through the engine owning it and,
@@ -107,7 +130,28 @@ func (r *engineRouter) switchTo(teamID string) core.Msg {
 		e.background(false)
 		r.active.Store(e)
 	}
+	r.switched = teamID
 	return msg
+}
+
+// finishStartup sends what e's startup leaves to show: ready, when e is
+// the account that opens (nil for the others). A switch the user made
+// while e was loading wins: ready then opens nothing, and a workspace of
+// e they chose is sent again, now that its rooms are known. Switches
+// wait meanwhile, so neither message can overtake a newer switch's.
+func (r *engineRouter) finishStartup(e *engine, ready *ui.WorkspaceReadyMsg, send func(tea.Msg)) {
+	r.switchMu.Lock()
+	defer r.switchMu.Unlock()
+	if ready != nil {
+		msg := *ready
+		msg.InitialActive = r.switched == ""
+		send(msg)
+	}
+	if r.switched != "" && e.owns(r.switched) {
+		if msg := e.services.Workspace.Switch(r.switched); msg != nil {
+			send(msg)
+		}
+	}
 }
 
 // unreadWorkspaces is every engine's workspaces with something unread.
@@ -119,59 +163,70 @@ func (r *engineRouter) unreadWorkspaces() []string {
 	return out
 }
 
-// Services is the bundle the App gets: each port some engine offers,
-// routed.
-func (r *engineRouter) Services() core.Services {
+// Services is the bundle the App starts with: each port some engine
+// offers, routed.
+func (r *engineRouter) Services() core.Services { return r.routed(engineView{r, nil}) }
+
+// ServicesFor is the bundle for an App showing workspace teamID: calls
+// that name no workspace stay with the engine owning it. The active
+// engine will not do for them, because it changes as soon as a switch
+// runs, while a send queued before the switch, or one typed before the
+// App shows the new workspace, belongs to the old one.
+func (r *engineRouter) ServicesFor(teamID string) core.Services {
+	return r.routed(engineView{r, r.owner(teamID)})
+}
+
+func (r *engineRouter) routed(v engineView) core.Services {
 	var s core.Services
 	if r.offered.Channel != nil {
-		s.Channel = channelRoute{r}
+		s.Channel = channelRoute{v}
 	}
 	if r.offered.Message != nil {
-		s.Message = messageRoute{r}
+		s.Message = messageRoute{v}
 	}
 	if r.offered.Thread != nil {
-		s.Thread = threadRoute{r}
+		s.Thread = threadRoute{v}
 	}
 	if r.offered.Activity != nil {
-		s.Activity = activityRoute{r}
+		s.Activity = activityRoute{v}
 	}
 	if r.offered.Reaction != nil {
-		s.Reaction = reactionRoute{r}
+		s.Reaction = reactionRoute{v}
 	}
 	if r.offered.Presence != nil {
-		s.Presence = presenceRoute{r}
+		s.Presence = presenceRoute{v}
 	}
 	if r.offered.Unread != nil {
 		s.Unread = core.NewUnreadService(
-			func() map[string]core.ReadState { return r.activeServices().Unread.ChannelReadStates() },
+			func() map[string]core.ReadState { return v.homeServices().Unread.ChannelReadStates() },
 			r.unreadWorkspaces)
 	}
 	if r.offered.Workspace != nil {
 		s.Workspace = core.NewWorkspaceService(r.switchTo)
 	}
 	if r.offered.Search != nil {
-		s.Search = searchRoute{r}
+		s.Search = searchRoute{v}
 	}
 	if r.offered.File != nil {
-		s.File = fileRoute{r}
+		s.File = fileRoute{v}
 	}
 	if r.offered.Interaction != nil {
-		s.Interaction = interactionRoute{r}
+		s.Interaction = interactionRoute{v}
 	}
 	if r.offered.Command != nil {
-		s.Command = commandRoute{r}
+		s.Command = commandRoute{v}
 	}
 	if r.offered.Draft != nil {
-		s.Draft = draftRoute{r}
+		s.Draft = draftRoute{v}
 	}
 	if r.offered.Profile != nil {
-		s.Profile = profileRoute{r}
+		s.Profile = profileRoute{v}
 	}
 	if r.offered.AppHome != nil {
-		s.AppHome = appHomeRoute{r}
+		s.AppHome = appHomeRoute{v}
 	}
 	if r.offered.AppView != nil {
-		s.AppView = appViewRoute{r}
+		s.AppView = appViewRoute{v}
 	}
 	return s
 }
@@ -231,7 +286,7 @@ func fillServices(s core.Services) core.Services {
 }
 
 // The routes below forward each port's methods: to the engine owning the
-// workspace a method names, else to the active engine. The assertions
+// workspace a method names, else to the view's home. The assertions
 // keep them complete.
 var (
 	_ core.ChannelService     = channelRoute{}
@@ -250,9 +305,9 @@ var (
 	_ core.AppViewService     = appViewRoute{}
 )
 
-type channelRoute struct{ r *engineRouter }
+type channelRoute struct{ r engineView }
 
-func (c channelRoute) svc() core.ChannelService { return c.r.activeServices().Channel }
+func (c channelRoute) svc() core.ChannelService { return c.r.homeServices().Channel }
 
 func (c channelRoute) Fetch(channelID ids.ChannelID, channelName string) core.Msg {
 	return c.svc().Fetch(channelID, channelName)
@@ -300,9 +355,9 @@ func (c channelRoute) Info(ctx context.Context, teamID ids.TeamID, channelID ids
 	return c.r.forTeam(string(teamID)).Channel.Info(ctx, teamID, channelID)
 }
 
-type messageRoute struct{ r *engineRouter }
+type messageRoute struct{ r engineView }
 
-func (m messageRoute) svc() core.MessageService { return m.r.activeServices().Message }
+func (m messageRoute) svc() core.MessageService { return m.r.homeServices().Message }
 
 func (m messageRoute) Send(channelID ids.ChannelID, text string) core.Msg {
 	return m.svc().Send(channelID, text)
@@ -326,9 +381,9 @@ func (m messageRoute) Permalink(ctx context.Context, channelID ids.ChannelID, ts
 	return m.svc().Permalink(ctx, channelID, ts, threadTS)
 }
 
-type threadRoute struct{ r *engineRouter }
+type threadRoute struct{ r engineView }
 
-func (t threadRoute) svc() core.ThreadService { return t.r.activeServices().Thread }
+func (t threadRoute) svc() core.ThreadService { return t.r.homeServices().Thread }
 
 func (t threadRoute) Fetch(channelID ids.ChannelID, threadTS ids.ThreadTS) core.Msg {
 	return t.svc().Fetch(channelID, threadTS)
@@ -355,7 +410,7 @@ func (t threadRoute) ThreadLastRead(channelID ids.ChannelID, threadTS ids.Thread
 	return t.svc().ThreadLastRead(channelID, threadTS)
 }
 
-type activityRoute struct{ r *engineRouter }
+type activityRoute struct{ r engineView }
 
 func (a activityRoute) Fetch(teamID ids.TeamID, limit int, unreadOnly bool) core.Msg {
 	return a.r.forTeam(string(teamID)).Activity.Fetch(teamID, limit, unreadOnly)
@@ -370,9 +425,9 @@ func (a activityRoute) Clear(teamID ids.TeamID, item core.ActivityItem) core.Cmd
 	return a.r.forTeam(string(teamID)).Activity.Clear(teamID, item)
 }
 
-type reactionRoute struct{ r *engineRouter }
+type reactionRoute struct{ r engineView }
 
-func (x reactionRoute) svc() core.ReactionService { return x.r.activeServices().Reaction }
+func (x reactionRoute) svc() core.ReactionService { return x.r.homeServices().Reaction }
 
 func (x reactionRoute) Add(channelID ids.ChannelID, messageTS ids.MessageTS, emoji string) error {
 	return x.svc().Add(channelID, messageTS, emoji)
@@ -383,9 +438,9 @@ func (x reactionRoute) Remove(channelID ids.ChannelID, messageTS ids.MessageTS, 
 func (x reactionRoute) LoadFrecent(limit int) []core.EmojiEntry { return x.svc().LoadFrecent(limit) }
 func (x reactionRoute) RecordFrecent(emoji string)              { x.svc().RecordFrecent(emoji) }
 
-type presenceRoute struct{ r *engineRouter }
+type presenceRoute struct{ r engineView }
 
-func (p presenceRoute) svc() core.PresenceService { return p.r.activeServices().Presence }
+func (p presenceRoute) svc() core.PresenceService { return p.r.homeServices().Presence }
 
 func (p presenceRoute) SetStatus(action core.PresenceAction, snoozeMinutes int) {
 	p.svc().SetStatus(action, snoozeMinutes)
@@ -398,42 +453,42 @@ func (p presenceRoute) RecentStatuses(teamID string) ([]core.RecentStatus, error
 }
 func (p presenceRoute) SendTyping(channelID string) { p.svc().SendTyping(channelID) }
 
-type searchRoute struct{ r *engineRouter }
+type searchRoute struct{ r engineView }
 
 func (s searchRoute) SearchChannel(channelID ids.ChannelID, query string) core.Msg {
-	return s.r.activeServices().Search.SearchChannel(channelID, query)
+	return s.r.homeServices().Search.SearchChannel(channelID, query)
 }
 func (s searchRoute) SearchWorkspace(query string) core.Msg {
-	return s.r.activeServices().Search.SearchWorkspace(query)
+	return s.r.homeServices().Search.SearchWorkspace(query)
 }
 
-type fileRoute struct{ r *engineRouter }
+type fileRoute struct{ r engineView }
 
 func (f fileRoute) Upload(channelID, threadTS, caption string, attachments []core.PendingAttachment) core.Cmd {
-	return f.r.activeServices().File.Upload(channelID, threadTS, caption, attachments)
+	return f.r.homeServices().File.Upload(channelID, threadTS, caption, attachments)
 }
 func (f fileRoute) Download(ctx context.Context, url, name string) (string, error) {
-	return f.r.activeServices().File.Download(ctx, url, name)
+	return f.r.homeServices().File.Download(ctx, url, name)
 }
 
-type interactionRoute struct{ r *engineRouter }
+type interactionRoute struct{ r engineView }
 
 func (i interactionRoute) PressAttachmentAction(channelID ids.ChannelID, messageTS ids.MessageTS,
 	attachmentID int, callbackID, serviceID string, action blocks.LegacyAction, ephemeral bool) error {
-	return i.r.activeServices().Interaction.PressAttachmentAction(channelID, messageTS, attachmentID, callbackID, serviceID, action, ephemeral)
+	return i.r.homeServices().Interaction.PressAttachmentAction(channelID, messageTS, attachmentID, callbackID, serviceID, action, ephemeral)
 }
 func (i interactionRoute) PressBlockAction(teamID string, channelID ids.ChannelID, messageTS ids.MessageTS, serviceID, blockID string, action blocks.ActionElement) error {
 	return i.r.forTeam(teamID).Interaction.PressBlockAction(teamID, channelID, messageTS, serviceID, blockID, action)
 }
 
-type commandRoute struct{ r *engineRouter }
+type commandRoute struct{ r engineView }
 
 func (c commandRoute) Run(teamID string, channelID ids.ChannelID, threadTS ids.ThreadTS, command, args string) error {
 	return c.r.forTeam(teamID).Command.Run(teamID, channelID, threadTS, command, args)
 }
-func (c commandRoute) List() []core.SlashCommand { return c.r.activeServices().Command.List() }
+func (c commandRoute) List() []core.SlashCommand { return c.r.homeServices().Command.List() }
 
-type draftRoute struct{ r *engineRouter }
+type draftRoute struct{ r engineView }
 
 func (d draftRoute) Load(teamID string) ([]core.Draft, error) {
 	return d.r.forTeam(teamID).Draft.Load(teamID)
@@ -454,7 +509,7 @@ func (d draftRoute) CleanScheduledDraft(key core.DraftKey, cleanup core.DraftCle
 	return d.r.forTeam(key.TeamID).Draft.CleanScheduledDraft(key, cleanup)
 }
 
-type profileRoute struct{ r *engineRouter }
+type profileRoute struct{ r engineView }
 
 func (p profileRoute) Profile(ctx context.Context, teamID, userID string) (core.UserProfile, error) {
 	return p.r.forTeam(teamID).Profile.Profile(ctx, teamID, userID)
@@ -463,7 +518,7 @@ func (p profileRoute) Cached(teamID, userID string) (core.UserProfile, bool) {
 	return p.r.forTeam(teamID).Profile.Cached(teamID, userID)
 }
 
-type appHomeRoute struct{ r *engineRouter }
+type appHomeRoute struct{ r engineView }
 
 func (a appHomeRoute) Fetch(teamID string, channelID ids.ChannelID) core.Msg {
 	return a.r.forTeam(teamID).AppHome.Fetch(teamID, channelID)
@@ -472,7 +527,7 @@ func (a appHomeRoute) Press(teamID string, channelID ids.ChannelID, viewID, serv
 	return a.r.forTeam(teamID).AppHome.Press(teamID, channelID, viewID, serviceID, action)
 }
 
-type appViewRoute struct{ r *engineRouter }
+type appViewRoute struct{ r engineView }
 
 func (a appViewRoute) Fetch(teamID, viewID string) core.Msg {
 	return a.r.forTeam(teamID).AppView.Fetch(teamID, viewID)

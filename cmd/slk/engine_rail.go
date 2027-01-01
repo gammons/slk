@@ -24,21 +24,31 @@ func newRailMerger(engines int) *railMerger {
 	return &railMerger{parts: make([][]workspace.WorkspaceItem, engines)}
 }
 
-// set records engine i's entries and returns the merged rail, a new
-// slice the caller may hand to the UI.
-func (m *railMerger) set(i int, items []workspace.WorkspaceItem) []workspace.WorkspaceItem {
+// set records engine i's entries without sending anything, for the rail
+// the App starts with.
+func (m *railMerger) set(i int, items []workspace.WorkspaceItem) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.mergeLocked(i, items)
+}
+
+// mergeLocked records engine i's entries and returns the merged rail, a
+// new slice the caller may hand to the UI.
+func (m *railMerger) mergeLocked(i int, items []workspace.WorkspaceItem) []workspace.WorkspaceItem {
 	m.parts[i] = slices.Clone(items)
 	return slices.Concat(m.parts...)
 }
 
 // sender wraps send for engine i: its rail changes become the merged
-// rail; every other message passes through.
+// rail; every other message passes through. The merged rail is sent
+// under the lock: each one replaces the last, so an older merge arriving
+// second would drop another engine's new entries.
 func (m *railMerger) sender(i int, send func(tea.Msg)) func(tea.Msg) {
 	return func(msg tea.Msg) {
 		if wc, ok := msg.(ui.WorkspacesChangedMsg); ok {
-			msg = ui.WorkspacesChangedMsg{Items: m.set(i, wc.Items)}
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			msg = ui.WorkspacesChangedMsg{Items: m.mergeLocked(i, wc.Items)}
 		}
 		send(msg)
 	}

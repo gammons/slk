@@ -688,8 +688,11 @@ type App struct {
 	newMessagePrefill msgPrefill
 
 	// Workspace switching
-	workspaceSvc   core.WorkspaceService
-	workspaceItems []workspace.WorkspaceItem // cached for lookup
+	workspaceSvc core.WorkspaceService
+	// workspaceActivated runs when a workspace comes on screen; see
+	// SetWorkspaceActivated.
+	workspaceActivated func(teamID string)
+	workspaceItems     []workspace.WorkspaceItem // cached for lookup
 	// lastChannelByTeam remembers the active channel ID per workspace so
 	// that switching back to a workspace returns to the same channel the
 	// user was last viewing there. Saved at the start of every workspace
@@ -1883,14 +1886,15 @@ func (a *App) toggleReactionOnMessageItem(channelIDStr string, msg messages.Mess
 	channelID := ids.ChannelID(channelIDStr)
 	ts := ids.MessageTS(msg.TS)
 	sent := ReactionSentMsg{ChannelID: channelIDStr, MessageTS: msg.TS, Emoji: emojiName, UserID: a.currentUserID, Remove: remove}
+	reactions := a.reactions
 	if remove {
 		return func() tea.Msg {
-			sent.Err = a.reactions.Remove(channelID, ts, emojiName)
+			sent.Err = reactions.Remove(channelID, ts, emojiName)
 			return sent
 		}
 	}
 	return func() tea.Msg {
-		sent.Err = a.reactions.Add(channelID, ts, emojiName)
+		sent.Err = reactions.Add(channelID, ts, emojiName)
 		return sent
 	}
 }
@@ -4129,11 +4133,12 @@ func (a *App) openURLCmd(url string) tea.Cmd {
 // downloadFileCmd downloads att to the temp download dir and opens it
 // in the OS default app. Runs async; the user gets a toast either way.
 func (a *App) downloadFileCmd(att messages.Attachment) tea.Cmd {
+	files := a.files
 	return func() tea.Msg {
-		if a.files == nil {
+		if files == nil {
 			return downloadFileResultMsg{Name: att.Name, Text: "File downloads unavailable", Failed: true}
 		}
-		path, err := a.files.Download(context.Background(), att.DownloadURL, att.Name)
+		path, err := files.Download(context.Background(), att.DownloadURL, att.Name)
 		if err != nil {
 			log.Printf("file download failed: %v", err)
 			return downloadFileResultMsg{Name: att.Name, Text: "Download failed: " + att.Name, Failed: true}
@@ -4454,6 +4459,23 @@ func (a *App) ActiveChannelID() string {
 // SetWorkspaceService wires workspace switching.
 func (a *App) SetWorkspaceService(s core.WorkspaceService) {
 	a.workspaceSvc = s
+}
+
+// SetWorkspaceActivated sets a function to call on the Update goroutine
+// whenever a workspace comes on screen, before anything is fetched for
+// it. cmd/slk uses it to install the services of the account owning the
+// workspace.
+//
+// Services can therefore change between two Updates: a tea.Cmd must use
+// the service its reducer read, not read the App's field when it runs.
+func (a *App) SetWorkspaceActivated(fn func(teamID string)) { a.workspaceActivated = fn }
+
+// setActiveTeam records the workspace on screen.
+func (a *App) setActiveTeam(teamID string) {
+	a.activeTeamID = teamID
+	if a.workspaceActivated != nil {
+		a.workspaceActivated(teamID)
+	}
 }
 
 // switchWorkspace returns the command that switches to teamID. Every
