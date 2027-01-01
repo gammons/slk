@@ -821,7 +821,7 @@ func (m Model) renderBox(termWidth int) string {
 			if image != "" {
 				nameBudget = max(contentWidth-2-1-m.emojiCtx.ImageCells(), 0)
 			}
-			name = dim.Render(ansi.Truncate(m.displayName(item), max(nameBudget, 0)))
+			name = dim.Render(m.truncatedDisplayName(item, max(nameBudget, 0)))
 		}
 
 		line := prefix + " " + name
