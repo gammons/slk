@@ -1,0 +1,20 @@
+{
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "description": "Repo orientation: architecture, invariants, and the Shared code table of systems to reuse instead of reimplementing."
+    },
+    {
+      "path": "docs/superpowers/plans/2026-09-06-architecture-refactor.md",
+      "description": "Active architecture refactor: measured baseline, known problems, and phase sequence. Current structural documentation."
+    },
+    {
+      "path": "docs/superpowers/plans/2026-05-23-app-go-solid-refactor.md",
+      "description": "Completed app.go decomposition. Establishes the reducer, mode-handler, and service-port patterns still in use."
+    },
+    {
+      "path": "docs/superpowers/specs/2026-10-12-phase4-modal-chrome-design.md",
+      "description": "Modal chrome design: dialogs share internal/bubbles/chrome. Use this when a PR adds or changes a dialog."
+    }
+  ]
+}
