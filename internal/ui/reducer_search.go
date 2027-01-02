@@ -53,7 +53,7 @@ var reduceSearch reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			return nil, true
 		}
 		a.searchResults.SetHighlightTerms(workspaceHighlightTerms(m.Query))
-		a.searchResults.SetResults(m.Items, m.Total)
+		a.searchResults.SetResultsCapped(m.Items, m.Total, m.Truncated)
 		return nil, true
 	}
 	return nil, false

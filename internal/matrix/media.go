@@ -25,6 +25,7 @@ import (
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/text"
 	"github.com/gammons/slk/internal/ui"
+	"github.com/gammons/slk/internal/ui/searchresults"
 )
 
 // searchChannel runs a local full-text search over the room's (decrypted)
@@ -57,6 +58,169 @@ func (b *Backend) searchChannel(channelID ids.ChannelID, query string) core.Msg 
 		}
 	}
 	return msg
+}
+
+func searchPreviewText(evt *database.Event) string {
+	content := parseMessage(evt)
+	if content == nil {
+		return ""
+	}
+	if content.NewContent != nil {
+		content = content.NewContent
+	}
+	content.RemoveReplyFallback()
+	if content.MsgType == event.MsgEmote {
+		return content.Body
+	}
+	if content.FileName != "" && content.Body == content.FileName {
+		return content.FileName
+	}
+	return content.Body
+}
+
+type matrixWorkspaceSearchQuery struct {
+	terms      []string
+	roomFilter string
+}
+
+func parseMatrixWorkspaceSearch(query string) (matrixWorkspaceSearchQuery, error) {
+	var out matrixWorkspaceSearchQuery
+	for _, t := range strings.Fields(query) {
+		lower := strings.ToLower(t)
+		if strings.HasPrefix(lower, "in:") {
+			out.roomFilter = strings.TrimPrefix(t[3:], "#")
+			continue
+		}
+		switch {
+		case strings.HasPrefix(lower, "from:"), strings.HasPrefix(lower, "to:"), strings.HasPrefix(lower, "with:"),
+			strings.HasPrefix(lower, "before:"), strings.HasPrefix(lower, "after:"), strings.HasPrefix(lower, "on:"),
+			strings.HasPrefix(lower, "during:"), strings.HasPrefix(lower, "has:"), strings.HasPrefix(lower, "is:"):
+			return out, fmt.Errorf("unsupported search filter %q", t)
+		default:
+			out.terms = append(out.terms, t)
+		}
+	}
+	if len(out.terms) == 0 {
+		return out, fmt.Errorf("search query is empty")
+	}
+	return out, nil
+}
+
+func matrixSearchTermQuery(terms []string) string {
+	quoted := make([]string, 0, len(terms))
+	for _, t := range terms {
+		quoted = append(quoted, `"`+strings.ReplaceAll(t, `"`, `""`)+`"*`)
+	}
+	return strings.Join(quoted, " ")
+}
+
+func (b *Backend) searchWorkspace(query string) core.Msg {
+	ctx := b.ctx()
+	msg := ui.WorkspaceSearchResultsMsg{Query: query}
+
+	parsed, err := parseMatrixWorkspaceSearch(query)
+	if err != nil {
+		msg.Err = err
+		return msg
+	}
+
+	ws := b.activeWorkspace()
+	roomIDs := b.workspaceRoomIDs(ws)
+	if len(roomIDs) == 0 {
+		return msg
+	}
+	if parsed.roomFilter != "" {
+		want := text.Fold(strings.TrimSpace(parsed.roomFilter))
+		filtered := roomIDs[:0]
+		for _, roomID := range roomIDs {
+			r := b.room(roomID)
+			if r == nil {
+				continue
+			}
+			name := roomName(r)
+			if text.Fold(name) == want || text.Fold(string(roomID)) == want || strings.EqualFold(string(roomID), parsed.roomFilter) {
+				filtered = append(filtered, roomID)
+			}
+		}
+		roomIDs = filtered
+		if len(roomIDs) == 0 {
+			msg.Err = fmt.Errorf("no room matches %q in this workspace", parsed.roomFilter)
+			return msg
+		}
+	}
+
+	const limit = 50
+	resp, err := b.cli.SearchLocal(ctx, &jsoncmd.SearchParams{
+		SearchTerm: matrixSearchTermQuery(parsed.terms),
+		RoomIDs:    roomIDs,
+		Limit:      limit + 1,
+		SortByTime: true,
+	})
+	if err != nil {
+		msg.Err = err
+		return msg
+	}
+	for _, evt := range resp.Events {
+		if !isTimelineMessage(evt) {
+			continue
+		}
+		if len(msg.Items) >= limit {
+			msg.Truncated = true
+			break
+		}
+		roomID := evt.RoomID
+		name := string(roomID)
+		isDM := false
+		if room := b.room(roomID); room != nil {
+			if room.Name != nil {
+				name = *room.Name
+			}
+			if room.DMUserID != nil {
+				isDM = true
+				if name == "" || name == string(roomID) {
+					name = b.displayName(*room.DMUserID)
+				}
+			}
+			if name == "" {
+				name = string(roomID)
+			}
+		}
+		clock, date := formatTime(evt.Timestamp.Time, b.TimestampFormat)
+		item := searchresults.Item{
+			ChannelID:   string(roomID),
+			ChannelName: name,
+			UserName:    b.displayName(evt.Sender),
+			TS:          b.idx.put(evt),
+			Text:        searchPreviewText(evt),
+			Timestamp:   clock + " " + date,
+			IsDM:        isDM,
+		}
+		if root := threadRoot(evt); root != "" {
+			if rootTS, ok := b.tsForEvent(ctx, roomID, root); ok {
+				item.ThreadTS = rootTS
+			}
+		}
+		msg.Items = append(msg.Items, item)
+	}
+	if !msg.Truncated {
+		msg.Total = len(msg.Items)
+	}
+	return msg
+}
+
+func (b *Backend) workspaceRoomIDs(ws string) []id.RoomID {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var ids []id.RoomID
+	for roomID, r := range b.rooms {
+		if _, ok := b.channelItemLocked(r); !ok {
+			continue
+		}
+		if b.inWorkspaceLocked(roomID, ws) {
+			ids = append(ids, roomID)
+		}
+	}
+	return ids
 }
 
 // upload sends each attachment as its own file message, encrypting it
