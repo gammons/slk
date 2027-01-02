@@ -71,6 +71,7 @@ import (
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/sidebar"
+	"github.com/gammons/slk/internal/username"
 )
 
 var reduceWorkspace reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
@@ -184,7 +185,7 @@ var reduceWorkspace reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
 			a.userNames = map[string]string{}
 		}
 		nameSame := false
-		if cur, ok := a.userNames[m.UserID]; ok && cur == m.DisplayName {
+		if cur, ok := username.Lookup(a.userNames, m.UserID); ok && cur == m.DisplayName {
 			nameSame = true
 		}
 		handleSame := m.Username == "" || a.userHandles[m.UserID] == m.Username

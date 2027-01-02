@@ -15,6 +15,7 @@ import (
 
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/searchresults"
+	"github.com/gammons/slk/internal/username"
 )
 
 func handleWorkspaceSearchMode(a *App, msg tea.KeyMsg) tea.Cmd {
@@ -85,7 +86,7 @@ func (a *App) searchCompletions() ([]string, []searchresults.Person) {
 	var people []searchresults.Person
 	for id, handle := range a.userHandles {
 		if handle != "" && !hidden[id] {
-			people = append(people, searchresults.Person{Handle: handle, Name: a.userNames[id]})
+			people = append(people, searchresults.Person{Handle: handle, Name: username.Known(a.userNames, id)})
 		}
 	}
 	return channels, people

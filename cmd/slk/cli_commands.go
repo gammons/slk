@@ -33,6 +33,7 @@ import (
 	"github.com/gammons/slk/internal/slack/edge"
 	"github.com/gammons/slk/internal/slackdesktop"
 	"github.com/gammons/slk/internal/slackhttp"
+	"github.com/gammons/slk/internal/username"
 	"github.com/slack-go/slack"
 )
 
@@ -1663,7 +1664,7 @@ func cmdSearchPeople(ctx context.Context, env cliEnv, args []string) error {
 		out = append(out, cliPerson{
 			ID:          u.ID,
 			Username:    u.Name,
-			DisplayName: edgeUserName(u),
+			DisplayName: username.FromProfile(u.Profile.DisplayName, u.Profile.RealName, u.Name),
 			IsExternal:  u.TeamID != "" && u.TeamID != teamID,
 		})
 	}

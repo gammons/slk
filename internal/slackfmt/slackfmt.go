@@ -15,6 +15,7 @@ import (
 	"github.com/gammons/slk/internal/linkscheme"
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/usergroups"
+	"github.com/gammons/slk/internal/username"
 )
 
 var (
@@ -106,10 +107,7 @@ func StripMarkupWithUserGroups(text string, userNames, userGroups map[string]str
 	text = broadcastRe.ReplaceAllString(text, "@$1")
 	text = userMentionRe.ReplaceAllStringFunc(text, func(match string) string {
 		userID := userMentionRe.FindStringSubmatch(match)[1]
-		if name, ok := userNames[userID]; ok {
-			return "@" + name
-		}
-		return "@" + userID
+		return "@" + username.DisplayName(userNames, userID)
 	})
 	text = strings.ReplaceAll(text, "*", "")
 	text = strings.ReplaceAll(text, "_", "")

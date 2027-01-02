@@ -232,6 +232,14 @@ func TestUserMentionResolvesAndKeepsAt(t *testing.T) {
 	}
 }
 
+func TestUserMentionEmptyNameFallsBackToID(t *testing.T) {
+	in := "hi <@U99>"
+	out := ansi.Strip(RenderSlackMarkdown(in, map[string]string{"U99": ""}, nil))
+	if !strings.Contains(out, "@U99") {
+		t.Errorf("empty stored name should fall back to the ID, got %q", out)
+	}
+}
+
 // TestBareChannelMentionResolvesViaMap confirms the inbound rendering
 // path for the <#CHANNELID> form (no embedded |name) -- this is what
 // other Slack clients (and our own older send path) emit, and it

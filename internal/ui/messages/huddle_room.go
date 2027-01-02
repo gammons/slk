@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gammons/slk/internal/core"
+	"github.com/gammons/slk/internal/username"
 )
 
 // HuddleStarter returns the user ID that started the huddle a huddle_thread
@@ -29,7 +30,7 @@ func huddleStarterName(msg MessageItem, names map[string]string) (id, name strin
 	if id == "" {
 		return "", ""
 	}
-	return id, names[id]
+	return id, username.Known(names, id)
 }
 
 // FormatHuddleDuration words how long a huddle lasted: "under a minute",
@@ -62,7 +63,7 @@ func huddleFacts(msg MessageItem, starterID string, names map[string]string) str
 			continue
 		}
 		seen[id] = true
-		if n := names[id]; n != "" {
+		if n := username.Known(names, id); n != "" {
 			with = append(with, n)
 		}
 	}

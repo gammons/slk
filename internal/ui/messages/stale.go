@@ -9,6 +9,7 @@ import (
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/messages/blockkit"
 	"github.com/gammons/slk/internal/ui/peerstatus"
+	"github.com/gammons/slk/internal/username"
 )
 
 // partialNameLimit is how many changed ids are still cheaper to
@@ -97,7 +98,7 @@ func authorDisplayName(msg MessageItem, names map[string]string) string {
 	if msg.UserName != "" && msg.UserName != msg.UserID {
 		return msg.UserName
 	}
-	if name, ok := names[msg.UserID]; ok && name != "" {
+	if name, ok := username.Lookup(names, msg.UserID); ok {
 		return name
 	}
 	return msg.UserName

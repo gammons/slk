@@ -17,6 +17,7 @@ import (
 	"github.com/gammons/slk/internal/export"
 	slackclient "github.com/gammons/slk/internal/slack"
 	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/username"
 	"github.com/slack-go/slack"
 )
 
@@ -300,19 +301,14 @@ func fetchUserName(ctx context.Context, profiles exportProfileSource, id string)
 // profileDisplayName picks the name slk shows for a user: display
 // name, then real name, then handle.
 func profileDisplayName(u *slackclient.UserProfile) string {
-	for _, name := range []string{u.Profile.DisplayName, u.RealName, u.Name} {
-		if name != "" {
-			return name
-		}
-	}
-	return ""
+	return username.FromProfile(u.Profile.DisplayName, u.RealName, u.Name)
 }
 
 // applyAuthorName replaces a raw-ID author name with its resolved
 // name when names has one.
 func applyAuthorName(msg messages.MessageItem, names *userNameStore) messages.MessageItem {
 	if msg.UserName == msg.UserID {
-		if name, _ := names.Get(msg.UserID); name != "" {
+		if name, ok := names.Get(msg.UserID); ok && name != "" {
 			msg.UserName = name
 		}
 	}

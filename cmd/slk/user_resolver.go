@@ -16,6 +16,7 @@ import (
 	slackclient "github.com/gammons/slk/internal/slack"
 	"github.com/gammons/slk/internal/slack/edge"
 	"github.com/gammons/slk/internal/ui"
+	"github.com/gammons/slk/internal/username"
 	"github.com/slack-go/slack"
 	"golang.org/x/sync/singleflight"
 )
@@ -320,13 +321,7 @@ func (r *userResolver) resolveOneContext(ctx context.Context, userID string) err
 			r.teamID, userID, err)
 		return err
 	}
-	name := u.Profile.DisplayName
-	if name == "" {
-		name = u.RealName
-	}
-	if name == "" {
-		name = u.Name
-	}
+	name := username.FromProfile(u.Profile.DisplayName, u.RealName, u.Name)
 	isBot := u.IsBot || u.IsAppUser
 	// r.teamID is the workspace's home TeamID; u.TeamID is the
 	// user's home TeamID. If they differ (and u.TeamID is set),
@@ -514,13 +509,7 @@ func (r *userResolver) flush() {
 	}
 	returned := make(map[string]struct{}, len(users))
 	for _, u := range users {
-		name := u.Profile.DisplayName
-		if name == "" {
-			name = u.Profile.RealName
-		}
-		if name == "" {
-			name = u.Name
-		}
+		name := username.FromProfile(u.Profile.DisplayName, u.Profile.RealName, u.Name)
 		if name == "" {
 			// Unobserved, but an empty record would otherwise cache
 			// an empty name and blank a rendered one.
@@ -590,18 +579,6 @@ func (r *userResolver) ResolveNowContext(ctx context.Context, ids []string) []ed
 	return users
 }
 
-// edgeUserName is the name slk shows for an edge user: display name,
-// else real name, else handle.
-func edgeUserName(u edge.User) string {
-	if u.Profile.DisplayName != "" {
-		return u.Profile.DisplayName
-	}
-	if u.Profile.RealName != "" {
-		return u.Profile.RealName
-	}
-	return u.Name
-}
-
 // applyEdgeUser records one user the edge batch returned: cache row
 // (created — these are misses), avatar preload, and the same resolved,
 // status and external messages the per-user path emits.
@@ -628,7 +605,7 @@ func (r *userResolver) recordEdgeUser(u edge.User, preloadAvatar bool) {
 // it has to be right here too, not only on the returned rows.
 func (r *userResolver) recordEdgeUserAs(u edge.User, preloadAvatar, isExternal bool) {
 	defer r.inflight.Delete(u.ID)
-	name := edgeUserName(u)
+	name := username.FromProfile(u.Profile.DisplayName, u.Profile.RealName, u.Name)
 	if preloadAvatar || r.avatars.URL(u.ID) != "" {
 		var oldURL string
 		if prev, err := r.db.GetUser(u.ID); err == nil {

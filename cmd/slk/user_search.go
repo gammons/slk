@@ -6,6 +6,7 @@ import (
 	"github.com/gammons/slk/internal/core"
 	"github.com/gammons/slk/internal/debuglog"
 	"github.com/gammons/slk/internal/slack/edge"
+	"github.com/gammons/slk/internal/username"
 )
 
 // userSearcher is edgeapi's users/search, the endpoint the official
@@ -73,7 +74,7 @@ func searchUsersRemote(ctx context.Context, s userSearcher, isInternalTeam func(
 		}
 		matches = append(matches, core.UserMatch{
 			ID:          u.ID,
-			DisplayName: edgeUserName(u),
+			DisplayName: username.FromProfile(u.Profile.DisplayName, u.Profile.RealName, u.Name),
 			Username:    u.Name,
 			IsExternal:  u.TeamID != "" && !isInternalTeam(u.TeamID),
 		})

@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/gammons/slk/internal/username"
 )
 
 // DeepLinkTokenRe matches a slack:// deep link in mrkdwn wire text,
@@ -73,8 +75,5 @@ func MapLookup(m map[string]string) func(id string) (string, bool) {
 	if m == nil {
 		return nil
 	}
-	return func(id string) (string, bool) {
-		name, ok := m[id]
-		return name, ok
-	}
+	return username.Resolver(m)
 }
