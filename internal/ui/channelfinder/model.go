@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
+	"github.com/gammons/slk/internal/bubbles/ansi"
 	"github.com/gammons/slk/internal/bubbles/chrome"
 	"github.com/gammons/slk/internal/core"
 	imgpkg "github.com/gammons/slk/internal/image"
@@ -17,7 +18,6 @@ import (
 	"github.com/gammons/slk/internal/ui/overlay"
 	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/styles"
-	"github.com/muesli/reflow/truncate"
 )
 
 // deactivatedTag follows the name of a DM with a deactivated user.
@@ -77,6 +77,9 @@ type Model struct {
 	// unread is the set of channel IDs the sidebar shows as unread;
 	// they lead the empty-query list. Owned by the App (SetUnread).
 	unread map[string]bool
+
+	// workspaceName prefixes displayed channel names ("workspace - channel").
+	workspaceName string
 }
 
 // SetUnread sets the channel IDs listed before other joined
@@ -120,6 +123,11 @@ func (m *Model) SetUnsendableUsers(users map[string]bool) {
 	if m.visible {
 		m.filter()
 	}
+}
+
+// SetWorkspaceName sets the workspace name shown before each channel.
+func (m *Model) SetWorkspaceName(name string) {
+	m.workspaceName = name
 }
 
 var _ interface {
@@ -475,6 +483,37 @@ func (m *Model) HandleKey(keyStr string) *ChannelResult {
 //  3. Subsequence matches (e.g. "csp" matches "cs-product-triage" because
 //     c, s, p appear in order). Tighter matches with more word-boundary
 //     hits score higher.
+func (m *Model) displayName(item core.ChannelFinderItem) string {
+	if m.workspaceName == "" || item.Synthetic {
+		return item.Name
+	}
+	return m.workspaceName + " - " + item.Name
+}
+
+func (m *Model) truncatedDisplayName(item core.ChannelFinderItem, budget int) string {
+	if budget < 1 {
+		return ""
+	}
+	full := m.displayName(item)
+	if ansi.Cells(full) <= budget {
+		return full
+	}
+	if m.workspaceName == "" || item.Synthetic {
+		return ansi.Truncate(full, budget)
+	}
+	suffix := " - " + item.Name
+	if ansi.Cells(suffix) >= budget {
+		// Keep as much of the channel name visible as possible.
+		return ansi.Truncate(item.Name, budget)
+	}
+	wsBudget := budget - ansi.Cells(suffix)
+	ws := ansi.Truncate(m.workspaceName, wsBudget)
+	if ws == "" {
+		return ansi.Truncate(item.Name, budget)
+	}
+	return ws + suffix
+}
+
 func (m *Model) filter() {
 	// Live updates can remove the selected forwarding destination.
 	defer func() {
@@ -730,10 +769,10 @@ func (m Model) renderBox(termWidth int) string {
 			// the name's budget so a long name truncates first.
 			dim := lipgloss.NewStyle().Background(bg).Foreground(nonJoinedColor)
 			prefix = dim.Render("○")
-			label := item.Name
+			label := m.displayName(item)
 			nameBudget := max(contentWidth-lipgloss.Width(prefix)-1-len(deactivatedTag)-1, 1)
 			if lipgloss.Width(label) > nameBudget {
-				label = truncate.StringWithTail(label, uint(nameBudget), "…")
+				label = m.truncatedDisplayName(item, nameBudget)
 			}
 			name = dim.Render(label) + dim.Render(" ") + dim.Italic(true).Render(deactivatedTag)
 		case item.Joined:
@@ -749,7 +788,7 @@ func (m Model) renderBox(termWidth int) string {
 			// cell footprint and appended after every truncation below,
 			// so truncation never cuts it. Its upload fires here: the
 			// finder renders every frame and caches nothing.
-			label := item.Name
+			label := m.displayName(item)
 			glyph := st.Glyph(time.Now())
 			glyphCells := 0
 			if glyph != "" {
@@ -767,7 +806,7 @@ func (m Model) renderBox(termWidth int) string {
 				nameBudget = 1
 			}
 			if lipgloss.Width(label) > nameBudget {
-				label = truncate.StringWithTail(label, uint(nameBudget), "…")
+				label = m.truncatedDisplayName(item, nameBudget)
 			}
 			if glyph != "" && image == "" {
 				label += " " + glyph
@@ -778,20 +817,14 @@ func (m Model) renderBox(termWidth int) string {
 			// Non-joined: dim grey for everything, including the prefix.
 			dim := lipgloss.NewStyle().Background(bg).Foreground(nonJoinedColor)
 			prefix = dim.Render("#")
-			name = dim.Render(item.Name)
+			nameBudget := contentWidth - 2
+			if image != "" {
+				nameBudget = max(contentWidth-2-1-m.emojiCtx.ImageCells(), 0)
+			}
+			name = dim.Render(m.truncatedDisplayName(item, max(nameBudget, 0)))
 		}
 
 		line := prefix + " " + name
-		// Backstop for the non-joined branch; the joined branch above
-		// already budgets to fit. An image is appended after it, in
-		// the room left for it.
-		lineWidth := contentWidth
-		if image != "" {
-			lineWidth = max(contentWidth-1-m.emojiCtx.ImageCells(), 0)
-		}
-		if lipgloss.Width(line) > lineWidth {
-			line = truncate.StringWithTail(line, uint(lineWidth), "…")
-		}
 		if image != "" {
 			line += imageStyle.Render(" " + image)
 		}

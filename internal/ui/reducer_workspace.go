@@ -315,6 +315,11 @@ func reduceWorkspaceReady(a *App, m WorkspaceReadyMsg) tea.Cmd {
 		// Before the lists below, so they are filtered on first build.
 		a.SetDeactivatedUsers(m.DeactivatedUsers, m.DeactivatedSeq)
 		a.setChannels(m.Channels, m.ChannelNames)
+		wsName := m.TeamName
+		if n := a.workspaceRail.NameByID(m.TeamID); n != "" {
+			wsName = n
+		}
+		a.channelFinder.SetWorkspaceName(wsName)
 		a.channelFinder.SetItems(m.FinderItems)
 		// SetExternalUsers re-pushes user-names; calling
 		// SetUserNames last is the canonical state.
@@ -514,6 +519,11 @@ func reduceWorkspaceSwitched(a *App, m WorkspaceSwitchedMsg) tea.Cmd {
 	// Before the lists below, so they are filtered on first build.
 	a.SetDeactivatedUsers(m.DeactivatedUsers, m.DeactivatedSeq)
 	a.setChannels(m.Channels, m.ChannelNames)
+	wsName := m.TeamName
+	if n := a.workspaceRail.NameByID(m.TeamID); n != "" {
+		wsName = n
+	}
+	a.channelFinder.SetWorkspaceName(wsName)
 	a.channelFinder.SetItems(m.FinderItems)
 	// SetExternalUsers re-pushes user-names; calling SetUserNames
 	// last is the canonical state.
