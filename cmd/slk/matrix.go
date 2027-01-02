@@ -92,6 +92,49 @@ func openMatrixBackend() (*matrix.Backend, error) {
 	return matrix.Open(filepath.Join(dataDir, matrixDBFiles[0]), key, logger)
 }
 
+// matrixImportKeys imports Megolm room keys from a Matrix key export file
+// (the format Element uses for "Export E2E room keys") into the local
+// Matrix crypto store (slk --matrix-import-keys).
+func matrixImportKeys(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("reading key export: %w", err)
+	}
+	p := newMatrixPrompter()
+	fmt.Println()
+	fmt.Println(p.st.subtitle.Render("Import Matrix room keys from an Element key export."))
+	fmt.Println(p.st.dim.Render("The keys are added to this device's local encrypted store."))
+	fmt.Println()
+	pass, err := p.secretExact("Key export passphrase")
+	if err != nil {
+		return err
+	}
+
+	b, err := openMatrixBackend()
+	if err != nil {
+		return err
+	}
+	defer b.Stop()
+	ctx := context.Background()
+	userID, err := b.Load(ctx)
+	if err != nil {
+		return err
+	}
+	if userID == "" {
+		err := fmt.Errorf("not logged in to Matrix (run: slk --matrix)")
+		p.errorLine(err.Error())
+		return err
+	}
+	imported, total, err := b.ImportKeys(ctx, pass, data)
+	if err != nil {
+		p.errorLine("Importing keys: " + err.Error())
+		return fmt.Errorf("importing keys: %w", err)
+	}
+	fmt.Println(p.st.success.Render(fmt.Sprintf("  Imported %d of %d room keys from %s.", imported, total, filepath.Base(path))))
+	fmt.Println(p.st.dim.Render("  Restart slk --matrix to use the imported keys."))
+	return nil
+}
+
 // matrixLogout ends the Matrix session on the server, then deletes the
 // local account and decrypted images (slk --matrix-logout).
 func matrixLogout() error {

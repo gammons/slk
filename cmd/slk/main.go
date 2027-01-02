@@ -167,6 +167,16 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "--matrix-import-keys":
+			if len(os.Args) < 3 {
+				fmt.Fprintln(os.Stderr, "Error: --matrix-import-keys requires a file path")
+				os.Exit(1)
+			}
+			if err := matrixImportKeys(os.Args[2]); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			return
 		case "--demo":
 			// Hidden: recording mode for the README GIFs. Deliberately
 			// not in printHelp. Runs before the config pre-load below,
@@ -251,6 +261,9 @@ Usage:
   slk workspace <cmd>     List workspaces or verify auth with whoami (--json)
   slk --matrix            Launch the TUI on a Matrix account instead of Slack
                           (logs in and verifies this device on first run)
+  slk --matrix-import-keys <file>
+                          Import a Matrix room-key export (Element "Export E2E
+                          room keys") into the local Matrix account
   slk --matrix-logout     Log the Matrix device out and delete its local data
   slk --version          Print version and exit
   slk --help             Show this help

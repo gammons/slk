@@ -60,6 +60,21 @@ func TestValidateMatrixUserIDTrimsWhitespace(t *testing.T) {
 	}
 }
 
+func TestMatrixPrompterSecretExactReadsStdinWithoutTrimming(t *testing.T) {
+	p := &matrixPrompter{
+		in:  bufio.NewReader(strings.NewReader("  spaced passphrase  \n")),
+		tty: func() bool { return false },
+	}
+	got, err := p.secretExact("Key export passphrase")
+	if err != nil {
+		t.Fatalf("secretExact: %v", err)
+	}
+	want := "  spaced passphrase  "
+	if got != want {
+		t.Fatalf("secretExact = %q, want %q", got, want)
+	}
+}
+
 func TestMatrixOnboardingHeader(t *testing.T) {
 	old := os.Stdout
 	r, w, err := os.Pipe()

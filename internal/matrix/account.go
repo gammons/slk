@@ -46,6 +46,16 @@ func (b *Backend) Verify(ctx context.Context, recoveryKey string) error {
 	return b.cli.Verify(ctx, strings.TrimSpace(recoveryKey))
 }
 
+// ImportKeys imports Megolm session keys from a Matrix key export file
+// (the format Element uses for "Export E2E room keys"). It returns the
+// number of keys imported and the total keys in the file.
+func (b *Backend) ImportKeys(ctx context.Context, passphrase string, data []byte) (int, int, error) {
+	if b.cli.Crypto == nil {
+		return 0, 0, fmt.Errorf("encryption is not available")
+	}
+	return b.cli.Crypto.ImportKeys(ctx, passphrase, data)
+}
+
 // Bootstrap sets up cross-signing, secret storage and key backup for an
 // account that has none, and returns the new recovery key. password
 // authorizes publishing the cross-signing keys.
