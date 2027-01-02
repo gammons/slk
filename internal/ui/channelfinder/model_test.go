@@ -118,6 +118,17 @@ func TestView_LongWorkspaceNameKeepsChannelName(t *testing.T) {
 	}
 }
 
+func TestView_LongWorkspaceNameKeepsNonJoinedChannelName(t *testing.T) {
+	m := New()
+	m.SetWorkspaceName("Acme Corporation Engineering Team")
+	m.SetItems([]core.ChannelFinderItem{{ID: "C1", Name: "general", Type: "channel", Joined: false}})
+	m.Open()
+	view := m.View(40)
+	if !strings.Contains(view, "general") {
+		t.Fatalf("expected non-joined channel name to remain visible, got:\n%s", view)
+	}
+}
+
 func TestView_NoWorkspacePrefixForSynthetic(t *testing.T) {
 	m := New()
 	m.SetWorkspaceName("acme")
