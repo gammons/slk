@@ -18,6 +18,7 @@ import (
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/styles"
 	"github.com/gammons/slk/internal/usergroups"
+	"github.com/gammons/slk/internal/username"
 )
 
 // cardContentLines is the height of a short thread card: header, one
@@ -693,16 +694,7 @@ func channelGlyph(channelType string) string {
 // resolveUser maps a Slack user ID to a display label: "me" for the current
 // user, the cached display name when known, and the raw ID otherwise.
 func (m *Model) resolveUser(uid string) string {
-	if uid == "" {
-		return ""
-	}
-	if uid == m.selfUserID {
-		return "me"
-	}
-	if name, ok := m.userNames[uid]; ok && name != "" {
-		return name
-	}
-	return uid
+	return username.Label(m.userNames, uid, m.selfUserID)
 }
 
 // formatRelTime parses a Slack-style "1700000000.000000" timestamp and

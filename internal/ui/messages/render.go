@@ -19,6 +19,7 @@ import (
 	"github.com/gammons/slk/internal/linkscheme"
 	"github.com/gammons/slk/internal/slackurl"
 	"github.com/gammons/slk/internal/ui/styles"
+	"github.com/gammons/slk/internal/username"
 )
 
 var (
@@ -1242,12 +1243,7 @@ func renderInlineFormattingWith(text string, opts RenderSlackMarkdownOpts, code 
 	// User mentions: <@U1234> -> @DisplayName (or @U1234 if not resolved)
 	text = userMentionRe.ReplaceAllStringFunc(text, func(match string) string {
 		userID := userMentionRe.FindStringSubmatch(match)[1]
-		name := userID
-		if userNames != nil {
-			if resolved, ok := userNames[userID]; ok {
-				name = resolved
-			}
-		}
+		name := username.DisplayName(userNames, userID)
 		if userID == opts.Self.UserID {
 			return selfMentionStyle().Render("@" + name)
 		}
@@ -1613,13 +1609,7 @@ func slackMrkdwnToCommonMarkInline(text string, userNames map[string]string, cha
 
 	text = userMentionRe.ReplaceAllStringFunc(text, func(match string) string {
 		userID := userMentionRe.FindStringSubmatch(match)[1]
-		name := userID
-		if userNames != nil {
-			if resolved, ok := userNames[userID]; ok {
-				name = resolved
-			}
-		}
-		return "@" + name
+		return "@" + username.DisplayName(userNames, userID)
 	})
 
 	text = usergroupMentionRe.ReplaceAllStringFunc(text, func(match string) string {

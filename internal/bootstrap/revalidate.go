@@ -8,6 +8,7 @@ import (
 
 	"github.com/gammons/slk/internal/cache"
 	"github.com/gammons/slk/internal/slack/edge"
+	"github.com/gammons/slk/internal/username"
 )
 
 // revalidate refreshes the cache against edgeapi instead of
@@ -430,21 +431,14 @@ func channelType(ch edge.Channel) string {
 	}
 }
 
-// userDisplayName picks the name to show, mirroring the fallback chain
-// resolveUser already uses (in cmd/slk): display name, then real
+// userDisplayName picks the name to show: display name, then real
 // name, then the handle.
 //
-// The fallback matters more here than there, because
-// UpdateUserFromEdge writes display_name unconditionally — a user with
-// no display_name set would otherwise blank whatever the cache had.
+// The fallback matters because UpdateUserFromEdge writes display_name
+// unconditionally — a user with no display_name set would otherwise
+// blank whatever the cache had.
 func userDisplayName(u edge.User) string {
-	if u.Profile.DisplayName != "" {
-		return u.Profile.DisplayName
-	}
-	if u.Profile.RealName != "" {
-		return u.Profile.RealName
-	}
-	return u.Name
+	return username.FromProfile(u.Profile.DisplayName, u.Profile.RealName, u.Name)
 }
 
 // isExternal reports whether a user's home team differs from this

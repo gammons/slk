@@ -41,6 +41,13 @@ func TestStripMarkup_ResolvesAndStrips(t *testing.T) {
 	}
 }
 
+func TestStripMarkup_EmptyNameFallsBackToID(t *testing.T) {
+	got := StripMarkup("<@U1> hi", map[string]string{"U1": ""})
+	if got != "@U1 hi" {
+		t.Errorf("StripMarkup empty name = %q, want %q", got, "@U1 hi")
+	}
+}
+
 // StripMarkup applies NO length cap (the card/notification clip
 // themselves) and must never slice a multibyte body mid-rune.
 func TestStripMarkup_NoTruncationAndUTF8Safe(t *testing.T) {

@@ -23,6 +23,7 @@ import (
 	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/styles"
 	"github.com/gammons/slk/internal/usergroups"
+	"github.com/gammons/slk/internal/username"
 	"github.com/rivo/uniseg"
 )
 
@@ -1680,10 +1681,7 @@ func (m *Model) SetReplyAvatarFunc(fn AvatarFunc) {
 
 // ResolveUserName returns the display name for a user ID, or empty string if unknown.
 func (m *Model) ResolveUserName(userID string) string {
-	if m.userNames == nil {
-		return ""
-	}
-	return m.userNames[userID]
+	return username.Known(m.userNames, userID)
 }
 
 // SetUserNames sets the user ID -> display name map used to resolve @mentions.

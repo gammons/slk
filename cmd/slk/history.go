@@ -15,6 +15,7 @@ import (
 	slackclient "github.com/gammons/slk/internal/slack"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/messages/blockkit"
+	"github.com/gammons/slk/internal/username"
 	"github.com/slack-go/slack"
 )
 
@@ -389,11 +390,7 @@ func enrichCachedRow(
 			stats.getUserTotal += time.Since(t0)
 		}
 		if err == nil {
-			if u.DisplayName != "" {
-				userName = u.DisplayName
-			} else if u.Name != "" {
-				userName = u.Name
-			}
+			userName = username.FromCache(u.DisplayName, u.Name)
 			if userName != "" {
 				userNames.Set(effUserID, userName)
 			}

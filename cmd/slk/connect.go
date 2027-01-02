@@ -20,6 +20,7 @@ import (
 	"github.com/gammons/slk/internal/slack/membership"
 	"github.com/gammons/slk/internal/ui"
 	"github.com/gammons/slk/internal/ui/statusbar"
+	"github.com/gammons/slk/internal/username"
 )
 
 func connectWorkspace(ctx context.Context, token slackclient.Token, db *cache.DB, cfg config.Config, avatarCache *avatar.Cache, p *tea.Program) (*WorkspaceContext, error) {
@@ -65,10 +66,7 @@ func connectWorkspace(ctx context.Context, token slackclient.Token, db *cache.DB
 	// into "app" vs "dm" without waiting for the network fetch.
 	cachedUsers, _ := db.ListUsers(client.TeamID())
 	for _, u := range cachedUsers {
-		name := u.DisplayName
-		if name == "" {
-			name = u.Name
-		}
+		name := username.FromCache(u.DisplayName, u.Name)
 		wctx.UserNames.Set(u.ID, name)
 		if u.Name != "" {
 			wctx.UserNamesByHandle[u.Name] = name

@@ -21,6 +21,7 @@ import (
 	"github.com/gammons/slk/internal/ui/peerstatus"
 	"github.com/gammons/slk/internal/ui/styles"
 	"github.com/gammons/slk/internal/usergroups"
+	"github.com/gammons/slk/internal/username"
 )
 
 var thickLeftBorder = lipgloss.Border{Left: "▌"}
@@ -347,7 +348,7 @@ func (m *Model) breadcrumbAuthor() string {
 	if p := m.huddleView(m.parent); p.UserName != "" {
 		return p.UserName
 	}
-	return m.userNames[m.parent.UserID]
+	return username.Known(m.userNames, m.parent.UserID)
 }
 
 // LastReadTS returns the current unread-boundary ts. Only tests call it

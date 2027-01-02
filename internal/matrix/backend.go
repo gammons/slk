@@ -621,9 +621,9 @@ func (b *Backend) DisplayName(userID string) string {
 
 func (b *Backend) displayName(userID id.UserID) string {
 	b.mu.Lock()
-	name, ok := b.names[userID]
+	name := b.names[userID]
 	b.mu.Unlock()
-	if ok && name != "" {
+	if name != "" {
 		return name
 	}
 	if local, _, err := userID.Parse(); err == nil && local != "" {

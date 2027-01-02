@@ -18,6 +18,7 @@ import (
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/sidebar"
+	"github.com/gammons/slk/internal/username"
 )
 
 // noSidebarInfoToast answers K on a row that is not a conversation
@@ -82,10 +83,7 @@ func (a *App) applyChannelInfo(m ChannelInfoLoadedMsg) {
 	if len(facts) > 0 {
 		lines = append(lines, strings.Join(facts, " · "))
 	}
-	user := func(id string) (string, bool) {
-		n, ok := a.userNames[id]
-		return n, ok && n != ""
-	}
+	user := username.Resolver(a.userNames)
 	channel := func(id string) (string, bool) {
 		name, _, ok := a.channels.Lookup(ids.ChannelID(id))
 		return name, ok

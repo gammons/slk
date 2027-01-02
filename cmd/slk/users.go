@@ -8,6 +8,7 @@ import (
 	slackclient "github.com/gammons/slk/internal/slack"
 	"github.com/gammons/slk/internal/slack/edge"
 	"github.com/gammons/slk/internal/ui"
+	"github.com/gammons/slk/internal/username"
 	"github.com/slack-go/slack"
 )
 
@@ -25,11 +26,7 @@ func lookupUserCached(userID string, userNames *userNameStore, db *cache.DB) (st
 	}
 	if db != nil {
 		if u, err := db.GetUser(userID); err == nil {
-			name := u.DisplayName
-			if name == "" {
-				name = u.Name
-			}
-			if name != "" {
+			if name := username.FromCache(u.DisplayName, u.Name); name != "" {
 				return name, true
 			}
 		}
@@ -98,13 +95,7 @@ func resolveUser(client *slackclient.Client, userID string, userNames *userNameS
 	}
 	// Unknown user — fetch profile
 	if u, err := client.GetUserProfile(userID); err == nil {
-		name := u.Profile.DisplayName
-		if name == "" {
-			name = u.RealName
-		}
-		if name == "" {
-			name = u.Name
-		}
+		name := username.FromProfile(u.Profile.DisplayName, u.RealName, u.Name)
 		isBot := u.IsBot || u.IsAppUser
 		isExternal := u.TeamID != "" && u.TeamID != client.TeamID()
 		userNames.Set(userID, name)
@@ -159,13 +150,7 @@ func resolveDMNames(wctx *WorkspaceContext, db *cache.DB, avatarCache *avatar.Ca
 	}
 	for _, dm := range wctx.UnresolvedDMs {
 		if u, ok := byEdge[dm.UserID]; ok {
-			name := u.Profile.DisplayName
-			if name == "" {
-				name = u.Profile.RealName
-			}
-			if name == "" {
-				name = u.Name
-			}
+			name := username.FromProfile(u.Profile.DisplayName, u.Profile.RealName, u.Name)
 			if name != "" {
 				// edge users/info carries no is_app_user: a Slack app's DM
 				// resolved here may bucket as "dm" rather than "app" until

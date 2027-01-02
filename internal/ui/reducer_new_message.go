@@ -40,6 +40,7 @@ import (
 	"github.com/gammons/slk/internal/debuglog"
 	"github.com/gammons/slk/internal/ui/newmessagepicker"
 	"github.com/gammons/slk/internal/ui/sidebar"
+	"github.com/gammons/slk/internal/username"
 )
 
 var reduceNewMessagePicker reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
@@ -206,11 +207,7 @@ func (a *App) deriveConversationName(channelType string, userIDs []string) strin
 	const previewLimit = 3
 	names := make([]string, 0, len(userIDs))
 	for _, id := range userIDs {
-		if name, ok := a.userNames[id]; ok && name != "" {
-			names = append(names, name)
-		} else {
-			names = append(names, id)
-		}
+		names = append(names, username.DisplayName(a.userNames, id))
 	}
 	if channelType == "dm" {
 		return names[0]

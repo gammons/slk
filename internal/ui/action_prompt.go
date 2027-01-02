@@ -17,6 +17,7 @@ import (
 	"github.com/gammons/slk/internal/bubbles/confirmprompt"
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/username"
 )
 
 // actionPromptRef identifies a message with buttons.
@@ -232,11 +233,7 @@ func (a *App) flatten(mrkdwn string) string {
 	if mrkdwn == "" {
 		return ""
 	}
-	user := func(id string) (string, bool) {
-		n, ok := a.userNames[id]
-		return n, ok && n != ""
-	}
-	return messages.FlattenMrkdwn(mrkdwn, user, nil)
+	return messages.FlattenMrkdwn(mrkdwn, username.Resolver(a.userNames), nil)
 }
 
 // firstLine is s's first line without the emphasis wrapping it whole: a
@@ -277,10 +274,7 @@ func (a *App) actionConfirmChoice(ref actionPromptRef, ba messages.ButtonAction,
 // actionBody is the message text, then each attachment's pretext and text,
 // flattened to plain text.
 func (a *App) actionBody(msg messages.MessageItem) string {
-	user := func(id string) (string, bool) {
-		n, ok := a.userNames[id]
-		return n, ok && n != ""
-	}
+	user := username.Resolver(a.userNames)
 	parts := []string{messages.FlattenMrkdwn(messages.MessageTextSource(msg), user, nil)}
 	for _, att := range msg.LegacyAttachments {
 		for _, s := range []string{att.Pretext, att.Text} {

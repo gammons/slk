@@ -29,6 +29,7 @@ import (
 	slackclient "github.com/gammons/slk/internal/slack"
 	"github.com/gammons/slk/internal/slack/boot"
 	"github.com/gammons/slk/internal/slack/edge"
+	"github.com/gammons/slk/internal/username"
 	"github.com/slack-go/slack"
 )
 
@@ -395,21 +396,11 @@ func (b bootMutedChannels) GetMutedChannels(_ context.Context) ([]string, error)
 // bootUserDisplayName picks the name to show for a user
 // conversations.view returned.
 //
-// The chain is display name, then profile real name, then the handle —
-// identical to bootstrap's own userDisplayName, deliberately, so the
-// name this puts in wctx.UserNames and the name edge revalidation
-// writes to the cache cannot disagree and flicker between them on a
-// restart. boot.User also carries a TOP-LEVEL RealName, which is a
-// different key with a possibly different value; it is not consulted,
-// for the same reason.
+// boot.User also carries a TOP-LEVEL RealName, which is a different
+// key with a possibly different value; it is not consulted, so this
+// stays in step with the name edge revalidation writes to the cache.
 func bootUserDisplayName(u boot.User) string {
-	if u.Profile.DisplayName != "" {
-		return u.Profile.DisplayName
-	}
-	if u.Profile.RealName != "" {
-		return u.Profile.RealName
-	}
-	return u.Name
+	return username.FromProfile(u.Profile.DisplayName, u.Profile.RealName, u.Name)
 }
 
 // applyBootUsers copies the users conversations.view returned into the

@@ -56,6 +56,7 @@ import (
 	"github.com/gammons/slk/internal/ui/messages"
 	"github.com/gammons/slk/internal/ui/messages/blockkit"
 	"github.com/gammons/slk/internal/ui/statusbar"
+	"github.com/gammons/slk/internal/username"
 )
 
 var reduceSend reducerFunc = func(a *App, msg tea.Msg) (tea.Cmd, bool) {
@@ -241,7 +242,7 @@ func (a *App) useKnownAuthorName(msg *messages.MessageItem) {
 	if msg.UserID == "" || (msg.UserName != "" && msg.UserName != msg.UserID) {
 		return
 	}
-	if name := a.userNames[msg.UserID]; name != "" {
+	if name := username.Known(a.userNames, msg.UserID); name != "" {
 		msg.UserName = name
 	}
 }

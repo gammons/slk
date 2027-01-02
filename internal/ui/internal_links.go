@@ -18,6 +18,7 @@ import (
 
 	"github.com/gammons/slk/internal/ids"
 	"github.com/gammons/slk/internal/ui/channelfinder"
+	"github.com/gammons/slk/internal/username"
 )
 
 // openInternalLink handles a slack:// link. handled is false for every
@@ -89,7 +90,7 @@ func (a *App) internalLinkLabel(raw, label string) string {
 	}
 	if strings.EqualFold(u.Host, "user") || strings.EqualFold(u.Host, "dm") {
 		// A bare slack://user link draws the person's name.
-		if name := a.userNames[u.Query().Get("id")]; name != "" {
+		if name := username.Known(a.userNames, u.Query().Get("id")); name != "" {
 			return "@" + name
 		}
 		return label

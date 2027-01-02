@@ -45,15 +45,17 @@ An unjustified new subsystem lowers confidence. Example: slk already has a modal
 
 ### User ID ↔ display name
 
-Canonical Slack ID → name, from any `cmd/slk` goroutine: `wctx.UserNames` (`userNameStore.Get` / `Set` / `MentionedNames` in `cmd/slk/usernames.go`). Local lookup with the SQLite fallback is `lookupUserCached` / `resolveUserCached`; a miss that must hit Slack is `resolveUser` or `userResolver.Request` (`cmd/slk/users.go`, `cmd/slk/user_resolver.go`). The cache row is `cache.DB.GetUser`. The name chosen from a profile is display name, else real name, else handle (`resolveUser`, `edgeUserName`, `bootstrap.userDisplayName` — same chain, already copied).
+Everyone reads and chooses names through `internal/username`: `FromProfile` (display, then real, then handle), `FromCache` (stored display name, then handle), and `Lookup` / `DisplayName` / `Label` / `Resolver` for an ID-to-name map. Do not index a `userNames` map, rewrite the profile fallback, or add another ID → name lookup.
 
-The UI never holds the store. It gets a copy via `SnapshotForUI` and late names as `UserResolvedMsg`, kept on `App.userNames` (`(*App).SetUserNames`). UI ID → name is `(*App).userNameFor`, or a pane's `userNames` map after `SetUserNames`. Do not add another ID → name map or profile fetch.
+Existing state, not a second resolver: Slack stores names in `wctx.UserNames` (`userNameStore.Get` / `Set` / `MentionedNames` in `cmd/slk/usernames.go`). Local lookup with the SQLite fallback is `lookupUserCached` / `resolveUserCached`; a miss that must hit Slack is `resolveUser` or `userResolver.Request` (`cmd/slk/users.go`, `cmd/slk/user_resolver.go`). The cache row is `cache.DB.GetUser`. Those paths call `username.FromProfile` / `FromCache`.
+
+The UI never holds the store. It gets a copy via `SnapshotForUI` and late names as `UserResolvedMsg`, kept on `App.userNames` (`(*App).SetUserNames`). UI ID → name is `(*App).userNameFor`, which calls `username.DisplayName`. Do not add another ID → name map or profile fetch.
 
 Name → ID for a typed `@Name` is the composer's `reverseNames`, built in `compose.Model.SetUsers` and applied by `TranslateMentionsForSend`. The inverse, for editing a sent message, is `MentionsForEdit`. The `@` picker matches names and handles in `mentionpicker`; it does not own a second reverse map. `reverseNames` keeps one ID per display name (last `SetUsers` write wins). A shared-name fix belongs in that compose path, not in a new lookup.
 
 Matrix has its own store, `Backend.names` / `Backend.displayName` (`internal/matrix/backend.go`), filled from member events. It publishes into the same UI `UserNames` map. Slack code must not grow a Matrix-style name cache, and Matrix must not call `userNameStore`.
 
-Already duplicated, do not add a fourth: mention substitution in `messages.RenderSlackMarkdown`, `messages.FlattenMrkdwn`, `slackfmt.StripMarkup`, and `messages.SlackMrkdwnToCommonMark`. New plain-text mention rendering should call `FlattenMrkdwn` or `slackfmt.StripMarkup`, not a new regex plus map lookup.
+Mention substitution still has separate regexes in `messages.RenderSlackMarkdown`, `messages.FlattenMrkdwn`, `slackfmt.StripMarkup`, and `messages.SlackMrkdwnToCommonMark`, because their surrounding output differs. The name lookup those paths share is `username.DisplayName` / `username.Resolver`. New plain-text mention rendering should call `FlattenMrkdwn` or `slackfmt.StripMarkup`, not a new regex plus map lookup.
 
 ### Keybindings, modes, commands
 

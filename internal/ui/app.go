@@ -59,6 +59,7 @@ import (
 	"github.com/gammons/slk/internal/ui/workspace"
 	"github.com/gammons/slk/internal/ui/workspacefinder"
 	"github.com/gammons/slk/internal/usergroups"
+	"github.com/gammons/slk/internal/username"
 )
 
 type Panel int
@@ -1814,7 +1815,7 @@ func (a *App) openUserProfileFor(userID, refusal string) tea.Cmd {
 	a.userProfile.Open(userprofile.Seed{
 		TeamID:      teamID,
 		UserID:      userID,
-		DisplayName: a.userNames[userID],
+		DisplayName: username.Known(a.userNames, userID),
 		IsExternal:  a.externalUsers[userID],
 	})
 	a.SetMode(ModeUserProfile)
@@ -3467,13 +3468,7 @@ func (a *App) flushPendingMarks() tea.Cmd {
 // to the raw ID when the names map has no entry. Returns empty string for
 // an empty userID.
 func (a *App) userNameFor(userID string) string {
-	if userID == "" {
-		return ""
-	}
-	if n, ok := a.userNames[userID]; ok && n != "" {
-		return n
-	}
-	return userID
+	return username.DisplayName(a.userNames, userID)
 }
 
 // SetLoadingWorkspaces seeds the startup overlay. Called from
@@ -4242,8 +4237,8 @@ func (a *App) newMessagePickerUsers() []newmessagepicker.User {
 	for _, id := range ids {
 		users = append(users, newmessagepicker.User{
 			ID:          id,
-			DisplayName: a.userNames[id],
-			Username:    a.userNames[id], // see scoping note; replaceable when a handle map lands
+			DisplayName: username.Known(a.userNames, id),
+			Username:    username.Known(a.userNames, id), // see scoping note; replaceable when a handle map lands
 			IsExternal:  a.externalUsers[id],
 			Presence:    presence[id],
 		})
@@ -4720,11 +4715,7 @@ func (a *App) renderTypingLine() string {
 	// Resolve user IDs to display names
 	names := make([]string, 0, len(userIDs))
 	for _, uid := range userIDs {
-		name := a.messagepane.ResolveUserName(uid)
-		if name == "" {
-			name = uid
-		}
-		names = append(names, name)
+		names = append(names, username.DisplayName(a.userNames, uid))
 	}
 	botNames := make([]string, 0, len(botIDs))
 	for _, id := range botIDs {

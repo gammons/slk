@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/gammons/slk/internal/ui/messages"
+	"github.com/gammons/slk/internal/username"
 )
 
 const (
@@ -57,8 +58,7 @@ type nameMap map[string]string
 
 // lookup returns the name for id, reporting whether it is known.
 func (n nameMap) lookup(id string) (string, bool) {
-	name, ok := n[id]
-	return name, ok
+	return username.Lookup(n, id)
 }
 
 // Output is where a channel export lands: Dir, which PrepareOutput
