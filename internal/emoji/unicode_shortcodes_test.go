@@ -1,20 +1,21 @@
 package emoji
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestUnicodeToShortcodes_KeepsJoinedEmoji(t *testing.T) {
-	// Family ZWJ sequence should not be split into component shortcodes.
-	in := "hi 👨\u200d👩\u200d👧 bye"
-	got := UnicodeToShortcodes(in)
-	// Accept either intact original or a single shortcode replacement for the whole sequence.
-	if strings.Count(got, ":man:") > 0 || strings.Count(got, ":woman:") > 0 || strings.Count(got, ":girl:") > 0 {
-		t.Fatalf("split joined emoji: %q", got)
+	// Family ZWJ sequence should normalize as one shortcode, not split components.
+	got := UnicodeToShortcodes("hi 👨\u200d👩\u200d👧 bye")
+	want := "hi :man-woman-girl: bye"
+	if got != want {
+		t.Fatalf("UnicodeToShortcodes = %q, want %q", got, want)
 	}
-	if !strings.Contains(got, "👨\u200d👩\u200d👧") && strings.Count(got, ":") < 2 {
-		t.Fatalf("unexpected result: %q", got)
+}
+
+func TestUnicodeToShortcodes_KeepsSkinTone(t *testing.T) {
+	got := UnicodeToShortcodes("hi 👍🏽 bye")
+	want := "hi 👍🏽 bye"
+	if got != want {
+		t.Fatalf("UnicodeToShortcodes = %q, want %q", got, want)
 	}
 }
 

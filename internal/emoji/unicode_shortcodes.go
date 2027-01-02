@@ -133,6 +133,18 @@ func UnicodeToShortcodes(s string) string {
 			i += len(matched)
 			continue
 		}
+		// No full match. If this rune starts a toned sequence we don't have a
+		// shortcode for, keep the base and its modifier together so the
+		// modifier isn't normalized into a stray :skin-tone-*: token.
+		if i+size < len(s) {
+			next, nextSize := utf8.DecodeRuneInString(s[i+size:])
+			if next >= 0x1F3FB && next <= 0x1F3FF {
+				b.WriteRune(r)
+				b.WriteRune(next)
+				i += size + nextSize
+				continue
+			}
+		}
 		b.WriteRune(r)
 		i += size
 	}
