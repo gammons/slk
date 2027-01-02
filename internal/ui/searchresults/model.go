@@ -394,7 +394,7 @@ func (m Model) visibleRowCap(termHeight int) int {
 	// bottom padding + bottom border = 7 (see BoxSize), plus the
 	// "showing K of N" footer when the server reported more matches.
 	frameRows := 7
-	if m.total > len(m.items) {
+	if m.truncated || m.total > len(m.items) {
 		frameRows++
 	}
 	budget := termHeight * 7 / 10

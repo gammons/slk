@@ -1,3 +1,5 @@
+//go:build goolm && sqlite_fts5
+
 package matrix
 
 import "testing"
