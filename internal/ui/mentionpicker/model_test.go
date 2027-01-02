@@ -297,3 +297,32 @@ func TestFilterAccentInsensitive(t *testing.T) {
 		})
 	}
 }
+
+func TestSetUsersRefreshesOpenPicker(t *testing.T) {
+	alice := User{ID: "U1", DisplayName: "Alice", InChannel: true}
+	alan := User{ID: "U2", DisplayName: "Alan", InChannel: true}
+	albert := User{ID: "U3", DisplayName: "Albert", InChannel: true}
+	bob := User{ID: "U4", DisplayName: "Bob", InChannel: true}
+
+	m := New()
+	m.SetUsers([]User{alan, alice, bob})
+	if len(m.Filtered()) != 0 {
+		t.Fatal("a closed picker should have no rows")
+	}
+	m.Open()
+	m.SetQuery("al")
+	m.MoveDown() // Alice
+
+	m.SetUsers([]User{alan, albert, alice, bob})
+	if got := len(m.Filtered()); got != 3 {
+		t.Errorf("rows = %d, want 3", got)
+	}
+	if got := m.Select(); got == nil || got.UserID != "U1" {
+		t.Errorf("selected %+v, want Alice", got)
+	}
+
+	m.SetUsers([]User{alan, albert, bob})
+	if got := m.Select(); got == nil || got.UserID != "U2" {
+		t.Errorf("selected %+v, want the first row after Alice left", got)
+	}
+}

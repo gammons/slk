@@ -4,6 +4,7 @@ package compose
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1529,5 +1530,73 @@ func BenchmarkTranslateMentionsForSend(b *testing.B) {
 	draft := strings.Repeat("- ship **v0.28** on Tuesday with @person.42 and [the notes](https://example.com/x)\n", 25)
 	for b.Loop() {
 		m.TranslateMentionsForSend(draft)
+	}
+}
+
+// pickMention types "@"+query and picks the first row.
+func pickMention(m Model, query string) Model {
+	for _, r := range "@" + query {
+		m, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	return m
+}
+
+func TestMentionSelectSharedDisplayName(t *testing.T) {
+	newSam := mentionpicker.User{ID: "U1", DisplayName: "Sam Lee", Username: "sam.new"}
+	oldSam := mentionpicker.User{ID: "U2", DisplayName: "Sam Lee", Username: "sam.old"}
+	gone := oldSam
+	gone.Deactivated = true
+	bobA := mentionpicker.User{ID: "@bob:a.org", DisplayName: "bob"}
+	bobB := mentionpicker.User{ID: "@bob:b.org", DisplayName: "bob"}
+
+	cases := []struct {
+		name         string
+		users        []mentionpicker.User
+		query        string
+		draft, wired string
+	}{
+		{"unique name", []mentionpicker.User{newSam}, "sam.new", "@Sam Lee ", "<@U1> "},
+		{"first of two", []mentionpicker.User{newSam, oldSam}, "sam.new", "<@U1> ", "<@U1> "},
+		{"second of two", []mentionpicker.User{newSam, oldSam}, "sam.old", "<@U2> ", "<@U2> "},
+		{"other one deactivated", []mentionpicker.User{newSam, gone}, "sam.new", "<@U1> ", "<@U1> "},
+		{"matrix", []mentionpicker.User{bobA, bobB}, "bob", "<@@bob:a.org> ", "<@@bob:a.org> "},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := New("general")
+			m.SetWidth(80)
+			m.Focus()
+			m.SetUsers(c.users)
+			m = pickMention(m, c.query)
+			if got := m.Value(); got != c.draft {
+				t.Errorf("draft = %q, want %q", got, c.draft)
+			}
+			// The App lists users in map order, so the next update can
+			// bring them in any order.
+			for range 2 {
+				if got := m.TranslateMentionsForSend(m.Value()); got != c.wired {
+					t.Errorf("sent = %q, want %q", got, c.wired)
+				}
+				slices.Reverse(c.users)
+				m.SetUsers(c.users)
+			}
+		})
+	}
+}
+
+func TestOpenMentionPickerDropsDeactivatedUser(t *testing.T) {
+	m := New("general")
+	m.SetWidth(80)
+	m.Focus()
+	alice := mentionpicker.User{ID: "U1", DisplayName: "Alice", Username: "alice"}
+	m.SetUsers([]mentionpicker.User{alice})
+	for _, r := range "@ali" {
+		m, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	alice.Deactivated = true
+	m.SetUsers([]mentionpicker.User{alice})
+	if v := m.MentionPickerView(80); strings.Contains(v, "Alice") {
+		t.Errorf("picker still offers a deactivated user:\n%s", v)
 	}
 }

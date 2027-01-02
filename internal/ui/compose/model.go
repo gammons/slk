@@ -911,6 +911,24 @@ func (m *Model) updateMentionQuery() {
 	m.mentionPicker.SetQuery(query)
 }
 
+// sharesName reports whether id is a user called name and another user
+// has the same name. "@Name" could reach either of them, and which one
+// can change with every SetUsers, so such a mention stays <@ID>.
+func (m *Model) sharesName(id, name string) bool {
+	isUser, shared := false, false
+	for _, u := range m.users {
+		if u.DisplayName != name {
+			continue
+		}
+		if u.ID == id {
+			isUser = true
+		} else {
+			shared = true
+		}
+	}
+	return isUser && shared
+}
+
 // insertMention replaces the @query text with the selected mention.
 func (m *Model) insertMention(result *mentionpicker.MentionResult) {
 	val := m.input.Value()
@@ -924,7 +942,11 @@ func (m *Model) insertMention(result *mentionpicker.MentionResult) {
 	if pos < len(val) {
 		after = val[pos:]
 	}
-	inserted := "@" + result.DisplayName + " "
+	mention := "@" + result.DisplayName
+	if m.sharesName(result.UserID, result.DisplayName) {
+		mention = "<@" + result.UserID + ">"
+	}
+	inserted := mention + " "
 	m.input.SetValue(before + inserted + after)
 	// SetValue parks the cursor at the end of the whole draft.
 	m.setInputCursor(len(before) + len(inserted))
@@ -1846,7 +1868,7 @@ func (m *Model) TranslateMentionsForSend(text string) string {
 			}
 			idx := searchFrom + rel
 			end := idx + len(mention)
-			if !endsMention(text, end) {
+			if !endsMention(text, end) || insideWireMention(text, idx) {
 				searchFrom = end
 				continue
 			}
@@ -1863,13 +1885,27 @@ func (m *Model) TranslateMentionsForSend(text string) string {
 // <#CID|name> / <#CID>, <!here> and friends, <!subteam^SID|@handle>.
 var wireMentionRe = regexp.MustCompile(`<@([A-Z0-9]+)(?:\|[^>]*)?>|<#([A-Z0-9]+)(?:\|([^>]*))?>|<!(here|channel|everyone)(?:\|[^>]*)?>|<!subteam\^([A-Z0-9]+)(?:\|[^>]*)?>`)
 
+// wireMentionPrefixRe matches one of those tokens, or a Matrix user's
+// <@@name:server>, at the start of a text.
+var wireMentionPrefixRe = regexp.MustCompile(`^(?:` + wireMentionRe.String() + `|<@@[^<>\s]+>)`)
+
+// insideWireMention reports whether text[idx] is inside a mention token.
+// A user named "U1" or "bob" must not match in <@U1> or <@@bob:server>.
+func insideWireMention(text string, idx int) bool {
+	start := strings.LastIndexByte(text[:idx], '<')
+	if start < 0 {
+		return false
+	}
+	return start+len(wireMentionPrefixRe.FindString(text[start:])) > idx
+}
+
 // MentionsForEdit is the inverse of TranslateMentionsForSend, for
 // seeding the box with a sent message's text: it rewrites each mention
 // token as the "@name" / "#name" a person would type. A token is only
 // rewritten when TranslateMentionsForSend turns the rewritten text back
-// into the same mention; an ID the box doesn't know, a name another
-// mention wins, or a name glued to the text after it stays in wire
-// form, which Slack still accepts.
+// into the same mention; an ID the box doesn't know, a name two users
+// share, a name another mention wins, or a name glued to the text after
+// it stays in wire form, which Slack still accepts.
 func (m *Model) MentionsForEdit(text string) string {
 	locs := wireMentionRe.FindAllStringSubmatchIndex(text, -1)
 	if len(locs) == 0 {
@@ -1897,7 +1933,7 @@ func (m *Model) MentionsForEdit(text string) string {
 		var typed, want string
 		switch {
 		case group(1) != "":
-			if name := userNames[group(1)]; name != "" {
+			if name := userNames[group(1)]; name != "" && !m.sharesName(group(1), name) {
 				typed, want = "@"+name, "<@"+group(1)+">"
 			}
 		case group(2) != "":
