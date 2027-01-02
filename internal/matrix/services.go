@@ -422,12 +422,41 @@ func (b *Backend) prepareText(text string) (string, *event.Mentions) {
 			text = strings.ReplaceAll(text, special, "@room")
 		}
 	}
+	text = expandEmojiOutsideCode(text)
 	// A leading slash is a command to hicli; sending text that merely
 	// starts with one needs the escape.
 	if strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "/me ") && !strings.HasPrefix(text, "/notice ") {
 		text = "/" + text
 	}
 	return text, mentions
+}
+
+var mdCodeOrLinkSendRe = regexp.MustCompile("```[\\s\\S]*?```|`[^`\\n]+`|!?\\[[^\\]]*\\]\\([^)]*\\)")
+
+func expandEmojiOutsideCode(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range mdCodeOrLinkSendRe.FindAllStringIndex(s, -1) {
+		b.WriteString(emoji.ExpandShortcodes(s[last:loc[0]]))
+		chunk := s[loc[0]:loc[1]]
+		if strings.HasPrefix(chunk, "[") || strings.HasPrefix(chunk, "![") {
+			b.WriteString(expandEmojiInMarkdownLink(chunk))
+		} else {
+			b.WriteString(chunk)
+		}
+		last = loc[1]
+	}
+	b.WriteString(emoji.ExpandShortcodes(s[last:]))
+	return b.String()
+}
+
+func expandEmojiInMarkdownLink(s string) string {
+	// [label](dest) / ![alt](dest): expand label, keep destination.
+	i := strings.Index(s, "](")
+	if i < 0 {
+		return s
+	}
+	return emoji.ExpandShortcodes(s[:i+1]) + s[i+1:]
 }
 
 func (b *Backend) sendText(ctx context.Context, roomID id.RoomID, text string, rel *event.RelatesTo) (messages.MessageItem, error) {

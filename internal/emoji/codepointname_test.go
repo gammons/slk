@@ -82,6 +82,34 @@ func TestSprint_ResolvesCodepointNames(t *testing.T) {
 	}
 }
 
+func TestExpandShortcodes(t *testing.T) {
+	if got, want := ExpandShortcodes("hi :joy: there"), "hi 😂 there"; got != want {
+		t.Errorf("ExpandShortcodes = %q, want %q", got, want)
+	}
+	// No trailing space (unlike Sprint).
+	if got, want := ExpandShortcodes(":1f44d:"), "👍"; got != want {
+		t.Errorf("ExpandShortcodes codepoint = %q, want %q", got, want)
+	}
+	// Unknown shortcodes pass through.
+	if got, want := ExpandShortcodes("a :not_an_emoji: b"), "a :not_an_emoji: b"; got != want {
+		t.Errorf("ExpandShortcodes unknown = %q, want %q", got, want)
+	}
+}
+
+func TestUnicodeToShortcodes(t *testing.T) {
+	if got, want := UnicodeToShortcodes("hi 😂 there"), "hi :joy: there"; got != want {
+		t.Errorf("UnicodeToShortcodes = %q, want %q", got, want)
+	}
+	// Text-presentation heart normalizes to the heart shortcode (displayed as red heart by TUI).
+	if got, want := UnicodeToShortcodes("I \u2764 you"), "I :heart: you"; got != want {
+		t.Errorf("UnicodeToShortcodes text heart = %q, want %q", got, want)
+	}
+	// Emoji-presentation heart also normalizes.
+	if got, want := UnicodeToShortcodes("I ❤️ you"), "I :heart: you"; got != want {
+		t.Errorf("UnicodeToShortcodes emoji heart = %q, want %q", got, want)
+	}
+}
+
 func TestResolveShortcodesInText_CodepointName(t *testing.T) {
 	if got, want := ResolveShortcodesInText(":1f44d:"), "👍 "; got != want {
 		t.Errorf("single codepoint name = %q, want %q", got, want)

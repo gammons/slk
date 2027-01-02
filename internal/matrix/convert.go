@@ -182,11 +182,11 @@ func linkify(s string) string {
 		if strings.HasSuffix(url, "://") {
 			continue
 		}
-		b.WriteString(slackEscaper.Replace(s[last:loc[0]]))
+		b.WriteString(slackEscaper.Replace(emoji.UnicodeToShortcodes(s[last:loc[0]])))
 		b.WriteString("<" + url + ">")
 		last = loc[0] + len(url)
 	}
-	b.WriteString(slackEscaper.Replace(s[last:]))
+	b.WriteString(slackEscaper.Replace(emoji.UnicodeToShortcodes(s[last:])))
 	return b.String()
 }
 
@@ -203,6 +203,23 @@ func trimURLTail(url string) string {
 	}
 }
 
+// normalizeEmojiOutsideCode converts known Unicode emoji to :shortcode:
+// form outside markdown code spans/blocks and Slack links so the TUI
+// emoji pipeline renders them consistently.
+func normalizeEmojiOutsideCode(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range mdCodeOrLinkRe.FindAllStringIndex(s, -1) {
+		b.WriteString(emoji.UnicodeToShortcodes(s[last:loc[0]]))
+		b.WriteString(s[loc[0]:loc[1]])
+		last = loc[1]
+	}
+	b.WriteString(emoji.UnicodeToShortcodes(s[last:]))
+	return b.String()
+}
+
+var mdCodeOrLinkRe = regexp.MustCompile("```[\\s\\S]*?```|`[^`\\n]+`|<[^>\\n]+>")
+
 // messageText renders a message event's content as TUI text.
 func messageText(content *event.MessageEventContent, senderName string, names func(id.UserID) string) string {
 	if content.NewContent != nil {
@@ -211,7 +228,7 @@ func messageText(content *event.MessageEventContent, senderName string, names fu
 	content.RemoveReplyFallback()
 	var text string
 	if content.Format == event.FormatHTML && content.FormattedBody != "" {
-		text = htmlToSlack(content.FormattedBody, names)
+		text = normalizeEmojiOutsideCode(htmlToSlack(content.FormattedBody, names))
 	} else {
 		text = plainToSlack(content.Body)
 	}
