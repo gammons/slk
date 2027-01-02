@@ -101,6 +101,8 @@ func TestRichTextToMrkdwnUser_RoundTrip(t *testing.T) {
 		"see the list\n- one\n- two\n- three",
 		"steps\n1. first\n2. second",
 		"- top\n- last\n    - nested\n        - deeper",
+		"- top\n    - one\n    - two\n    - three",
+		"- top\n    - one\n        - deeper\n        - deeper too\n    - two\n- last",
 		"*bold* and _italic_ and ~gone~ and `code`",
 		"a [labelled link](https://example.com/a/b) and https://example.com/bare",
 		"*[bold link](https://example.com/b)* and _[italic link](https://example.com/i)_",

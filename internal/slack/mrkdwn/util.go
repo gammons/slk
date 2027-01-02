@@ -86,25 +86,37 @@ func Merge(elements []slk.RichTextElement) []slk.RichTextElement {
 	return new
 }
 
-// Fixes the indents and offsets of all the lists in the given elements
+// Fixes the indents of all the lists in the given elements
 //
-// May modify the slice in-place
+// The parser sets Indent to the column of the item, counted in pairs of
+// spaces. This turns it into the nesting level, measured from the item it is
+// nested under, so that items in the same column get the same level. One pair
+// is one level; more than that counts as four spaces per level.
+//
+// May modify the lists in-place
 func fixListIndentsOffsets(elements []slk.RichTextElement) []slk.RichTextElement {
-	var prev slk.RichTextElement
-	for i, rte := range elements {
-		if i > 0 {
-			prev = elements[i-1]
+	type item struct{ column, level int }
+	var parents []item // the items the current one is nested under, outermost first
+	for _, rte := range elements {
+		l, match := rte.(*slk.RichTextList)
+		if !match {
+			parents = nil
+			continue
 		}
-		if l, match := rte.(*slk.RichTextList); match {
-			prevm, match := prev.(*slk.RichTextList)
-			prevIndent := 0
-			if match {
-				prevIndent = prevm.Indent
-			}
-			if l.Indent-prevIndent > 1 {
-				l.Indent = prevIndent + (l.Indent-prevIndent)/2
-			}
+		column := l.Indent
+		for len(parents) > 0 && parents[len(parents)-1].column >= column {
+			parents = parents[:len(parents)-1]
 		}
+		var parent item
+		if len(parents) > 0 {
+			parent = parents[len(parents)-1]
+		}
+		depth := column - parent.column
+		if depth > 1 {
+			depth /= 2
+		}
+		l.Indent = parent.level + depth
+		parents = append(parents, item{column, l.Indent})
 	}
 	return elements
 }

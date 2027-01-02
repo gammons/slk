@@ -2,6 +2,7 @@ package mrkdwn
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -487,6 +488,38 @@ func TestConvert_NestedListIndents(t *testing.T) {
 	}
 	if i+1 < len(wantIndents) {
 		t.Errorf("produced less lists than expected (%d < %d); block: %s", i+1, len(wantIndents), blockJSON(blk))
+	}
+}
+
+// Items typed at the same column are siblings, whatever indent width the
+// list uses (#676).
+func TestConvert_NestedListSiblings(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		in   string
+		want []int // the level of every item, in order
+	}{
+		{"two spaces", "- a\n  - b\n  - c\n  - d", []int{0, 1, 1, 1}},
+		{"four spaces", "- a\n    - b\n    - c\n    - d", []int{0, 1, 1, 1}},
+		{"four spaces, two levels", "- a\n    - b\n        - c\n        - d", []int{0, 1, 2, 2}},
+		{"back out one level", "- a\n    - b\n        - c\n    - d\n- e", []int{0, 1, 2, 1, 0}},
+		{"ordered parents", "1. a\n    - b\n    - c\n2. d\n    - e\n    - f", []int{0, 1, 1, 0, 1, 1}},
+		{"indented from the start", "    - a\n    - b\n        - c\n    - d", []int{1, 1, 2, 1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			blk := Convert(tt.in)
+			var got []int
+			for _, elem := range blk.Elements {
+				if l, match := elem.(*slack.RichTextList); match {
+					for range l.Elements {
+						got = append(got, l.Indent)
+					}
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("levels = %v, want %v; block: %s", got, tt.want, blockJSON(blk))
+			}
+		})
 	}
 }
 
