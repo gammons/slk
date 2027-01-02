@@ -2659,6 +2659,10 @@ func (m *mockSlackAPI) GetConversationInfoContext(ctx context.Context, input *sl
 	return nil, nil
 }
 
+func (m *mockSlackAPI) GetFileInfoContext(ctx context.Context, fileID string, count, page int) (*slack.File, []slack.Comment, *slack.Paging, error) {
+	return nil, nil, nil, nil
+}
+
 func TestOpenConversation_SingleUserReturnsIMChannelID(t *testing.T) {
 	mock := &mockSlackAPI{
 		openConversationContextFn: func(ctx context.Context, params *slack.OpenConversationParameters) (*slack.Channel, bool, bool, error) {

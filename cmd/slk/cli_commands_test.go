@@ -17,6 +17,7 @@ import (
 	"github.com/gammons/slk/internal/config"
 	slackclient "github.com/gammons/slk/internal/slack"
 	"github.com/gammons/slk/internal/slack/edge"
+	"github.com/gammons/slk/internal/slackhttp"
 	"github.com/slack-go/slack"
 )
 
@@ -47,6 +48,10 @@ type fakeCLIClient struct {
 	searchQuery   string
 	sendErr       error
 	postFormFn    func(ctx context.Context, method string, form url.Values) ([]byte, error)
+	fileInfo      map[string]*slack.File
+	fileInfoCalls []string
+	openWorkspace string
+	fileAuth      slackhttp.TeamAuth
 }
 
 func (f *fakeCLIClient) TeamID() string       { return f.teamID }
@@ -150,6 +155,16 @@ func (f *fakeCLIClient) GetConversationInfo(ctx context.Context, channelID strin
 		return ch, nil
 	}
 	return nil, slack.SlackErrorResponse{Err: "channel_not_found"}
+}
+
+func (f *fakeCLIClient) FileAuth() slackhttp.TeamAuth { return f.fileAuth }
+
+func (f *fakeCLIClient) GetFileInfo(_ context.Context, fileID string) (*slack.File, error) {
+	f.fileInfoCalls = append(f.fileInfoCalls, fileID)
+	if file, ok := f.fileInfo[fileID]; ok {
+		return file, nil
+	}
+	return nil, slack.SlackErrorResponse{Err: "file_not_found"}
 }
 
 func (f *fakeCLIClient) GetHistory(_ context.Context, _ string, _ int, _ string) ([]slack.Message, error) {
@@ -447,6 +462,7 @@ func TestHelpExitsCleanly(t *testing.T) {
 		{"messages", "edit", "-h"},
 		{"conversations", "unread", "--help"},
 		{"search", "people", "--help"},
+		{"files", "download", "--help"},
 	}
 	for _, tc := range cases {
 		_, _, err := runCLIForTest(t, &fakeCLIClient{}, nil, "", tc[0], tc[1:]...)
@@ -694,6 +710,11 @@ func TestLeadingDashNegationAndJSONFlagErrors(t *testing.T) {
 	if !hasJSONFlag("search", []string{"messages", "-file", "--json"}) {
 		t.Fatal("hasJSONFlag misclassified -file as taking a value in search messages")
 	}
+	for _, f := range []string{"--workspace", "--file-id", "--output"} {
+		if hasJSONFlag("files", []string{"download", f, "--json"}) {
+			t.Fatalf("hasJSONFlag misread --json as flag when used as %s value", f)
+		}
+	}
 	// --json=1 error must emit JSON on stderr.
 	_, stderr, err = runCLIForTest(t, fc, nil, "", "search", "people", "--json=1")
 	if cliExitCode(err) != 2 {
@@ -732,6 +753,7 @@ func TestUsageExitCodesAndMessageFileLimits(t *testing.T) {
 	usageCases := [][]string{
 		{"messages", "bogus"},
 		{"conversations", "bogus"},
+		{"files", "bogus"},
 		{"messages", "edit"},
 		{"messages", "delete"},
 		{"messages", "react"},
@@ -1199,7 +1221,7 @@ func TestCLISubcommandsDoNotTruncateDebugLog(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(origLogOut) })
 	t.Setenv("SLK_DEBUG", "1")
 
-	for _, cmd := range []string{"messages", "conversations", "search", "workspace"} {
+	for _, cmd := range []string{"messages", "conversations", "search", "workspace", "files"} {
 		if !isCLISubcommand(cmd) {
 			t.Fatalf("isCLISubcommand(%q) = false, want true", cmd)
 		}

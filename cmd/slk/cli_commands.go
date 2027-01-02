@@ -51,7 +51,7 @@ const cliCancelGrace = 250 * time.Millisecond
 // that runs before debuglog.Init so it never truncates a running TUI's log.
 func isCLISubcommand(arg string) bool {
 	switch arg {
-	case "messages", "conversations", "search", "workspace":
+	case "messages", "conversations", "search", "workspace", "files":
 		return true
 	default:
 		return false
@@ -82,6 +82,8 @@ type cliClient interface {
 	GetPermalink(ctx context.Context, channelID, ts, threadTS string) (string, error)
 	GetChannels(ctx context.Context) ([]slack.Channel, error)
 	GetConversationInfo(ctx context.Context, channelID string) (*slack.Channel, error)
+	GetFileInfo(ctx context.Context, fileID string) (*slack.File, error)
+	FileAuth() slackhttp.TeamAuth
 	GetHistory(ctx context.Context, channelID string, limit int, oldest string) ([]slack.Message, error)
 	GetReplies(ctx context.Context, channelID, threadTS string) ([]slack.Message, error)
 	GetUnreadCounts() ([]slackclient.UnreadInfo, slackclient.ThreadsAggregate, int, error)
@@ -100,6 +102,7 @@ type cliEnv struct {
 	listWorkspaces func() ([]config.OrderedToken, error)
 	open           func(ctx context.Context, workspace string) (cliClient, userSearcher, error)
 	openGridOrg    func(ctx context.Context, enterpriseID, userID string) (cliClient, error)
+	newDownloader  func(resolver *slackhttp.AuthResolver, dir string) fileDownloader
 }
 
 func defaultCLIEnv() cliEnv {
@@ -111,6 +114,7 @@ func defaultCLIEnv() cliEnv {
 		listWorkspaces: listOrderedWorkspaces,
 		open:           openCLIClient,
 		openGridOrg:    openCLIGridOrgClient,
+		newDownloader:  newCLIFileDownloader,
 	}
 }
 
@@ -612,6 +616,7 @@ var cliSubcommandValueFlags = map[string]map[string]bool{
 	"search messages":         {"workspace": true, "limit": true},
 	"workspace list":          {},
 	"workspace whoami":        {"workspace": true},
+	"files download":          {"workspace": true, "file-id": true, "output": true},
 }
 
 // trimFlagDashes strips one or two leading dashes from a flag token, rejecting
@@ -711,6 +716,13 @@ func dispatchCLICommandRaw(ctx context.Context, env cliEnv, group string, args [
 		default:
 			return usageErr(fmt.Errorf("unknown workspace subcommand %q (try: list, whoami)", sub))
 		}
+	case "files":
+		switch sub {
+		case "download":
+			return cmdFilesDownload(ctx, env, rest)
+		default:
+			return usageErr(fmt.Errorf("unknown files subcommand %q (try: download)", sub))
+		}
 	default:
 		return usageErr(fmt.Errorf("unknown command %q", group))
 	}
@@ -747,6 +759,11 @@ Subcommands:
 Subcommands:
   list      List configured workspaces (no network)
   whoami    Verify auth and print active workspace and user`)
+	case "files":
+		fmt.Fprintln(w, `Usage: slk files <subcommand> [flags]
+
+Subcommands:
+  download  Save a file shared in Slack, by file ID`)
 	}
 }
 
