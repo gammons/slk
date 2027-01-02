@@ -1,0 +1,32 @@
+{
+  "rules": [
+    {
+      "id": "no-duplicate-systems",
+      "rule": "Before adding a new type, package, helper, or subsystem, reuse or extend the existing system for that concern. Search AGENTS.md Shared code and .greptile/rules.md first. A parallel implementation of an existing system is a high-severity finding; name the existing package and entry type or function the PR should have used.",
+      "severity": "high"
+    },
+    {
+      "id": "scrutinize-new-modules",
+      "rule": "A new package, directory, or substantial new subsystem gets extra scrutiny. Ask whether an existing system already covers the need, whether the new code belongs inside an existing package, and whether the PR description justifies the new system. An unjustified new subsystem should lower confidence.",
+      "severity": "high"
+    },
+    {
+      "id": "reuse-modal-system",
+      "rule": "Do not add a second modal, dialog, overlay, or confirm-prompt implementation. Draw dialog chrome with internal/bubbles/chrome (chrome.Frame, chrome.Box, chrome.List, chrome.Popup). Confirmations go through internal/bubbles/confirmprompt, opened with (*App).openConfirmPrompt or openConfirmChoice. Composite with overlay.DimmedOverlay and (*App).applyOverlays. New dialogs belong in an existing widget package or as a chrome-based widget, not a new modal framework.",
+      "scope": ["internal/ui/**", "internal/bubbles/**"],
+      "severity": "high"
+    },
+    {
+      "id": "reuse-tui-ports",
+      "rule": "internal/ui and internal/bubbles must reach Slack, Matrix, SQLite, HTTP, the filesystem, the clipboard, and process launch only through the ports in internal/core (core.Services and the *Service interfaces). Do not add a second service layer or import internal/slack, internal/matrix, internal/cache, internal/config, or net/http from the TUI.",
+      "scope": ["internal/ui/**", "internal/bubbles/**"],
+      "severity": "high"
+    },
+    {
+      "id": "reuse-width-and-wrap",
+      "rule": "Do not add a new display-width, truncation, or wrap helper. Use emoji.Width, entrylist.DisplayWidth, ansi.Truncate / ansi.TruncateLeft / ansi.Cells, and messages.WordWrap.",
+      "scope": ["internal/ui/**", "internal/bubbles/**"],
+      "severity": "medium"
+    }
+  ]
+}
