@@ -78,43 +78,59 @@ func searchPreviewText(evt *database.Event) string {
 	return content.Body
 }
 
-func (b *Backend) searchWorkspace(query string) core.Msg {
-	ctx := b.ctx()
-	msg := ui.WorkspaceSearchResultsMsg{Query: query}
+type matrixWorkspaceSearchQuery struct {
+	terms      []string
+	roomFilter string
+}
 
-	terms := strings.Fields(query)
-	var textTerms []string
-	var roomFilter string
-	for _, t := range terms {
+func parseMatrixWorkspaceSearch(query string) (matrixWorkspaceSearchQuery, error) {
+	var out matrixWorkspaceSearchQuery
+	for _, t := range strings.Fields(query) {
 		lower := strings.ToLower(t)
 		if strings.HasPrefix(lower, "in:") {
-			roomFilter = t[3:]
-			roomFilter = strings.TrimPrefix(roomFilter, "#")
+			out.roomFilter = strings.TrimPrefix(t[3:], "#")
 			continue
 		}
 		switch {
 		case strings.HasPrefix(lower, "from:"), strings.HasPrefix(lower, "to:"), strings.HasPrefix(lower, "with:"),
 			strings.HasPrefix(lower, "before:"), strings.HasPrefix(lower, "after:"), strings.HasPrefix(lower, "on:"),
 			strings.HasPrefix(lower, "during:"), strings.HasPrefix(lower, "has:"), strings.HasPrefix(lower, "is:"):
-			msg.Err = fmt.Errorf("unsupported search filter %q", t)
-			return msg
+			return out, fmt.Errorf("unsupported search filter %q", t)
 		default:
-			textTerms = append(textTerms, t)
+			out.terms = append(out.terms, t)
 		}
 	}
-	quoted := make([]string, 0, len(textTerms))
-	for _, t := range textTerms {
+	if len(out.terms) == 0 {
+		return out, fmt.Errorf("search query is empty")
+	}
+	return out, nil
+}
+
+func matrixSearchTermQuery(terms []string) string {
+	quoted := make([]string, 0, len(terms))
+	for _, t := range terms {
 		quoted = append(quoted, `"`+strings.ReplaceAll(t, `"`, `""`)+`"*`)
 	}
-	if len(quoted) == 0 {
-		msg.Err = fmt.Errorf("search query is empty")
+	return strings.Join(quoted, " ")
+}
+
+func (b *Backend) searchWorkspace(query string) core.Msg {
+	ctx := b.ctx()
+	msg := ui.WorkspaceSearchResultsMsg{Query: query}
+
+	parsed, err := parseMatrixWorkspaceSearch(query)
+	if err != nil {
+		msg.Err = err
 		return msg
 	}
 
 	ws := b.activeWorkspace()
 	roomIDs := b.workspaceRoomIDs(ws)
-	if roomFilter != "" {
-		want := text.Fold(strings.TrimSpace(roomFilter))
+	if len(roomIDs) == 0 {
+		return msg
+	}
+	if parsed.roomFilter != "" {
+		want := text.Fold(strings.TrimSpace(parsed.roomFilter))
 		filtered := roomIDs[:0]
 		for _, roomID := range roomIDs {
 			r := b.room(roomID)
@@ -122,20 +138,20 @@ func (b *Backend) searchWorkspace(query string) core.Msg {
 				continue
 			}
 			name := roomName(r)
-			if text.Fold(name) == want || text.Fold(string(roomID)) == want || strings.EqualFold(string(roomID), roomFilter) {
+			if text.Fold(name) == want || text.Fold(string(roomID)) == want || strings.EqualFold(string(roomID), parsed.roomFilter) {
 				filtered = append(filtered, roomID)
 			}
 		}
 		roomIDs = filtered
 		if len(roomIDs) == 0 {
-			msg.Err = fmt.Errorf("no room matches %q in this workspace", roomFilter)
+			msg.Err = fmt.Errorf("no room matches %q in this workspace", parsed.roomFilter)
 			return msg
 		}
 	}
 
 	const limit = 50
 	resp, err := b.cli.SearchLocal(ctx, &jsoncmd.SearchParams{
-		SearchTerm: strings.Join(quoted, " "),
+		SearchTerm: matrixSearchTermQuery(parsed.terms),
 		RoomIDs:    roomIDs,
 		Limit:      limit + 1,
 		SortByTime: true,
@@ -144,16 +160,12 @@ func (b *Backend) searchWorkspace(query string) core.Msg {
 		msg.Err = err
 		return msg
 	}
-	msg.Total = len(resp.Events)
-	if msg.Total > limit {
-		msg.Total = limit
-	}
-	count := 0
 	for _, evt := range resp.Events {
 		if !isTimelineMessage(evt) {
 			continue
 		}
-		if count >= limit {
+		if len(msg.Items) >= limit {
+			msg.Truncated = true
 			break
 		}
 		roomID := evt.RoomID
@@ -189,12 +201,8 @@ func (b *Backend) searchWorkspace(query string) core.Msg {
 			}
 		}
 		msg.Items = append(msg.Items, item)
-		count++
 	}
-	// If we got more than limit from DB, report total as limit+ (UI shows "showing N of M" when Total>len)
-	if len(resp.Events) > limit {
-		msg.Total = len(resp.Events)
-	} else {
+	if !msg.Truncated {
 		msg.Total = len(msg.Items)
 	}
 	return msg

@@ -146,12 +146,14 @@ type (
 	}
 	// WorkspaceSearchResultsMsg delivers server-side search.messages
 	// results for the ctrl+f modal. Total is Slack's reported total match
-	// count (may exceed len(Items); v1 fetches the first page only).
+	// count (may exceed len(Items); v1 fetches the first page only). When
+	// Truncated is true, more results exist but the total is unknown.
 	WorkspaceSearchResultsMsg struct {
-		Query string
-		Items []searchresults.Item
-		Total int
-		Err   error
+		Query     string
+		Items     []searchresults.Item
+		Total     int
+		Truncated bool
+		Err       error
 	}
 	NewMessageMsg struct {
 		ChannelID string

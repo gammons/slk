@@ -60,13 +60,14 @@ const (
 
 // Model is the workspace search modal.
 type Model struct {
-	visible  bool
-	query    string
-	items    []Item
-	selected int
-	st       state
-	errMsg   string
-	total    int
+	visible   bool
+	query     string
+	items     []Item
+	selected  int
+	st        state
+	errMsg    string
+	total     int
+	truncated bool
 	// highlightTerms are the active query's folded terms (see
 	// text.Fold); word-prefix occurrences light up in snippet lines.
 	highlightTerms []string
@@ -107,6 +108,7 @@ func (m *Model) Open() {
 	m.st = stateInput
 	m.errMsg = ""
 	m.total = 0
+	m.truncated = false
 	m.highlightTerms = nil
 	m.sugg, m.suggSel = nil, -1
 }
@@ -147,11 +149,19 @@ func (m Model) Loading() bool { return m.st == stateLoading }
 
 // SetResults installs server results for the in-flight query.
 func (m *Model) SetResults(items []Item, total int) {
+	m.SetResultsCapped(items, total, false)
+}
+
+// SetResultsCapped installs server results for the in-flight query.
+// When truncated is true, total is unknown and the footer shows a
+// capped-results hint instead of an exact total.
+func (m *Model) SetResultsCapped(items []Item, total int, truncated bool) {
 	if m.st != stateLoading {
 		return // defense against stale async injection; the caller also guards by query
 	}
 	m.items = items
 	m.total = total
+	m.truncated = truncated
 	m.selected = 0
 	m.st = stateResults
 }
@@ -660,7 +670,9 @@ func (m Model) resultRows(innerWidth, termHeight int) []string {
 		}
 	}
 
-	if m.total > len(m.items) {
+	if m.truncated {
+		rows = append(rows, s.Footer.Render(fmt.Sprintf("showing first %d results", len(m.items))))
+	} else if m.total > len(m.items) {
 		rows = append(rows, s.Footer.Render(fmt.Sprintf("showing %d of %d", len(m.items), m.total)))
 	}
 	return rows
