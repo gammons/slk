@@ -105,9 +105,11 @@ func (p *matrixPrompter) secretExact(prompt string) (string, error) {
 		return value, nil
 	}
 	fmt.Printf("%s: ", prompt)
-	b, err := term.ReadPassword(int(os.Stdin.Fd()))
-	fmt.Println()
-	return string(b), err
+	s, err := p.in.ReadString('\n')
+	if err != nil && s == "" {
+		return "", err
+	}
+	return strings.TrimRight(s, "\r\n"), nil
 }
 
 func (p *matrixPrompter) yes(prompt string, def bool) (bool, error) {
