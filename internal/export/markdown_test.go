@@ -63,6 +63,21 @@ func TestThreadToMarkdown_ForwardedMessage(t *testing.T) {
 	}
 }
 
+// A table in a bot's attachment is exported after the message's text,
+// as a code block; it used to be dropped.
+func TestThreadToMarkdown_AttachmentTable(t *testing.T) {
+	parent := messages.MessageItem{
+		UserName: "alice", DateStr: "2026-05-18", Timestamp: "3:04 PM", Text: "Results:",
+		LegacyAttachments: []blockkit.LegacyAttachment{{
+			Blocks: []blockkit.Block{blockkit.TableBlock{Rows: [][]string{{"k", "v"}, {"a", "1"}}}},
+		}},
+	}
+	got := ThreadToMarkdown(parent, nil, nil, nil)
+	if !strings.Contains(got, "```\nk │ v\n──┼──\na │ 1\n```") {
+		t.Errorf("missing attachment table, got:\n%s", got)
+	}
+}
+
 func TestThreadToMarkdown_Reactions(t *testing.T) {
 	parent := messages.MessageItem{
 		UserName: "alice", DateStr: "2026-05-18", Timestamp: "3:04 PM", Text: "great idea",

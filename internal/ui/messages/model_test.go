@@ -183,6 +183,75 @@ func TestMessageCopyText_MultipleAttachmentsFirstWins(t *testing.T) {
 	}
 }
 
+// A table the message shows in an attachment is copied with it: alone,
+// after a bot card's or a forward's text, fenced as a message's own
+// tables are. A link preview still adds nothing to typed text.
+func TestMessageCopyText_AttachmentTables(t *testing.T) {
+	table := blockkit.TableBlock{Rows: [][]string{{"k", "v"}, {"a", "1"}}}
+	const fenced = "```\nk │ v\n──┼──\na │ 1\n```"
+	for name, c := range map[string]struct {
+		msg  MessageItem
+		want string
+	}{
+		"attachment holding only a table": {
+			MessageItem{LegacyAttachments: []blockkit.LegacyAttachment{{Blocks: []blockkit.Block{table}}}},
+			fenced,
+		},
+		"attachment's rich_text and table in block order": {
+			MessageItem{LegacyAttachments: []blockkit.LegacyAttachment{{Blocks: []blockkit.Block{
+				blockkit.RichTextBlock{Elements: []slack.RichTextElement{
+					slack.NewRichTextSection(slack.NewRichTextSectionTextElement("Nightly report", nil)),
+				}},
+				table,
+				blockkit.RichTextBlock{Elements: []slack.RichTextElement{
+					slack.NewRichTextSection(slack.NewRichTextSectionTextElement("All hosts up", nil)),
+				}},
+			}}}},
+			"Nightly report\n" + fenced + "\nAll hosts up",
+		},
+		"bot card's table after the message's text": {
+			MessageItem{Text: "Results:", LegacyAttachments: []blockkit.LegacyAttachment{{Blocks: []blockkit.Block{table}}}},
+			"Results:\n\n" + fenced,
+		},
+		// A shared message's attachment repeats its text as rich_text;
+		// only the table is added after Text, which loses its trailing
+		// newline as text before a message's own table does.
+		"forward's table after its shared text": {
+			MessageItem{Text: "fyi", LegacyAttachments: []blockkit.LegacyAttachment{{
+				Text:    "the shared message\n",
+				FromURL: "https://acme.slack.com/archives/C123ABC/p1700000000123456",
+				Blocks: []blockkit.Block{
+					blockkit.RichTextBlock{Elements: []slack.RichTextElement{
+						slack.NewRichTextSection(slack.NewRichTextSectionTextElement("the shared message", nil)),
+					}},
+					table,
+				},
+			}}},
+			"fyi\n\nthe shared message\n" + fenced,
+		},
+		"link preview's table not added to typed text": {
+			MessageItem{Text: "see this", LegacyAttachments: []blockkit.LegacyAttachment{{
+				FromURL: "https://example.com/report",
+				Blocks:  []blockkit.Block{table},
+			}}},
+			"see this",
+		},
+		"link preview with only original_url, table not added either": {
+			MessageItem{Text: "see this", LegacyAttachments: []blockkit.LegacyAttachment{{
+				OriginalURL: "https://example.com/report",
+				Blocks:      []blockkit.Block{table},
+			}}},
+			"see this",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := MessageCopyText(c.msg); got != c.want {
+				t.Errorf("MessageCopyText =\n%q\nwant\n%q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestMessagePaneViewUpdatesAuthorStatus(t *testing.T) {
 	m := New([]MessageItem{{
 		UserID: "U1", UserName: "alice", Text: "Hello", Timestamp: "10:30 AM",

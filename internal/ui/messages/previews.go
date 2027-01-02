@@ -1,5 +1,7 @@
 package messages
 
+import "github.com/gammons/slk/internal/ui/messages/blockkit"
+
 // RemovablePreview is a link preview on a message that its author can
 // remove (chat.deleteAttachment): a legacy attachment that unfurls a URL.
 type RemovablePreview struct {
@@ -28,10 +30,7 @@ func (p RemovablePreview) Label() string {
 func RemovablePreviews(msg MessageItem) []RemovablePreview {
 	var out []RemovablePreview
 	for i, att := range msg.LegacyAttachments {
-		url := att.FromURL
-		if url == "" {
-			url = att.OriginalURL
-		}
+		url := previewURL(att)
 		if url == "" {
 			continue
 		}
@@ -42,4 +41,13 @@ func RemovablePreviews(msg MessageItem) []RemovablePreview {
 		out = append(out, RemovablePreview{AttachmentID: id, URL: url, Title: att.Title})
 	}
 	return out
+}
+
+// previewURL is the URL a legacy attachment unfurls (from_url, else
+// original_url); "" for a bot's card, which is not a link preview.
+func previewURL(att blockkit.LegacyAttachment) string {
+	if att.FromURL != "" {
+		return att.FromURL
+	}
+	return att.OriginalURL
 }
