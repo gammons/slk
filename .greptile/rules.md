@@ -43,6 +43,18 @@ An unjustified new subsystem lowers confidence. Example: slk already has a modal
 - Vi editing of a text buffer: `internal/ui/vimedit` (`vimedit.Editor`).
 - Spellcheck tokenizer: `internal/spell/words` (`words.Split`). Checker: `spell.Load` / `spell.Checker` in `internal/spell` (the TUI may import `words`, not `spell`).
 
+### User ID ↔ display name
+
+Canonical Slack ID → name, from any `cmd/slk` goroutine: `wctx.UserNames` (`userNameStore.Get` / `Set` / `MentionedNames` in `cmd/slk/usernames.go`). Local lookup with the SQLite fallback is `lookupUserCached` / `resolveUserCached`; a miss that must hit Slack is `resolveUser` or `userResolver.Request` (`cmd/slk/users.go`, `cmd/slk/user_resolver.go`). The cache row is `cache.DB.GetUser`. The name chosen from a profile is display name, else real name, else handle (`resolveUser`, `edgeUserName`, `bootstrap.userDisplayName` — same chain, already copied).
+
+The UI never holds the store. It gets a copy via `SnapshotForUI` and late names as `UserResolvedMsg`, kept on `App.userNames` (`(*App).SetUserNames`). UI ID → name is `(*App).userNameFor`, or a pane's `userNames` map after `SetUserNames`. Do not add another ID → name map or profile fetch.
+
+Name → ID for a typed `@Name` is the composer's `reverseNames`, built in `compose.Model.SetUsers` and applied by `TranslateMentionsForSend`. The inverse, for editing a sent message, is `MentionsForEdit`. The `@` picker matches names and handles in `mentionpicker`; it does not own a second reverse map. `reverseNames` keeps one ID per display name (last `SetUsers` write wins). A shared-name fix belongs in that compose path, not in a new lookup.
+
+Matrix has its own store, `Backend.names` / `Backend.displayName` (`internal/matrix/backend.go`), filled from member events. It publishes into the same UI `UserNames` map. Slack code must not grow a Matrix-style name cache, and Matrix must not call `userNameStore`.
+
+Already duplicated, do not add a fourth: mention substitution in `messages.RenderSlackMarkdown`, `messages.FlattenMrkdwn`, `slackfmt.StripMarkup`, and `messages.SlackMrkdwnToCommonMark`. New plain-text mention rendering should call `FlattenMrkdwn` or `slackfmt.StripMarkup`, not a new regex plus map lookup.
+
 ### Keybindings, modes, commands
 
 - Key registry and help labels: `ui.KeyMap` / `DefaultKeyMap` in `internal/ui/keys.go`. Help overlay: `internal/ui/help`.
